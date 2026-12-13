@@ -1,0 +1,288 @@
+{
+ "actions": [],
+ "autoname": "UAE-IN-.#####",
+ "creation": "2026-12-13 15:29:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "supplier",
+  "seller_name",
+  "invoice_number",
+  "header_column",
+  "invoice_date",
+  "company",
+  "currency",
+  "source_column",
+  "status",
+  "einvoice_log",
+  "environment",
+  "items_section",
+  "review_reason",
+  "purchase_order_reference",
+  "items",
+  "totals_section",
+  "net_total",
+  "tax_amount",
+  "totals_column",
+  "grand_total",
+  "paid_amount",
+  "due_column",
+  "rounding_amount",
+  "amount_due",
+  "sender_section",
+  "seller_tin",
+  "seller_trn",
+  "sender_column",
+  "uuid",
+  "source_issue"
+ ],
+ "fields": [
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Supplier",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "seller_name",
+   "fieldtype": "Small Text",
+   "label": "Seller Name",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "invoice_number",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Invoice Number",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "header_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "invoice_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Invoice Date",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1,
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "source_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Needs Review\nMapped",
+   "read_only": 1
+  },
+  {
+   "fieldname": "einvoice_log",
+   "fieldtype": "Link",
+   "label": "E-Invoice Log",
+   "no_copy": 1,
+   "options": "UAE E-Invoice Log",
+   "read_only": 1,
+   "reqd": 1,
+   "set_only_once": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "environment",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Environment",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "depends_on": "review_reason",
+   "fieldname": "review_reason",
+   "fieldtype": "Small Text",
+   "label": "Review Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchase_order_reference",
+   "fieldtype": "Data",
+   "label": "Purchase Order Reference",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "UAE Inbound Invoice Item"
+  },
+  {
+   "fieldname": "totals_section",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "net_total",
+   "fieldtype": "Currency",
+   "label": "Net Total",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "tax_amount",
+   "fieldtype": "Currency",
+   "label": "VAT",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "totals_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Total Including VAT",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "paid_amount",
+   "fieldtype": "Currency",
+   "label": "Paid Amount",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "due_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rounding_amount",
+   "fieldtype": "Currency",
+   "label": "Rounding Amount",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "amount_due",
+   "fieldtype": "Currency",
+   "label": "Amount Due",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sender_section",
+   "fieldtype": "Section Break",
+   "label": "Invoice Details"
+  },
+  {
+   "fieldname": "seller_tin",
+   "fieldtype": "Data",
+   "label": "Seller TIN",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "seller_trn",
+   "fieldtype": "Data",
+   "label": "Seller TRN",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "sender_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "uuid",
+   "fieldtype": "Data",
+   "label": "UUID",
+   "read_only": 1,
+   "search_index": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "source_issue",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Source Issue",
+   "read_only": 1,
+   "set_only_once": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-13 15:29:00.000000",
+ "modified_by": "Administrator",
+ "module": "UAE Compliance",
+ "name": "UAE Inbound Invoice",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Accounts User",
+   "write": 1
+  }
+ ],
+ "search_fields": "invoice_number,seller_name,supplier,einvoice_log",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "invoice_number",
+ "track_changes": 1
+}

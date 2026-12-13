@@ -19,14 +19,13 @@ Secret (the secret key), and Extra Configuration with `client_code` and optional
 taxpayer."""
 
 import hashlib
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from time import monotonic
 
 import frappe
-import pycountry
 import requests
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint
 
 from uae_compliance.exceptions import (
 	GatewayTimeoutError,
@@ -47,6 +46,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	StatusResult,
 	SubmitResult,
 )
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import read_purchase
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.registry import register_provider
 
@@ -377,15 +377,14 @@ class MicrovistaASP(ASPClient):
 	def fetch_purchase(self, row: dict) -> InboundDocument | None:
 		reference = row["invoiceMasterId"]
 		try:
-			model = self._inbound_model(row)
+			detail = self._purchase_detail(row)
+			return read_purchase(row, detail)
 		except ServiceProviderLimitExceededError:
 			raise
 		except ServiceProviderError:
 			self.inbound_failures += 1
 			frappe.log_error(title=f"Microvista inbound invoice failed: {reference}")
 			return None
-
-		return InboundDocument(provider_reference=reference, model=model)
 
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""Fetch each new purchase once, leaving the caller's known references unchanged."""
@@ -398,8 +397,7 @@ class MicrovistaASP(ASPClient):
 
 		return documents
 
-	def _inbound_model(self, row: dict) -> dict:
-		"""A received invoice in the shape `inbound.parse_document` gives."""
+	def _purchase_detail(self, row: dict) -> dict:
 		body = self._call(
 			"get-purchase-invoice-details-by-id", params={"invoiceId": row["invoiceMasterId"]}, json={}
 		)
@@ -413,45 +411,10 @@ class MicrovistaASP(ASPClient):
 				)
 			)
 
-		lines = detail.get("Items") or detail.get("items") or []
-		issued = row.get("invoiceDate") or ""
-		# The currency field can contain an ISO name such as UAE Dirham instead of the code.
-		currency = (
-			invoice.get("InvoiceCurrencyCode") or invoice.get("invoiceCurrencyCode") or ""
-		).strip() or "AED"
-		named_currency = pycountry.currencies.get(name=currency)
-
-		# The list's totalAmount can be net of VAT. Use the invoice totals when available,
-		# keeping the amount due separate because an advance can reduce it to zero.
-		totals = detail.get("InvoiceDetail") or detail.get("invoiceDetail") or {}
-		tax = _detail_amount(totals, "InvoiceTotalTaxAmount", flt(row.get("taxAmount")))
-		gross = _detail_amount(totals, "InvoiceTotalAmountWithTax", flt(row.get("totalAmount")))
-
-		return {
-			"kind": "CreditNote" if row.get("invoiceType") in ("381", "81") else "Invoice",
-			"type_code": row.get("invoiceType") or "",
-			"number": row.get("invoiceNumber") or "",
-			"uuid": row.get("uuid") or "",
-			"issue_date": _iso_date(issued),
-			"currency": named_currency.alpha_3 if named_currency else currency,
-			"seller_tin": _tin(row.get("sellerElectronicID")),
-			"seller_trn": row.get("sellerTRN") or "",
-			"seller_name": row.get("sellerName") or "",
-			"buyer_tin": _tin(row.get("buyerElectronicID")),
-			"buyer_trn": row.get("buyerTRN") or "",
-			"tax_total": tax,
-			"payable": _detail_amount(totals, "AmountDueForPayment", gross),
-			"taxable": _detail_amount(totals, "InvoiceTotalAmountWithoutTax", gross - tax),
-			"lines": len(lines),
-		}
+		return detail
 
 
 # ---------------------------------------------------------------------- mapping
-
-
-def _detail_amount(totals: dict, field: str, default: float) -> float:
-	value = totals.get(field, totals.get(field[0].lower() + field[1:]))
-	return flt(value) if value is not None and str(value).strip() else default
 
 
 def _delivery(details: dict | None) -> dict:
@@ -466,25 +429,6 @@ def _delivery(details: dict | None) -> dict:
 		"uaeStateCodes": details["subdivision"],
 		"deliverToCountryCode": details["country"],
 	}
-
-
-def _tin(value) -> str:
-	"""A TIN from an electronic id. The list gives the Peppol scheme alone ("0235") where the buyer's
-	id is not held, and may prefix the TIN with it, so only what is a 10 digit TIN is kept; an empty
-	value is not compared with the company's."""
-	text = str(value or "").strip().removeprefix(f"{ENDPOINT_SCHEME}:")
-	return text if len(text) == 10 and text.isdigit() else ""
-
-
-def _iso_date(value: str) -> str:
-	"""Microvista lists dates as DD-MM-YYYY."""
-	for pattern in ("%d-%m-%Y", "%Y-%m-%d"):
-		try:
-			return datetime.strptime(value[:10], pattern).date().isoformat()
-		except ValueError:
-			continue
-
-	return ""
 
 
 def map_status(

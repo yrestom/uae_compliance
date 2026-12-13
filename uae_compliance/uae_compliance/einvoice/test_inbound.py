@@ -136,6 +136,14 @@ class TestInbound(PipelineTestCase):
 		self.assertEqual((log.taxable_amount, log.tax_amount), (2000, 100))
 		self.assertEqual(log.errors, "")
 		self.assertIn("<Invoice", log.xml)
+		work = frappe.get_doc("UAE Inbound Invoice", {"einvoice_log": log.name})
+		(line,) = work.items
+		self.assertEqual(
+			(line.qty, line.source_uom, line.price, line.net_amount, line.tax_amount),
+			(2, "H87", 1000, 2000, 100),
+		)
+		self.assertEqual(work.grand_total, 2100)
+		self.assertEqual(work.status, "Needs Review")
 
 	def test_tronstride_fetch_reports_unavailable_xml_and_retries_only_missing_documents(self):
 		frappe.db.savepoint("before_tronstride_fetch")

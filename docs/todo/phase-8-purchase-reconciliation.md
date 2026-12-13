@@ -11,4 +11,6 @@ Modelled on India Compliance's purchase reconciliation: the supplier-side record
 - [x] Report **UAE Purchase Reconciliation** with Run Matching and the actions, and an Excel export from the report
 - [x] Tests (matching rules, tolerance, actions, report rows, non-UAE company)
 - [x] Warning on the UAE VAT Return (when generated and before filing) when Purchase Invoices of the period carry input VAT and have no matching received e-invoice; only for companies that receive e-invoices, and ignored invoices are left out. A warning only, filing is not blocked
-- Skipped for now (decided): creating a Purchase Invoice from a received document, upload of supplier data, scheduled matching
+- The user's approval of the inbound invoice proposal on 13 December 2026 replaces the earlier deferral of purchase creation. A received invoice has a saved preparation record. Staff will choose when to open native purchase drafts. Only a submitted Purchase Invoice can be matched.
+- [x] Use the supplier selected on **UAE Inbound Invoice** for matching when the log lacks a supplier. Review conflicting selections and preserve the original sender, log supplier and existing matches.
+- Supplier data upload, automatic returns and scheduled matching remain deferred.

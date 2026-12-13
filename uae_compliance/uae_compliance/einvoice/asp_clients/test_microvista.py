@@ -299,7 +299,7 @@ class TestMicrovista(EInvoiceTestCase):
 		rows = [{"invoiceMasterId": str(i), "totalCount": 1082} for i in range(1082)]
 		with (
 			patch.object(self.provider, "_purchase_rows", side_effect=[rows[:100], rows]) as listing,
-			patch.object(self.provider, "_inbound_model", return_value={}) as details,
+			patch.object(self.provider, "_purchase_detail", return_value={}) as details,
 		):
 			documents = self.provider.fetch_inbound()
 
@@ -325,7 +325,7 @@ class TestMicrovista(EInvoiceTestCase):
 				self.provider, "_purchase_rows", side_effect=[rows[:2], rows[1:3], rows[2:]]
 			) as listing,
 			patch.object(
-				self.provider, "_inbound_model", side_effect=[ServiceProviderError(), {}]
+				self.provider, "_purchase_detail", side_effect=[ServiceProviderError(), {}]
 			) as details,
 			patch("frappe.log_error"),
 		):
@@ -351,7 +351,7 @@ class TestMicrovista(EInvoiceTestCase):
 			with (
 				self.subTest(pages=len(pages)),
 				patch.object(self.provider, "_call", side_effect=listings),
-				patch.object(self.provider, "_inbound_model") as details,
+				patch.object(self.provider, "_purchase_detail") as details,
 			):
 				self.assertRaises(ServiceProviderError, self.provider.fetch_inbound)
 				details.assert_not_called()
@@ -381,7 +381,7 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(self.provider.inbound_failures, 0)
 
 	def test_a_bare_scheme_is_not_taken_for_a_tin(self):
-		from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import _tin
+		from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import _tin
 
 		self.assertEqual(_tin("0235"), "")
 		self.assertEqual(_tin(None), "")

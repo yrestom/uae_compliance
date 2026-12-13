@@ -183,6 +183,21 @@ def get_received(company: str, from_date, to_date, matched: bool | None = False)
 		],
 		order_by="document_date, name",
 	)
+	# The saved selection fills a missing local link. It never changes the sender or a stored match.
+	unassigned = [row.name for row in rows if not row.supplier and not row.link_name]
+	if unassigned:
+		suppliers = dict(
+			frappe.get_all(
+				"UAE Inbound Invoice",
+				filters={"einvoice_log": ("in", unassigned)},
+				fields=["einvoice_log", "supplier"],
+				as_list=True,
+			)
+		)
+		for row in rows:
+			if row.name in suppliers:
+				row.supplier = suppliers[row.name]
+
 	return [_received(row) for row in rows]
 
 
