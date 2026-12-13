@@ -762,4 +762,15 @@ def purchase_warnings(doc, target, plan=None):
 		actual = flt(actual, target.precision("grand_total"))
 		if flt(actual - source, target.precision("grand_total")):
 			warnings.append(_("{0}: supplier total {1}, calculated total {2}.").format(label, source, actual))
+	if target.doctype == PI:
+		precision = target.precision("rounding_adjustment")
+		supplier_rounding = flt(doc.rounding_amount, precision)
+		adjustment = flt(target.rounding_adjustment, precision)
+		if supplier_rounding != adjustment:
+			message = _(
+				"The supplier's Rounding Amount is {0}. The Purchase Invoice Rounding Adjustment is {1}."
+			).format(supplier_rounding, adjustment)
+			if not supplier_rounding:
+				message += " " + _("Select Disable Rounded Total to keep the unrounded amount.")
+			warnings.append(message)
 	return warnings
