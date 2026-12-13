@@ -76,8 +76,7 @@ def get_value_before_credit_note(doc, issued_before=None) -> float:
 	earlier = frappe.db.get_all(
 		"Sales Invoice",
 		filters=filters,
-		fields=["sum(base_net_total) as total", "posting_date", "posting_time", "creation", "name"],
-		group_by="name",
+		fields=["base_net_total as total", "posting_date", "posting_time", "creation", "name"],
 	)
 	if issued_before:
 		earlier = [row for row in earlier if get_issue_order(row) < issued_before]
