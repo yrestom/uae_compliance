@@ -90,7 +90,7 @@ class TestItemVAT(VATReturnTestCase):
 		rows = [dict(zip(customers[0], row, strict=True)) for row in customers[1:-2]]
 		self.assertEqual({r["TaxCode"]: r["VATValueAED"] for r in rows}, {"SR": "5.00", "ZR": "0.00"})
 
-	def test_fixed_vat_on_a_mixed_sale_and_its_credit_note(self):
+	def _mixed_sale_for_fixed_vat(self):
 		frappe.db.set_value("UOM", "Nos", "uae_uncefact_code", "H87")
 		template = frappe.get_doc("Item Tax Template", get_category_template("Zero Rated"))
 		self.addCleanup(frappe.clear_document_cache, template.doctype, template.name)
@@ -104,6 +104,10 @@ class TestItemVAT(VATReturnTestCase):
 			**setup_einvoice_masters(self.company),
 		).insert()
 		invoice.reload()
+		return invoice, template
+
+	def test_fixed_vat_on_a_mixed_sale_and_its_credit_note(self):
+		invoice, template = self._mixed_sale_for_fixed_vat()
 		self.assertEqual(invoice.grand_total, 205)
 		fixed_vat = {"charge_type": "Actual", "rate": 0, "tax_amount": 5}
 		invoice.taxes[0].update(fixed_vat)
@@ -142,9 +146,53 @@ class TestItemVAT(VATReturnTestCase):
 		credit = make_return_doc("Sales Invoice", invoice.name)
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
+		credit.uae_credit_note_reason_code = "DL8.61.1.D"
 		credit.insert().submit()
 		credit.reload()
 		self.assertEqual([line["total"] for line in get_tax_invoice_data(credit)["lines"]], [-105, -100])
+
+	def test_returning_only_the_zero_rated_item_requires_removing_fixed_vat(self):
+		invoice, template = self._mixed_sale_for_fixed_vat()
+		template.taxes[0].not_applicable = 1
+		template.save()
+		invoice.taxes[0].update({"charge_type": "Actual", "rate": 0, "tax_amount": 5})
+		invoice.save().submit()
+		invoice.reload()
+		self.assertEqual(invoice.grand_total, 205)
+
+		credit = make_return_doc("Sales Invoice", invoice.name)
+		credit.uae_emirate = "Dubai"
+		credit.uae_credit_note_reason = "Returned"
+		credit.uae_credit_note_reason_code = "DL8.61.1.D"
+		credit.remove(credit.items[0])
+		self.assertEqual(credit.taxes[0].tax_amount, -5)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, r"Row #1.*Zero Rated.*Actual.*5\.00.*Remove tax row #1.*Amount.*zero"
+		):
+			credit.insert()
+
+		credit.taxes[0].tax_amount = 0
+		credit.insert().submit()
+		credit.reload()
+		self.assertEqual((credit.return_against, credit.grand_total), (invoice.name, -100))
+		self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": credit.name, "account": self.output}))
+		rows = get_invoice_rows(credit.doctype, self.company, credit.posting_date, credit.posting_date)
+		self.assertEqual(
+			[(r.reported_amount, r.output_vat_amount) for r in rows if r.invoice == credit.name], [(-100, 0)]
+		)
+		xml, summary, model = build_document(credit)
+		self.assertEqual(validate_xml(xml), [])
+		self.assertEqual((summary["tax_total"], summary["payable"]), (0, 100))
+		payload = to_payload(model)
+		self.assertEqual(
+			[
+				(r["invoicedItemTaxCategoryCode"], r["invoiceLineAmountInAED"], r["vatLineAmount"])
+				for r in payload["items"]
+			],
+			[("Z", 100, 0)],
+		)
+		totals = payload["invoiceDetail"]
+		self.assertEqual((totals["invoiceTotalTaxAmount"], totals["amountDueForPayment"]), (0, 100))
 
 	def test_repeated_item_keeps_erpnext_rounding_per_row(self):
 		if not frappe.get_meta("Sales Invoice").has_field("item_wise_tax_details"):

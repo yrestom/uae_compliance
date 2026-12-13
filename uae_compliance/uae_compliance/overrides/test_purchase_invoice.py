@@ -227,6 +227,20 @@ class TestPurchaseInvoice(FrappeTestCase):
 			[(r.category, r.input_vat_amount) for r in rows], [("Standard Rated", 5), ("Exempt", 0)]
 		)
 
+		exempt = self._invoice(rc_rows=[(self.input, 0, "Add")], bill_no="EXEMPT", posting_date=date)
+		exempt.items[0].item_tax_template = template.name
+		exempt.taxes[0].update(fixed_vat)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, r"Row #1.*Exempt.*Actual.*5\.00.*Remove.*Amount.*zero"
+		):
+			exempt.insert()
+
+		exempt.taxes[0].tax_amount = 0
+		exempt.insert().submit()
+		exempt.reload()
+		self.assertEqual((exempt.grand_total, exempt.total_taxes_and_charges), (100, 0))
+		self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": exempt.name, "account": self.input}))
+
 	def test_item_template_can_supply_the_input_vat_row(self):
 		frappe.db.savepoint("item_input_vat")
 		self.addCleanup(frappe.db.rollback, save_point="item_input_vat")

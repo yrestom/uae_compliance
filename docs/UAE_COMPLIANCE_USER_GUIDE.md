@@ -23,6 +23,8 @@ You cannot save a **Sales Invoice** or **Purchase Invoice** if a **Zero Rated**,
 
 For example, a Standard Rated item and a Zero Rated item each cost AED 100. With **Actual** VAT of AED 5 and only a 0% rate, ERPNext allocates AED 2.50 to each item and the save fails. Either correction above gives VAT of AED 5 and AED 0. The lines total AED 105 and AED 100, with AED 205 due.
 
+If none of the items carries VAT, remove the **Actual** VAT row or set its **Amount** to zero before saving. ERPNext keeps the fixed amount even when every item marks the account **Not Applicable**. For example, if you return only the Zero Rated item above, clear the copied VAT of AED −5 so the credit note is for AED 100 with no VAT.
+
 ## 2. Sales
 
 - **Standard rated sales** need a **VAT Emirate** on the invoice: Box 1 of the return is reported by emirate. It defaults from the company's address.

@@ -1,10 +1,15 @@
 import frappe
 from erpnext import get_company_currency
+from erpnext.stock.get_item_details import NOT_APPLICABLE_TAX
 from frappe import _
 from frappe.utils import fmt_money
 
 from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES, STANDARD_VAT_RATE
-from uae_compliance.uae_compliance.utils.tax_account import get_item_wise_vat
+from uae_compliance.uae_compliance.utils.tax_account import (
+	get_item_wise_vat,
+	is_input_vat_account,
+	is_output_vat_account,
+)
 from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_template_category
 
 
@@ -12,6 +17,9 @@ def validate_vat_category_tax_consistency(doc) -> dict:
 	"""A Zero Rated / Exempt / Out of Scope row must not carry VAT, and a row's category must agree
 	with its Item Tax Template. Standard Rated at a net 0% can be valid outside e-invoicing."""
 	vat = get_item_wise_vat(doc)
+	if not vat and doc.items:
+		_validate_actual_vat_without_applicable_items(doc)
+
 	overridden = {row.item_code for row in doc.items if row.idx in vat and vat[row.idx].overrides_zero_rate}
 	if overridden:
 		frappe.throw(
@@ -66,6 +74,41 @@ def validate_vat_category_tax_consistency(doc) -> dict:
 			)
 
 	return vat
+
+
+def _validate_actual_vat_without_applicable_items(doc) -> None:
+	# When every item excludes the account, ERPNext puts the entire Actual charge on the
+	# last item without creating an item-wise tax detail, e.g. on a partial return.
+	row = doc.items[-1]
+	if row.uae_vat_category not in NO_TAX_VAT_CATEGORIES:
+		return
+
+	is_vat_account = is_input_vat_account if doc.doctype == "Purchase Invoice" else is_output_vat_account
+	for tax in doc.taxes:
+		if (
+			tax.charge_type != "Actual"
+			or not tax.tax_amount
+			or not is_vat_account(tax.account_head, doc.company)
+		):
+			continue
+		if all(
+			frappe.parse_json(item.item_tax_rate or "{}").get(tax.account_head) == NOT_APPLICABLE_TAX
+			for item in doc.items
+		):
+			frappe.throw(
+				_(
+					"Row #{0}: item {1} is {2} but receives the full Actual VAT of {3} because {4}"
+					" is Not Applicable on every item. Remove tax row #{5} or set its Amount to zero."
+				).format(
+					row.idx,
+					frappe.bold(row.item_code),
+					_(row.uae_vat_category),
+					fmt_money(tax.tax_amount, currency=doc.currency),
+					frappe.bold(tax.account_head),
+					tax.idx,
+				),
+				title=_("VAT Category Mismatch"),
+			)
 
 
 def validate_no_mixed_vat_category_per_item_code(doc) -> None:
