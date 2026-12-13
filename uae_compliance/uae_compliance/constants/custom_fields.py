@@ -143,7 +143,7 @@ def _sales_invoice_fields():
 			depends_on="eval:!doc.uae_einvoice_applicable",
 		),
 		# Transaction types: an invoice can be several at once, so these stay checkboxes
-		_field("uae_type_section", "Transaction Type", "Section Break", "uae_einvoice_log"),
+		_field("uae_type_section", "Transaction Type", "Section Break", "uae_einvoice_exclusion_reason"),
 		_field("uae_is_export", "Export", "Check", "uae_type_section", read_only=1),
 		_field(
 			"uae_is_simplified_tax_invoice", "Simplified Tax Invoice", "Check", "uae_is_export", read_only=1
@@ -348,8 +348,8 @@ CUSTOM_FIELDS = {
 	],
 	"Customer": [
 		_field("uae_customer_name_in_arabic", "Customer Name in Arabic", "Data", "customer_name"),
-		# One section in the Tax tab, after its last field, so no existing field is swallowed.
-		_field("uae_vat_section", "UAE Compliance", "Section Break", "tax_withholding_category"),
+		# Start the Tax tab with UAE Compliance, before ERPNext's own tax fields.
+		_field("uae_vat_section", "UAE Compliance", "Section Break", "tax_tab"),
 		_field("uae_trn", "TRN", "Data", "uae_vat_section"),
 		_field("uae_tin", "TIN (Peppol)", "Data", "uae_trn"),
 		_field(
@@ -364,7 +364,7 @@ CUSTOM_FIELDS = {
 	],
 	"Supplier": [
 		_field("uae_supplier_name_in_arabic", "Supplier Name in Arabic", "Data", "supplier_name"),
-		_field("uae_vat_section", "UAE Compliance", "Section Break", "tax_withholding_category"),
+		_field("uae_vat_section", "UAE Compliance", "Section Break", "tax_tab"),
 		_field("uae_trn", "TRN", "Data", "uae_vat_section"),
 		_field("uae_cb_vat", "", "Column Break", "uae_trn"),
 		_field("uae_tin", "TIN (Peppol)", "Data", "uae_cb_vat"),
@@ -489,7 +489,7 @@ CUSTOM_FIELDS = {
 	"Purchase Invoice": [
 		# Anchored on the last field before the "Taxes and Charges" section, so that section's own
 		# fields are not pulled into this one (a Section Break swallows every field after it).
-		_field("uae_vat_section", "UAE VAT", "Section Break", "base_tax_withholding_net_total"),
+		_field("uae_vat_section", "UAE VAT", "Section Break", "net_total"),
 		_field("uae_is_reverse_charge", "Reverse Charge Applicable", "Check", "uae_vat_section"),
 		_field(
 			"uae_reverse_charge_type",
