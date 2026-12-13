@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 import frappe
+from erpnext.buying.doctype.buying_settings.buying_settings import bills_rejected_quantity
 from frappe import _
 from frappe.utils import flt, getdate
 
@@ -125,9 +126,17 @@ def validate_purchase(doc, method):
 		frappe.msgprint(warning, indicator="orange")
 
 
+def billed_qty(invoice, item):
+	if item.rejected_qty and bills_rejected_quantity(invoice):
+		return item.qty + item.rejected_qty
+	return item.qty
+
+
 def _validate_rows(source, plan, doc):
 	invoicing = doc.doctype == PI
-	quantities = defaultdict(float)
+	receiving = not invoicing or doc.update_stock
+	billed = defaultdict(float)
+	received = defaultdict(float)
 	receipts = set()
 	for row in doc.items:
 		key = row.uae_inbound_invoice_item
@@ -150,7 +159,10 @@ def _validate_rows(source, plan, doc):
 
 		if invoicing:
 			_validate_receipt_link(row, line, receipts)
+			qty = billed_qty(doc, row)
+			billed[key] += qty
 		else:
+			qty = row.received_qty
 			invoice = line.invoice_item
 			if (row.purchase_invoice or None, row.purchase_invoice_item or None) != (
 				invoice.parent if invoice else None,
@@ -158,18 +170,17 @@ def _validate_rows(source, plan, doc):
 			):
 				frappe.throw(_("Row {0}: keep the Purchase Invoice and its original row.").format(row.idx))
 
-		qty = row.qty if invoicing else row.received_qty
-		quantities[key] += qty
+		if receiving:
+			received[key] += row.received_qty
 		if qty <= 0 or (not invoicing and not line.stock):
 			frappe.throw(_("Row {0}: check the quantity against {1}.").format(row.idx, source.name))
 
 	precision = doc.precision("qty", "items")
 	for key, line in plan.lines.items():
 		index = line.row.idx
-		if invoicing:
-			if flt(quantities[key] - line.qty, precision):
-				frappe.throw(_("Invoice the full quantity of {0} row {1}.").format(source.name, index))
-		elif flt(quantities[key] - line.remaining, precision) > 0:
+		if invoicing and flt(billed[key] - line.qty, precision):
+			frappe.throw(_("Invoice the full quantity of {0} row {1}.").format(source.name, index))
+		if receiving and flt(received[key] - line.remaining, precision) > 0:
 			frappe.throw(
 				_("Only {0} remains to receive on {1} row {2}.").format(line.remaining, source.name, index)
 			)

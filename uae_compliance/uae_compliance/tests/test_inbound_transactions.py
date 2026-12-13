@@ -12,6 +12,7 @@ class TestInboundTransactions(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.savepoint("inbound_transactions")
+		self.addCleanup(frappe.clear_document_cache, "Buying Settings", "Buying Settings")
 		self.addCleanup(frappe.db.rollback, save_point="inbound_transactions")
 
 	def purchase(self, doctype):
@@ -42,6 +43,52 @@ class TestInboundTransactions(IntegrationTestCase):
 		self.assertFalse(get_transactions(self.source).invoices)
 		self.purchase(PI).insert()
 
+	def test_update_stock_counts_rejected_units_for_receipt_and_follows_billing_settings(self):
+		frappe.db.set_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice", 0)
+		self.source = make_source()
+		bill = self.purchase(PI).insert()
+
+		def save_with_rejection(accepted):
+			bill.reload()
+			bill.update_stock = 1
+			item = bill.items[0]
+			item.qty = accepted
+			item.received_qty = accepted + 1
+			item.rejected_qty = 1
+			item.rejected_warehouse = frappe.db.get_value(
+				"Warehouse",
+				{"company": bill.company, "is_group": 0, "disabled": 0, "name": ("!=", item.warehouse)},
+			)
+			bill.save()
+
+		self.assertRaisesRegex(frappe.ValidationError, "remains to receive", save_with_rejection, 2)
+		self.assertRaisesRegex(frappe.ValidationError, "full quantity", save_with_rejection, 1)
+		frappe.db.set_single_value(
+			"Buying Settings",
+			{
+				"bill_for_rejected_quantity_in_purchase_invoice": 1,
+				"set_valuation_rate_for_rejected_materials": 1,
+			},
+		)
+		save_with_rejection(1)
+		bill.reload()
+		self.assertEqual(self.source.reload().invoice_status, "Draft")
+		bill.submit().reload()
+		item = bill.items[0]
+		self.assertEqual((item.received_qty, item.qty, item.rejected_qty), (2, 1, 1))
+		self.assertEqual(
+			(bill.net_total, bill.total_taxes_and_charges, bill.outstanding_amount), (900, 45, 945)
+		)
+		self.assertEqual(self.source.reload().status, "Completed")
+		stock = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": bill.name, "is_cancelled": 0},
+			fields=["warehouse", "actual_qty"],
+		)
+		self.assertEqual(
+			{r.warehouse: r.actual_qty for r in stock}, {item.warehouse: 1, item.rejected_warehouse: 1}
+		)
+
 	def test_update_stock_cancel_amend_and_reconciliation(self):
 		self.source = make_source()
 		receipt = self.purchase(PR)
@@ -50,6 +97,7 @@ class TestInboundTransactions(IntegrationTestCase):
 		bill.save().reload()
 		self.assertEqual(bill.items[0].uae_inbound_invoice_item, self.source.items[0].name)
 		bill.submit().reload()
+		self.assertEqual(bill.items[0].received_qty, 2)
 		self.assertEqual(self.source.reload().receipt_status, "Not Required")
 		self.assertEqual(self.source.status, "Completed")
 		self.assertRaises(frappe.ValidationError, receipt.insert)

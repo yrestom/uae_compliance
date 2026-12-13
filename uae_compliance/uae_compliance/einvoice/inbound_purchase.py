@@ -12,6 +12,7 @@ from erpnext.stock.get_item_details import get_item_warehouse_
 from frappe import _
 from frappe.utils import flt, getdate
 
+from uae_compliance.uae_compliance.einvoice.inbound_transactions import billed_qty
 from uae_compliance.uae_compliance.overrides.purchase_invoice import set_vat_category_defaults
 from uae_compliance.uae_compliance.utils.company import is_uae_company
 from uae_compliance.uae_compliance.utils.tax_account import get_input_vat_account, get_item_tax_details
@@ -221,7 +222,7 @@ def _find_invoice(doc, plan, invoices, current, issues):
 		line.invoice_item = item
 		if item.pr_detail:
 			line.receipt_refs.add(item.pr_detail)
-		totals[line.row.name] += item.qty
+		totals[line.row.name] += billed_qty(pi, item)
 		amounts[line.row.name] += item.net_amount
 	for key, line in plan.lines.items():
 		if flt(totals[key] - line.qty, 6) or (
