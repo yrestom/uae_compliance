@@ -49,21 +49,10 @@ def map_order(doc):
 	order = frappe.get_doc(PO, doc.purchase_order) if doc.purchase_order else None
 	items = order.items if order and _same_party(doc, order) else []
 	for row in doc.items:
-		selected = row.purchase_order_item
-		ref = row.purchase_order_line_reference
-		candidates = [item for item in items if not row.item_code or item.item_code == row.item_code]
-		if row.uom:
-			candidates = [item for item in candidates if item.uom == row.uom]
-		if selected and any(item.name == selected for item in candidates):
-			candidates = [item for item in candidates if item.name == selected]
-		elif ref:
-			candidates = [item for item in candidates if str(ref) in (str(item.idx), item.name)]
-		elif not row.item_code:
-			candidates = []
+		item = _order_item(row, items)
 		row.purchase_order_item = None
-		if len(candidates) != 1 or (not row.item_code and row.idx in doc.flags.conflicting_items):
+		if not item or (not row.item_code and row.idx in doc.flags.conflicting_items):
 			continue
-		item = candidates[0]
 		row.item_code = item.item_code
 		if not row.uom:
 			code = frappe.db.get_value("UOM", item.uom, "uae_uncefact_code")
@@ -71,6 +60,21 @@ def map_order(doc):
 				row.uom = item.uom
 		if row.uom:
 			row.purchase_order_item = item.name
+
+
+def _order_item(row, items):
+	selected = row.purchase_order_item
+	ref = row.purchase_order_line_reference
+	candidates = [item for item in items if not row.item_code or item.item_code == row.item_code]
+	if row.uom:
+		candidates = [item for item in candidates if item.uom == row.uom]
+	if selected and any(item.name == selected for item in candidates):
+		candidates = [item for item in candidates if item.name == selected]
+	elif ref:
+		candidates = [item for item in candidates if str(ref) in (str(item.idx), item.name)]
+	elif not row.item_code:
+		candidates = []
+	return candidates[0] if len(candidates) == 1 else None
 
 
 def _line_data(doc, plan, issues):
@@ -145,6 +149,24 @@ def _compatible(line, item):
 	)
 
 
+def _completed_order(doc, plan, pi):
+	"""Use a submitted invoice's order as evidence only. Never offer completed orders for new work."""
+	orders = {item.purchase_order for item in pi.items}
+	if pi.docstatus != 1 or len(orders) != 1 or not all(orders) or _references(doc) - orders:
+		return
+	order = frappe.get_doc(PO, orders.pop())
+	if order.docstatus != 1 or order.status != "Completed" or not _same_party(doc, order):
+		return
+
+	details = {item.po_detail for item in pi.items}
+	items = [item for item in order.items if item.name in details]
+	for line in plan.lines.values():
+		item = _order_item(line.row, items)
+		if item and item.conversion_factor == line.factor:
+			line.po_item = item
+	plan.order = order
+
+
 def _find_invoice(doc, plan, invoices, current, issues):
 	"""An invoice number locates candidates. It cannot establish identity by itself."""
 	matched = frappe.db.get_value("UAE E-Invoice Log", doc.einvoice_log, "link_name")
@@ -207,6 +229,8 @@ def _find_invoice(doc, plan, invoices, current, issues):
 			_("Check the supplier, bill, dates, currency and totals of Purchase Invoice {0}.").format(name)
 		)
 		return
+	if external and not plan.order:
+		_completed_order(doc, plan, pi)
 	totals = defaultdict(float)
 	amounts = defaultdict(float)
 	for item in pi.items:
@@ -495,6 +519,8 @@ def purchase_plan(doc, transactions, current=None):
 	if doc.flags.mapping_issues is None or any(row.flags.source_unit is None for row in doc.items):
 		doc.set_mapping_issues()
 	issues = list(doc.flags.mapping_issues)
+	_line_data(doc, plan, issues)
+	_find_invoice(doc, plan, transactions.invoices, current, issues)
 	refs = _references(doc)
 	if plan.order:
 		if (
@@ -511,9 +537,11 @@ def purchase_plan(doc, transactions, current=None):
 		issues.append(_("Check the referenced Purchase Order, supplier, status and currency."))
 	elif refs:
 		plan.warnings.append(_("Check the supplier's Purchase Order reference. No local order is selected."))
-	_line_data(doc, plan, issues)
-	_find_invoice(doc, plan, transactions.invoices, current, issues)
 	_find_receipts(doc, plan, transactions.receipts, current, issues)
+	if plan.order and plan.order.status == "Completed":
+		pending = any(line.stock and line.remaining for line in plan.lines.values())
+		if not plan.invoice or plan.invoice.docstatus != 1 or (pending and not plan.invoice.update_stock):
+			issues.append(_("Check the existing purchases for the completed Purchase Order."))
 	plan.invoice_issues.extend(issues)
 	plan.receipt_issues.extend(issues)
 	if not issues:
@@ -542,6 +570,10 @@ def purchase_plan(doc, transactions, current=None):
 		plan.status = "Needs Review"
 	elif plan.invoice_status == "Submitted" and plan.receipt_status in ("Submitted", "Not Required"):
 		plan.status = "Completed"
+		if plan.order and not doc.purchase_order:
+			doc.purchase_order = plan.order.name
+			for line in plan.lines.values():
+				line.row.purchase_order_item = line.po_item.name
 	elif plan.invoice or plan.receipts:
 		plan.status = "In Progress"
 	elif not plan.invoice_issues and not plan.receipt_issues:

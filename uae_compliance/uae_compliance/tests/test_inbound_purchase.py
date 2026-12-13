@@ -1,9 +1,11 @@
 import frappe
 from erpnext.buying.doctype.purchase_order import purchase_order
+from erpnext.stock.doctype.purchase_receipt import purchase_receipt
 from frappe.tests import IntegrationTestCase
 from frappe.utils import flt, getdate
 
 from uae_compliance.tests import get_uae_test_company, get_vat_accounts, make_item
+from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import open_orders
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
 from uae_compliance.uae_compliance.einvoice.inbound import _log_document
 from uae_compliance.uae_compliance.einvoice.inbound_purchase import (
@@ -31,6 +33,7 @@ def make_source(
 	order_rate=None,
 	currency="AED",
 	service=False,
+	before_fetch=None,
 ):
 	"""An independently received invoice. Roll back the company settings with the transaction."""
 	company = get_uae_test_company()
@@ -135,6 +138,8 @@ def make_source(
 		document.preparation["items"] = [
 			dict(row, qty=qty / 2, net_amount=net / 2, tax_amount=vat / 2) for _ in range(2)
 		]
+	if before_fetch:
+		before_fetch(po, document)
 	_log_document(frappe._dict(company=company, environment="Sandbox", provider="Microvista"), document)
 	return frappe.get_doc("UAE Inbound Invoice", {"company": company, "uuid": "uuid-42"})
 
@@ -354,6 +359,45 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assertEqual(pr.items[0].purchase_invoice_item, pi.items[0].name)
 		pr.insert().submit()
 		self.assert_posted(source, pi.reload())
+
+	def complete_order(self, po, document):
+		self.receipt = purchase_order.make_purchase_receipt(po.name).insert().submit().reload()
+		self.invoice = purchase_receipt.make_purchase_invoice(self.receipt.name)
+		self.invoice.bill_no, self.invoice.bill_date = "INV-42", DATE
+		self.invoice.insert().submit().reload()
+		self.assertEqual(po.reload().status, "Completed")
+
+	def test_completed_purchase_before_fetch(self):
+		source = make_source(order_qty=2, before_fetch=self.complete_order)
+		self.assertEqual(source.status, "Completed", source.review_reason)
+		self.assertEqual(source.purchase_order, self.invoice.items[0].purchase_order)
+		self.assertEqual(source.items[0].purchase_order_item, self.invoice.items[0].po_detail)
+		filters = dict(company=source.company, supplier=source.supplier, currency=source.currency)
+		self.assertFalse(open_orders("Purchase Order", source.purchase_order, "name", 0, 10, filters))
+		plan = purchase_plan(source, get_transactions(source))
+		self.assertEqual(plan.invoice.name, self.invoice.name)
+		self.assertEqual([r.name for r in plan.receipts], [self.receipt.name])
+		self.assert_posted(source, self.invoice)
+
+	def test_completed_order_without_supplier_reference(self):
+		def receive_and_bill(po, document):
+			purchase_order.make_purchase_receipt(po.name).insert().submit()
+			self.invoice = purchase_order.make_purchase_invoice(po.name)
+			self.invoice.bill_no, self.invoice.bill_date = "INV-42", DATE
+			self.invoice.insert().submit().reload()
+			self.assertFalse(self.invoice.items[0].pr_detail)
+			document.preparation["purchase_order_reference"] = None
+
+		source = make_source(order_qty=2, before_fetch=receive_and_bill)
+		self.assertEqual(source.purchase_order, self.invoice.items[0].purchase_order)
+		self.assert_posted(source, self.invoice)
+
+	def test_completed_order_does_not_resolve_ambiguous_invoice_lines(self):
+		source = make_source(order_qty=2, split=True, before_fetch=self.complete_order)
+		self.assertEqual(source.status, "Needs Review")
+		self.assertFalse(source.purchase_order)
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
 
 	def test_price_base_and_native_vat(self):
 		source = make_source(qty=1, rate=100000, base_qty=11)
