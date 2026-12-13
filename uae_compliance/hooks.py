@@ -26,7 +26,7 @@ add_to_apps_screen = [
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/uae_compliance/css/uae_compliance.css"
-# app_include_js = "/assets/uae_compliance/js/uae_compliance.js"
+app_include_js = "/assets/uae_compliance/js/party_quick_entry.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/uae_compliance/css/uae_compliance.css"
@@ -273,12 +273,18 @@ doctype_js = {
 	],
 }
 
+extend_doctype_class = {
+	"Customer": "uae_compliance.uae_compliance.overrides.address.PrimaryAddressMixin",
+	"Supplier": "uae_compliance.uae_compliance.overrides.address.PrimaryAddressMixin",
+}
+
 doc_events = {
 	"Company": {
 		"validate": "uae_compliance.uae_compliance.overrides.company.validate",
 		"on_update": "uae_compliance.uae_compliance.overrides.company.hide_erpnext_regional_fields",
 	},
 	"Address": {
+		"before_insert": "uae_compliance.uae_compliance.overrides.address.set_primary_address_emirate",
 		"validate": "uae_compliance.uae_compliance.overrides.address.validate",
 	},
 	("Sales Order", "Quotation", "Delivery Note"): {
