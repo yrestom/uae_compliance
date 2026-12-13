@@ -264,6 +264,7 @@ before_migrate = "uae_compliance.patches.check_version_compatibility.execute"
 before_tests = "uae_compliance.tests.before_tests"
 
 doctype_js = {
+	"Purchase Invoice": "public/js/purchase_invoice.js",
 	"Item Tax Template": "uae_compliance/client_scripts/item_tax_template.js",
 	"Sales Order": "uae_compliance/client_scripts/transaction_tab.js",
 	"Delivery Note": "uae_compliance/client_scripts/transaction_tab.js",
@@ -306,6 +307,13 @@ doc_events = {
 	"Purchase Invoice": {
 		"validate": "uae_compliance.uae_compliance.overrides.purchase_invoice.validate",
 		"on_cancel": "uae_compliance.uae_compliance.einvoice.reconciliation.release_cancelled_invoice",
+	},
+	("Purchase Invoice", "Purchase Receipt"): {
+		"validate": "uae_compliance.uae_compliance.einvoice.inbound_transactions.validate_purchase",
+		"on_update": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+		"on_submit": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+		"on_cancel": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+		"after_delete": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
 	},
 	("Customer", "Supplier"): {
 		"validate": "uae_compliance.uae_compliance.overrides.party.validate_trn_and_tin",

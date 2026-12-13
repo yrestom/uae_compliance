@@ -3,7 +3,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
 from uae_compliance.uae_compliance.constants import DEFAULT_TIN_PATTERN, DEFAULT_TRN_PATTERN
-from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS
+from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS, _field
 from uae_compliance.uae_compliance.constants.designated_zones import DESIGNATED_ZONES
 from uae_compliance.uae_compliance.constants.erpnext_uae_fields import ERPNEXT_UAE_FIELDS
 from uae_compliance.uae_compliance.constants.excise_rates import EFFECTIVE_FROM, EXCISE_RATES
@@ -12,6 +12,35 @@ from uae_compliance.uae_compliance.constants.pint_ae import EXEMPTION_REASONS, U
 
 def create_custom_fields() -> None:
 	_create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
+
+
+def create_inbound_purchase_fields() -> None:
+	_create_custom_fields(
+		{
+			("Purchase Invoice", "Purchase Receipt"): _field(
+				"uae_inbound_invoice",
+				"UAE Inbound Invoice",
+				"Link",
+				"supplier_name",
+				options="UAE Inbound Invoice",
+				read_only=1,
+				no_copy=1,
+				search_index=1,
+				print_hide=1,
+			),
+			("Purchase Invoice Item", "Purchase Receipt Item"): _field(
+				"uae_inbound_invoice_item",
+				"UAE Inbound Invoice Item",
+				"Data",
+				"item_code",
+				hidden=1,
+				read_only=1,
+				no_copy=1,
+				print_hide=1,
+			),
+		},
+		update=False,
+	)
 
 
 def create_designated_zones() -> None:

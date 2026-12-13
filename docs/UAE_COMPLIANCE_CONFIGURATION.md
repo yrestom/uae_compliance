@@ -55,6 +55,21 @@ The **TIN (Peppol)** on the company's **UAE Compliance** tab must match the Micr
 
 **Test Connection** requests a fresh token and reads the purchase invoice list without importing any records. An empty list confirms access. If Microvista rejects the request or returns an invalid list, the check fails even if it issued a token. Check the **Client Code** and company TIN before trying again. Use the sandbox until a document has been sent, polled to Cleared and checked in Microvista's portal.
 
+### Recover earlier Microvista receipts
+
+Ordinary fetches skip references already logged. Migration does not contact the provider. To recover line details for selected historical receipts, confirm the enabled **Microvista** company and environment in **UAE Compliance Settings**. On the server, replace the examples with your site, company, environment and **UAE E-Invoice Log** names. Start with one name.
+
+```sh
+bench --site example.localhost execute uae_compliance.uae_compliance.einvoice.inbound.recover_microvista \
+  --kwargs '{"company":"Example LLC","environment":"Sandbox","logs":["UAE-EINV-00042"]}'
+```
+
+Check the result against **UAE Inbound Invoice** before including more names in the list. Each name returns the work document or a reason why it was skipped. Retry unavailable details later. Investigate mismatched references with the provider. Recovery keeps the historical log and existing staff choices. It reads current detail amounts, so the amount due can differ from the old log.
+
+**UAE Purchase Reconciliation** uses the recovered document type, net amount and VAT for both invoices and credit notes. A fully paid invoice can have zero due and still match its full net amount and VAT. An older log can say **Invoice** while the recovered **Document Type** is **Credit Note**. Review any existing conflicting match before using **Unlink** and **Run Matching**.
+
+See [production setup](admin/production-setup.md) for the rights needed to receive and prepare invoices.
+
 ### Omega One
 | Field | Value |
 |---|---|

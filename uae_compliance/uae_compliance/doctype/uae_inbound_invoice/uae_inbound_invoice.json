@@ -1,0 +1,414 @@
+{
+ "actions": [],
+ "autoname": "UAE-IN-.#####",
+ "creation": "2026-12-13 15:29:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "document_type",
+  "invoice_number",
+  "seller_name",
+  "supplier",
+  "header_column",
+  "invoice_date",
+  "company",
+  "currency",
+  "source_column",
+  "status",
+  "invoice_status",
+  "receipt_status",
+  "links_section",
+  "history",
+  "review_reason",
+  "purchasing_section",
+  "credit_note_type_code",
+  "credit_note_reason_code",
+  "purchase_order",
+  "purchase_order_reference",
+  "order_column",
+  "credit_note_reason",
+  "warehouse",
+  "existing_invoice",
+  "warehouse_column",
+  "einvoice_log",
+  "environment",
+  "references_section",
+  "preceding_invoices",
+  "items_section",
+  "items",
+  "totals_section",
+  "net_total",
+  "tax_amount",
+  "totals_column",
+  "grand_total",
+  "paid_amount",
+  "due_column",
+  "rounding_amount",
+  "amount_due",
+  "sender_section",
+  "seller_tin",
+  "seller_trn",
+  "sender_column",
+  "uuid",
+  "source_issue"
+ ],
+ "fields": [
+  {
+   "default": "Invoice",
+   "fieldname": "document_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Document Type",
+   "options": "Invoice\nCredit Note",
+   "read_only": 1,
+   "set_only_once": 1,
+   "width": "108"
+  },
+  {
+   "fieldname": "invoice_number",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Invoice No",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "seller_name",
+   "fieldtype": "Small Text",
+   "label": "Seller Name",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Supplier",
+   "options": "Supplier",
+   "width": "156"
+  },
+  {
+   "fieldname": "header_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "invoice_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Invoice Date",
+   "read_only": 1,
+   "set_only_once": 1,
+   "width": "96"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1,
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "source_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Needs Review\nPartially Ready\nReady\nIn Progress\nCompleted",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Invoicing",
+   "options": "Needs Review\nReady\nDraft\nPartial\nSubmitted\nNot Required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receipt_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Receiving",
+   "options": "Needs Review\nReady\nDraft\nPartial\nSubmitted\nNot Required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "links_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "history",
+   "fieldtype": "HTML"
+  },
+  {
+   "depends_on": "review_reason",
+   "fieldname": "review_reason",
+   "fieldtype": "Small Text",
+   "label": "Review Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchasing_section",
+   "fieldtype": "Section Break",
+   "label": "Purchasing"
+  },
+  {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "credit_note_type_code",
+   "fieldtype": "Data",
+   "label": "Credit Note Type Code",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "credit_note_reason_code",
+   "fieldtype": "Data",
+   "label": "Credit Note Reason Code",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type!='Credit Note'",
+   "fieldname": "purchase_order",
+   "fieldtype": "Link",
+   "label": "Purchase Order",
+   "options": "Purchase Order"
+  },
+  {
+   "fieldname": "purchase_order_reference",
+   "fieldtype": "Data",
+   "label": "Purchase Order Reference",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "order_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "credit_note_reason",
+   "fieldtype": "Small Text",
+   "label": "Credit Note Reason",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type!='Credit Note'",
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "depends_on": "eval:doc.document_type!='Credit Note'",
+   "fieldname": "existing_invoice",
+   "fieldtype": "Link",
+   "label": "Existing Purchase Invoice",
+   "options": "Purchase Invoice"
+  },
+  {
+   "fieldname": "warehouse_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "einvoice_log",
+   "fieldtype": "Link",
+   "label": "E-Invoice Log",
+   "no_copy": 1,
+   "options": "UAE E-Invoice Log",
+   "read_only": 1,
+   "reqd": 1,
+   "set_only_once": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "environment",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Environment",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "references_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "preceding_invoices",
+   "fieldtype": "Table",
+   "label": "Preceding Invoices",
+   "options": "UAE Preceding Invoice",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "UAE Inbound Invoice Item"
+  },
+  {
+   "fieldname": "totals_section",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "net_total",
+   "fieldtype": "Currency",
+   "label": "Net Total",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "tax_amount",
+   "fieldtype": "Currency",
+   "label": "VAT",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "totals_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Total incl. VAT",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "paid_amount",
+   "fieldtype": "Currency",
+   "label": "Paid Amount",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "due_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rounding_amount",
+   "fieldtype": "Currency",
+   "label": "Rounding Amount",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "amount_due",
+   "fieldtype": "Currency",
+   "label": "Amount Due",
+   "options": "currency",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sender_section",
+   "fieldtype": "Section Break",
+   "label": "Invoice Details"
+  },
+  {
+   "fieldname": "seller_tin",
+   "fieldtype": "Data",
+   "label": "Seller TIN",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "seller_trn",
+   "fieldtype": "Data",
+   "label": "Seller TRN",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "sender_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "uuid",
+   "fieldtype": "Data",
+   "label": "UUID",
+   "read_only": 1,
+   "search_index": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "source_issue",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Source Issue",
+   "read_only": 1,
+   "set_only_once": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-13 16:43:00.000000",
+ "modified_by": "Administrator",
+ "module": "UAE Compliance",
+ "name": "UAE Inbound Invoice",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Accounts User",
+   "write": 1
+  }
+ ],
+ "search_fields": "invoice_number,seller_name,supplier,einvoice_log",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "invoice_number",
+ "track_changes": 1
+}

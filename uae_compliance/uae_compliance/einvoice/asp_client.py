@@ -60,6 +60,8 @@ class InboundDocument:
 	provider_reference: str
 	xml: bytes | None = None
 	model: dict | None = None
+	# Source lines and payment figures belong to the work document, outside the log payload.
+	preparation: dict = field(default_factory=dict)
 
 
 class ASPClient(ABC):

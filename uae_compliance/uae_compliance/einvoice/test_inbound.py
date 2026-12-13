@@ -2,6 +2,7 @@ import json
 from unittest.mock import patch
 
 import frappe
+from frappe.tests import UnitTestCase
 from frappe.utils import add_years, getdate
 from lxml import etree
 
@@ -10,13 +11,75 @@ from uae_compliance.uae_compliance.doctype.uae_compliance_settings import (
 	test_company_actions,
 	uae_compliance_settings,
 )
+from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import _source_issues
 from uae_compliance.uae_compliance.einvoice import inbound, pipeline
 from uae_compliance.uae_compliance.einvoice.asp_clients import test_tronstride as tronstride
-from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, build_xml
+from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS, build_xml
 from uae_compliance.uae_compliance.einvoice.registry import get_company_setting
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
 
 NS = {"cac": NAMESPACES["cac"], "cbc": NAMESPACES["cbc"]}
+
+
+class TestInboundVAT(UnitTestCase):
+	def test_credit_note_keeps_signed_quantities_and_all_preceding_invoices(self):
+		xml = f"""<CreditNote xmlns="{ROOTS['CreditNote']}" xmlns:cac="{NS['cac']}" xmlns:cbc="{NS['cbc']}">
+			<cbc:CreditNoteTypeCode>81</cbc:CreditNoteTypeCode>
+			<cac:DiscrepancyResponse><cbc:ResponseCode>DL8.61.1.D</cbc:ResponseCode></cac:DiscrepancyResponse>
+			<cac:BillingReference><cac:InvoiceDocumentReference>
+				<cbc:ID>INV-42</cbc:ID><cbc:IssueDate>2026-10-05</cbc:IssueDate>
+			</cac:InvoiceDocumentReference></cac:BillingReference>
+			<cac:BillingReference><cac:InvoiceDocumentReference>
+				<cbc:ID>INV-43</cbc:ID>
+			</cac:InvoiceDocumentReference></cac:BillingReference>
+			<cac:CreditNoteLine>
+				<cbc:CreditedQuantity unitCode="H87">-1</cbc:CreditedQuantity>
+				<cbc:LineExtensionAmount>-75</cbc:LineExtensionAmount>
+				<cac:Item><cac:CommodityClassification><cbc:CommodityCode>G</cbc:CommodityCode>
+				</cac:CommodityClassification></cac:Item>
+			</cac:CreditNoteLine>
+		</CreditNote>"""
+		source = inbound.parse_document(xml.encode())["preparation"]
+		self.assertEqual(source["credit_note_reason_code"], "DL8.61.1.D")
+		self.assertEqual(
+			source["preceding_invoices"],
+			[
+				{"invoice_number": "INV-42", "invoice_date": "2026-10-05"},
+				{"invoice_number": "INV-43", "invoice_date": None},
+			],
+		)
+		line = source["items"][0]
+		self.assertEqual(line["item_type"], "G")
+		self.assertEqual((line["qty"], line["source_uom"], line["net_amount"]), ("-1", "H87", "-75"))
+
+	def test_foreign_invoice_uses_only_document_currency_vat(self):
+		xml = f"""<Invoice xmlns="{ROOTS['Invoice']}" xmlns:cac="{NS['cac']}" xmlns:cbc="{NS['cbc']}">
+			<cbc:ID>INV-USD</cbc:ID><cbc:UUID>uuid-usd</cbc:UUID>
+			<cbc:DocumentCurrencyCode>USD</cbc:DocumentCurrencyCode>
+			<cac:AccountingSupplierParty><cac:Party><cbc:EndpointID>1555555555</cbc:EndpointID>
+			</cac:Party></cac:AccountingSupplierParty>
+			<cac:TaxTotal><cbc:TaxAmount currencyID="AED">367.25</cbc:TaxAmount></cac:TaxTotal>
+			<cac:TaxTotal><cbc:TaxAmount currencyID="USD">100.00</cbc:TaxAmount></cac:TaxTotal>
+			<cac:InvoiceLine>
+				<cbc:InvoicedQuantity unitCode="H87">2</cbc:InvoicedQuantity>
+				<cbc:LineExtensionAmount currencyID="USD">2000.00</cbc:LineExtensionAmount>
+				<cac:Item><cac:ClassifiedTaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>5</cbc:Percent>
+				</cac:ClassifiedTaxCategory></cac:Item>
+				<cac:Price><cbc:PriceAmount currencyID="USD">1000</cbc:PriceAmount></cac:Price>
+				<cac:ItemPriceExtension>
+					<cac:TaxTotal><cbc:TaxAmount currencyID="AED">367.25</cbc:TaxAmount></cac:TaxTotal>
+				</cac:ItemPriceExtension>
+			</cac:InvoiceLine>
+		</Invoice>"""
+		details = inbound.parse_document(xml.encode())
+		self.assertEqual(details["tax_total"], 100)
+		self.assertEqual(details["preparation"]["items"][0]["tax_amount"], "")
+		self.assertTrue(list(_source_issues(details, details["preparation"])))
+
+		line_vat = '<cac:TaxTotal><cbc:TaxAmount currencyID="USD">100.00</cbc:TaxAmount></cac:TaxTotal>'
+		details = inbound.parse_document(xml.replace("<cac:Item>", line_vat + "<cac:Item>").encode())
+		self.assertEqual(details["preparation"]["items"][0]["tax_amount"], "100.00")
+		self.assertFalse(list(_source_issues(details, details["preparation"])))
 
 
 class TestInbound(PipelineTestCase):
@@ -136,6 +199,37 @@ class TestInbound(PipelineTestCase):
 		self.assertEqual((log.taxable_amount, log.tax_amount), (2000, 100))
 		self.assertEqual(log.errors, "")
 		self.assertIn("<Invoice", log.xml)
+		work = frappe.get_doc("UAE Inbound Invoice", {"einvoice_log": log.name})
+		(line,) = work.items
+		self.assertEqual(
+			(line.qty, line.source_uom, line.price, line.net_amount, line.tax_amount),
+			(2, "H87", 1000, 2000, 100),
+		)
+		self.assertEqual(work.grand_total, 2100)
+		self.assertEqual(work.status, "Needs Review")
+
+	def test_volume_discount_xml_can_arrive_without_a_reference(self):
+		xml = (
+			self._received_xml()
+			.replace(ROOTS["Invoice"], ROOTS["CreditNote"])
+			.replace("<Invoice ", "<CreditNote ")
+			.replace("</Invoice>", "</CreditNote>")
+			.replace("InvoiceLine", "CreditNoteLine")
+			.replace("InvoicedQuantity", "CreditedQuantity")
+			.replace(
+				"<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>",
+				"<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>"
+				"<cac:DiscrepancyResponse><cbc:ResponseCode>VD</cbc:ResponseCode></cac:DiscrepancyResponse>",
+			)
+		)
+		self._enable(**{"REF-VD": xml})
+		self.assertEqual(inbound.receive(self.company), 1)
+		log = frappe.get_doc("UAE E-Invoice Log", {"provider_reference": "REF-VD"})
+		self.assertEqual(log.status, "Delivered", log.errors)
+		doc = frappe.get_doc("UAE Inbound Invoice", {"einvoice_log": log.name})
+		self.assertEqual(
+			(doc.credit_note_reason_code, doc.items[0].qty, doc.status), ("VD", 2, "Needs Review")
+		)
 
 	def test_tronstride_fetch_reports_unavailable_xml_and_retries_only_missing_documents(self):
 		frappe.db.savepoint("before_tronstride_fetch")

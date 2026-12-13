@@ -1,0 +1,255 @@
+{
+ "actions": [],
+ "creation": "2026-12-13 15:29:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "description",
+  "item_type",
+  "seller_item_code",
+  "buyer_item_code",
+  "item_column",
+  "item_code",
+  "uom",
+  "mapping_status",
+  "purchasing_section",
+  "purchase_order_item",
+  "existing_receipt",
+  "existing_receipt_item",
+  "pricing_section",
+  "qty",
+  "source_uom",
+  "price_column",
+  "price",
+  "price_base_qty",
+  "price_base_uom",
+  "amounts_section",
+  "allowance_amount",
+  "charge_amount",
+  "net_amount",
+  "tax_column",
+  "tax_category",
+  "tax_rate",
+  "tax_amount",
+  "reference_section",
+  "line_id",
+  "purchase_order_reference",
+  "purchase_order_line_reference"
+ ],
+ "fields": [
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Description",
+   "read_only": 1,
+   "width": "118"
+  },
+  {
+   "fieldname": "item_type",
+   "fieldtype": "Data",
+   "label": "Supplier Item Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "seller_item_code",
+   "fieldtype": "Data",
+   "label": "Seller Item Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "buyer_item_code",
+   "fieldtype": "Data",
+   "label": "Buyer Item Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "width": "98"
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "UOM",
+   "options": "UOM",
+   "width": "60"
+  },
+  {
+   "fieldname": "mapping_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Mapping Status",
+   "options": "Needs Review\nMapped",
+   "read_only": 1,
+   "width": "118"
+  },
+  {
+   "depends_on": "eval:parent.document_type!='Credit Note'",
+   "fieldname": "purchasing_section",
+   "fieldtype": "Section Break",
+   "label": "Purchasing"
+  },
+  {
+   "depends_on": "eval:parent.purchase_order",
+   "fieldname": "purchase_order_item",
+   "fieldtype": "Select",
+   "label": "Purchase Order Line"
+  },
+  {
+   "fieldname": "existing_receipt",
+   "fieldtype": "Link",
+   "label": "Existing Purchase Receipt",
+   "options": "Purchase Receipt"
+  },
+  {
+   "depends_on": "existing_receipt",
+   "fieldname": "existing_receipt_item",
+   "fieldtype": "Select",
+   "label": "Purchase Receipt Line"
+  },
+  {
+   "fieldname": "pricing_section",
+   "fieldtype": "Section Break",
+   "label": "Quantity and Price"
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Qty",
+   "precision": "9",
+   "read_only": 1,
+   "width": "60"
+  },
+  {
+   "fieldname": "source_uom",
+   "fieldtype": "Data",
+   "label": "Source UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "price_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Net Price",
+   "options": "currency",
+   "precision": "9",
+   "read_only": 1,
+   "width": "96"
+  },
+  {
+   "fieldname": "price_base_qty",
+   "fieldtype": "Float",
+   "label": "Price Base Qty",
+   "precision": "9",
+   "read_only": 1
+  },
+  {
+   "fieldname": "price_base_uom",
+   "fieldtype": "Data",
+   "label": "Price Base UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amounts_section",
+   "fieldtype": "Section Break",
+   "label": "Line Amounts"
+  },
+  {
+   "fieldname": "allowance_amount",
+   "fieldtype": "Currency",
+   "label": "Allowance",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "charge_amount",
+   "fieldtype": "Currency",
+   "label": "Charge",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "net_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Net Amount",
+   "options": "currency",
+   "read_only": 1,
+   "width": "104"
+  },
+  {
+   "fieldname": "tax_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tax_category",
+   "fieldtype": "Data",
+   "label": "Tax Category",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tax_rate",
+   "fieldtype": "Percent",
+   "label": "VAT Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tax_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "VAT",
+   "options": "currency",
+   "read_only": 1,
+   "width": "88"
+  },
+  {
+   "fieldname": "reference_section",
+   "fieldtype": "Section Break",
+   "label": "References"
+  },
+  {
+   "fieldname": "line_id",
+   "fieldtype": "Data",
+   "label": "Invoice Line",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchase_order_reference",
+   "fieldtype": "Data",
+   "label": "Purchase Order Reference",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchase_order_line_reference",
+   "fieldtype": "Data",
+   "label": "Purchase Order Line Reference",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-13 16:48:00.000000",
+ "modified_by": "Administrator",
+ "module": "UAE Compliance",
+ "name": "UAE Inbound Invoice Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

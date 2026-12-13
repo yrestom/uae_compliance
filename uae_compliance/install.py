@@ -6,6 +6,7 @@ from uae_compliance.uae_compliance.setup import (
 	create_designated_zones,
 	create_excise_rates,
 	create_exemption_reasons,
+	create_inbound_purchase_fields,
 	fill_unit_codes,
 	hide_erpnext_uae_fields,
 	set_default_settings,
@@ -20,6 +21,7 @@ from uae_compliance.uae_compliance.utils.migration import (
 
 def after_install() -> None:
 	create_custom_fields()
+	create_inbound_purchase_fields()
 	create_designated_zones()
 	create_excise_rates()
 	create_exemption_reasons()

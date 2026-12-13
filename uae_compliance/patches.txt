@@ -21,3 +21,4 @@ uae_compliance.patches.fix_uae_form_positions
 uae_compliance.patches.v1.merge_item_hsn_sac_code
 uae_compliance.patches.v1.merge_einvoice_settings
 uae_compliance.patches.enable_address_emirate_quick_entry
+uae_compliance.patches.add_inbound_purchase_links
