@@ -139,6 +139,11 @@ class TestTaxInvoicePrintFormats(FrappeTestCase):
 
 class TestForeignCurrency(FrappeTestCase):
 	def test_data_has_aed_amounts_and_rate_disclosure(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		from uae_compliance.tests import get_customer_address
+		from uae_compliance.uae_compliance.utils.vat_return import get_invoice_rows
+
 		company = get_uae_test_company()
 		configure_vat_settings(company)
 		make_item("_Test FX Item")
@@ -180,6 +185,24 @@ class TestForeignCurrency(FrappeTestCase):
 		self.assertIn("Total (AED)", html)
 		self.assertAlmostEqual(data["lines"][0]["base_total"], 100 * 3.6725 * 1.05, places=2)
 		self.assertIn("385.61", html)
+
+		doc.uae_emirate = "Dubai"
+		doc.customer_address = get_customer_address(doc.customer)
+		doc.submit()
+		credit = make_return_doc("Sales Invoice", doc.name)
+		credit.uae_emirate = "Dubai"
+		credit.uae_credit_note_reason = "Returned"
+		credit.insert()
+		credit.submit()
+
+		rows = get_invoice_rows("Sales Invoice", company, doc.posting_date, credit.posting_date)
+		by_invoice = {row.invoice: row for row in rows}
+		for invoice, sign in ((doc, 1), (credit, -1)):
+			invoice.reload()
+			line = get_tax_invoice_data(invoice)["lines"][0]
+			self.assertEqual((line["vat_amount"], line["base_vat_amount"]), (5 * sign, 18.36 * sign))
+			row = by_invoice[invoice.name]
+			self.assertEqual((row.base_net_amount, row.output_vat_amount), (367.25 * sign, 18.36 * sign))
 
 	def test_company_not_in_aed_gets_a_warning(self):
 		company = get_uae_test_company()

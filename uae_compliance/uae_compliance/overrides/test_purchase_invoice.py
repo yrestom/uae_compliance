@@ -3,6 +3,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.tests import (
 	configure_vat_settings,
+	get_rate_template,
 	get_uae_test_company,
 	get_vat_accounts,
 	make_address,
@@ -180,6 +181,20 @@ class TestPurchaseInvoice(FrappeTestCase):
 		doc = self._invoice(rc_rows=[(self.input, 5, "Add")])
 		doc.items[0].item_code = item.name
 		self.assertRaises(frappe.ValidationError, doc.insert)
+
+	def test_item_cannot_raise_zero_input_vat(self):
+		configure_vat_settings(self.company)
+		doc = self._invoice(rc_rows=[(self.input, 0, "Add")])
+		doc.items[0].item_tax_template = get_rate_template(self.company, self.input, 5)
+		with self.assertRaisesRegex(frappe.ValidationError, "charges 0% VAT"):
+			doc.insert()
+
+	def test_zero_rated_row_cannot_carry_input_vat(self):
+		configure_vat_settings(self.company)
+		doc = self._invoice(rc_rows=[(self.input, 5, "Add")])
+		doc.items[0].uae_vat_category = "Zero Rated"
+		with self.assertRaisesRegex(frappe.ValidationError, "Zero Rated.*5.*% VAT"):
+			doc.insert()
 
 	def test_postponed_import_vat_requires_import_of_goods(self):
 		doc = self._invoice(uae_is_postponed_import_vat=1)

@@ -19,7 +19,6 @@ from uae_compliance.uae_compliance.utils.company import is_uae_company
 from uae_compliance.uae_compliance.utils.print_data import get_value_before_credit_note
 from uae_compliance.uae_compliance.utils.rounding import warn_if_not_commercial_rounding
 from uae_compliance.uae_compliance.utils.tax_account import (
-	get_item_wise_vat_rates,
 	is_einvoicing_company,
 	is_output_vat_account,
 )
@@ -32,14 +31,14 @@ def validate(doc, method=None):
 		return
 
 	set_vat_category_defaults(doc)
-	validate_vat_category_tax_consistency(doc)
+	vat = validate_vat_category_tax_consistency(doc)
 	validate_no_mixed_vat_category_per_item_code(doc)
 	set_export_flag(doc)
 	set_simplified_tax_invoice_flag(doc)
 	set_supply_date(doc)
 	warn_late_tax_invoice(doc)
 	validate_margin_scheme(doc)
-	validate_reverse_charge_supply(doc)
+	validate_reverse_charge_supply(doc, vat)
 	validate_tourist_refund(doc)
 	validate_billing_types(doc)
 	set_einvoice_exclusion(doc)
@@ -158,7 +157,7 @@ def validate_billing_types(doc) -> None:
 		)
 
 
-def validate_reverse_charge_supply(doc) -> None:
+def validate_reverse_charge_supply(doc, vat) -> None:
 	"""A supply the recipient accounts for the VAT on (CD 127/2024 and CD 153/2025 Art 2): the supplier
 	charges and reports no VAT, must hold the recipient's declarations, and may not use it for a zero
 	rated supply, which the decisions exclude. Every row is then a standard rated supply."""
@@ -200,13 +199,12 @@ def validate_reverse_charge_supply(doc) -> None:
 
 	# Both the rates and the amounts: an Actual charge on the Output VAT account has a tax amount but no
 	# item-wise rate.
-	charged = get_item_wise_vat_rates(doc.get("taxes") or [], doc.get("company"), is_output_vat_account)
 	charged_amount = sum(
 		abs(flt(tax.get("tax_amount")))
 		for tax in doc.get("taxes") or []
 		if is_output_vat_account(tax.get("account_head"), doc.get("company"))
 	)
-	if any(charged.values()) or charged_amount:
+	if any(line.rate for line in vat.values()) or charged_amount:
 		frappe.throw(
 			_("A reverse charge supply carries no VAT: remove the Output VAT from the taxes."),
 			title=_("Reverse Charge"),

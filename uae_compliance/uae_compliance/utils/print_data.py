@@ -1,8 +1,13 @@
 import frappe
 from frappe.utils import flt, get_datetime, get_time, getdate
 
+from uae_compliance.uae_compliance.utils.margin import (
+	get_margin_weights,
+	get_original_margin_ratios,
+	share_in_cents,
+)
 from uae_compliance.uae_compliance.utils.tax_account import (
-	get_item_wise_vat_rates,
+	get_item_wise_vat,
 	get_output_vat_account,
 	is_output_vat_account,
 )
@@ -26,36 +31,49 @@ def get_output_vat_amount(doc, base: bool = False) -> float | None:
 
 
 def get_tax_invoice_data(doc) -> dict:
-	"""Everything a tax invoice print format needs, in document currency and in AED, so that the
-	templates carry no arithmetic. VAT per line is derived from the line's net amount and the VAT
-	rate applied to it."""
+	"""Invoice lines in document and company currency, using ERPNext's allocated base amounts."""
 	company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
-	conversion_rate = flt(doc.get("conversion_rate")) or 1
-	rates = get_item_wise_vat_rates(doc.get("taxes") or [], doc.company)
+	foreign = doc.currency != company_currency
+	total_vat = get_output_vat_amount(doc)
+	total_base_vat = get_output_vat_amount(doc, base=True)
+	margin = doc.get("uae_is_margin_scheme")
+	if margin:
+		ratios = get_original_margin_ratios(doc.items) if doc.is_return else {}
+		weights = get_margin_weights(doc.items, doc, ratios)
+		margin_vat = share_in_cents(flt(total_vat), weights)
+		base_margin_vat = share_in_cents(flt(total_base_vat), weights)
+	else:
+		item_vat = get_item_wise_vat(doc)
 
 	lines = []
-	for item in doc.items:
-		rate = rates.get(item.item_code)
+	for index, item in enumerate(doc.items):
 		net = flt(item.net_amount)
-		vat = flt(net * flt(rate) / 100, 2) if rate else 0.0
+		if margin:
+			rate = None
+			vat, base_vat = margin_vat[index], base_margin_vat[index]
+		else:
+			detail = item_vat.get(item.idx)
+			rate = detail.rate if detail else None
+			base_vat = flt(detail.amount, 2) if detail else 0.0
+			vat = flt(net * flt(rate) / 100, 2) if foreign else base_vat
 		lines.append(
 			{
 				"item": item,
 				"vat_rate": rate,
 				"vat_amount": vat,
-				"base_vat_amount": flt(vat * conversion_rate, 2),
+				"base_vat_amount": base_vat,
 				"total": net + vat,
-				"base_total": flt(flt(item.get("base_net_amount")) + vat * conversion_rate, 2),
+				"base_total": flt(flt(item.get("base_net_amount")) + base_vat, 2),
 			}
 		)
 
 	return {
 		"company_currency": company_currency,
 		"is_aed_company": company_currency == "AED",
-		"is_foreign_currency": doc.currency != company_currency,
+		"is_foreign_currency": foreign,
 		"lines": lines,
-		"vat": get_output_vat_amount(doc),
-		"base_vat": get_output_vat_amount(doc, base=True),
+		"vat": total_vat,
+		"base_vat": total_base_vat,
 	}
 
 

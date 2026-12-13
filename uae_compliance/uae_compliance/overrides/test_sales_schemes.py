@@ -200,13 +200,15 @@ class TestMarginScheme(VATReturnTestCase):
 		self.assertEqual(returned, [-20.0, 0.0])
 
 	def test_margin_vat_is_split_between_rows_by_margin(self):
+		from uae_compliance.uae_compliance.utils.print_data import get_tax_invoice_data
 		from uae_compliance.uae_compliance.utils.vat_return import get_invoice_rows
 
 		make_item("_Test Margin Item")
-		create_submitted_sales_invoice(
+		make_item("_Test Margin Loss")
+		doc = create_submitted_sales_invoice(
 			[
 				{"item_code": "_Test Margin Item", "rate": 1000, "uae_margin_purchase_price": 600},
-				{"item_code": "_Test Margin Item", "rate": 500, "uae_margin_purchase_price": 600},
+				{"item_code": "_Test Margin Loss", "rate": 500, "uae_margin_purchase_price": 600},
 			],
 			customer="_Test UAE Customer",
 			posting_date=self.date,
@@ -222,10 +224,11 @@ class TestMarginScheme(VATReturnTestCase):
 		)
 
 		rows = get_invoice_rows("Sales Invoice", self.company, self.date, self.date)
-		vat = sorted(round(row.output_vat_amount, 2) for row in rows)
+		vat = {row.item_code: row.output_vat_amount for row in rows}
 
 		# All of the VAT belongs to the first row; the row sold at a loss owes none.
-		self.assertEqual(vat, [0.0, 20.0])
+		self.assertEqual(vat, {"_Test Margin Item": 20, "_Test Margin Loss": 0})
+		self.assertEqual([line["total"] for line in get_tax_invoice_data(doc)["lines"]], [1020, 500])
 
 	def test_invoice_shows_no_tax_amount(self):
 		invoice = self._submitted()

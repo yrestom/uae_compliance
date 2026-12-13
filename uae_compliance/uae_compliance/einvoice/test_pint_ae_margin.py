@@ -125,14 +125,14 @@ class TestMarginSchemeDocument(MarginTestCase):
 		self.assertAlmostEqual(sum(lines), doc.grand_total, places=2)
 
 	def test_the_shares_are_whole_cents_that_add_up(self):
-		from uae_compliance.uae_compliance.einvoice.pint_ae_builder import _share_in_cents
+		from uae_compliance.uae_compliance.utils.margin import share_in_cents
 
-		self.assertEqual(_share_in_cents(0.08, [0.08] * 20).count(0.01), 8)
-		self.assertAlmostEqual(sum(_share_in_cents(0.08, [0.08] * 20)), 0.08)
-		self.assertEqual(_share_in_cents(0.01, [0.12, 0.12, 0.0]), [0.01, 0.0, 0.0])
-		self.assertEqual(_share_in_cents(-20, [500, 500]), [-10.0, -10.0])
-		self.assertEqual(_share_in_cents(5, [0, 0]), [0.0, 0.0])
-		self.assertEqual(_share_in_cents(0, [1, 2]), [0.0, 0.0])
+		self.assertEqual(share_in_cents(0.08, [0.08] * 20).count(0.01), 8)
+		self.assertAlmostEqual(sum(share_in_cents(0.08, [0.08] * 20)), 0.08)
+		self.assertEqual(share_in_cents(0.01, [0.12, 0.12, 0.0]), [0.01, 0.0, 0.0])
+		self.assertEqual(share_in_cents(-20, [500, 500]), [-10.0, -10.0])
+		self.assertEqual(share_in_cents(5, [0, 0]), [0.0, 0.0])
+		self.assertEqual(share_in_cents(0, [1, 2]), [0.0, 0.0])
 
 	def test_only_standard_rated_rows_are_allowed(self):
 		doc = self.margin_invoice()
