@@ -53,14 +53,20 @@ def refresh_status(doc, method):
 
 
 def matching_bills(doctype, filters, bills):
-	"""Keep literal number conflicts across dates and check equivalent numbers on the bill date."""
+	"""Check equivalent numbers on matching or missing bill dates and literal numbers across dates."""
 	number, date = ("bill_no", "bill_date") if doctype == PI else ("invoice_number", "invoice_date")
 	numbers = {value for value, _ in bills if value}
 	if not numbers:
 		return set()
-	alternatives = {number: ("in", list(numbers))}
-	if dates := {day for value, day in bills if value and day}:
-		alternatives[date] = ("in", list(dates))
+	dates = {day for value, day in bills if value and day}
+	alternatives = [[number, "in", list(numbers)]]
+	if doctype == SOURCE and any(value and not day for value, day in bills):
+		# An undated purchase can affect any invoice from this supplier, even if posted later.
+		alternatives = None
+	elif dates:
+		alternatives.append([date, "in", list(dates)])
+		if doctype == PI:
+			alternatives.append([date, "is", "not set"])
 	key = "parent" if doctype == "UAE Preceding Invoice" else "name"
 	rows = frappe.get_all(doctype, filters=filters, or_filters=alternatives, fields=[key, number])
 	return {row[key] for row in rows if any(bill_numbers_match(row[number], value) for value in numbers)}

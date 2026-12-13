@@ -175,20 +175,57 @@ class TestInboundTransactions(IntegrationTestCase):
 			"Warehouse", {"company": self.source.company, "is_group": 0, "disabled": 0}
 		)
 		self.source.save()
+		return self.independent_bill(self.source, self.source.warehouse)
+
+	def independent_bill(self, doc, warehouse):
 		return make_purchase_invoice(
-			[
-				dict(
-					item_code=self.source.items[0].item_code, qty=2, rate=450, warehouse=self.source.warehouse
-				)
-			],
-			taxes=[(get_vat_accounts(self.source.company)[1], 5, "Add")],
-			supplier=self.source.supplier,
-			company=self.source.company,
+			[dict(item_code=doc.items[0].item_code, qty=2, rate=450, warehouse=warehouse)],
+			taxes=[(get_vat_accounts(doc.company)[1], 5, "Add")],
+			supplier=doc.supplier,
+			company=doc.company,
 			bill_no="INV/42",
 			bill_date=DATE,
 			posting_date=DATE,
 			update_stock=1,
 		)
+
+	def test_undated_bill_before_fetch_requires_review_without_linking(self):
+		def post_bill(order, document):
+			self.bill = self.independent_bill(order, order.items[0].warehouse)
+			self.bill.bill_date = None
+			self.bill.insert().submit().reload()
+
+		self.source = make_source(before_fetch=post_bill)
+		self.assertFalse(self.bill.bill_date)
+		self.assertEqual(self.source.status, "Needs Review", self.source.review_reason)
+		self.assertIn(self.bill.name, self.source.review_reason)
+		self.assertFalse(self.source.existing_invoice)
+		self.assertFalse(frappe.db.get_value(reconciliation.LOG, self.source.einvoice_log, "link_name"))
+		for doctype in (PI, PR):
+			self.assertRaisesRegex(frappe.ValidationError, self.bill.name, self.purchase, doctype)
+		self.assert_stock_and_gl(self.bill, self.bill.items[0])
+
+	def test_undated_bill_posted_later_blocks_stale_drafts_until_cancelled(self):
+		bill = self.standalone_bill()
+		bill.posting_date = bill.due_date = "2026-10-07"
+		bill.bill_date = None
+		bill.bill_no = "INV/43"
+		bill.insert().reload()
+		self.assertFalse(bill.bill_date)
+		self.assertEqual(self.source.reload().status, "Ready", self.source.review_reason)
+		invoice, receipt = self.purchase(PI), self.purchase(PR)
+		bill.bill_no = "INV/42"
+		bill.save().submit().reload()
+		self.assertFalse(bill.bill_date)
+		self.assertEqual(self.source.reload().status, "Needs Review", self.source.review_reason)
+		self.assertIn(bill.name, self.source.review_reason)
+		self.assertFalse(self.source.existing_invoice)
+		self.assertFalse(frappe.db.get_value(reconciliation.LOG, self.source.einvoice_log, "link_name"))
+		for stale in (invoice, receipt):
+			self.assertRaisesRegex(frappe.ValidationError, bill.name, stale.insert)
+		self.assert_stock_and_gl(bill, bill.items[0])
+		bill.cancel()
+		self.assertEqual(self.source.reload().status, "Ready", self.source.review_reason)
 
 	def test_equivalent_standalone_bill_prevents_duplicate_before_reconciliation(self):
 		bill = self.standalone_bill()

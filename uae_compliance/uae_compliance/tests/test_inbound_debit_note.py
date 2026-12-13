@@ -277,6 +277,26 @@ class TestInboundDebitNote(IntegrationTestCase):
 			[(row.name, bill.items[0].name, -1) for row in full.items],
 		)
 
+	def test_undated_partial_debit_note_prevents_repeating_the_same_credit(self):
+		source = make_source()
+		bill = purchase(source).insert().submit()
+		credit = receive_credit(source)
+		stale = debit(credit)
+		note = purchase_invoice.make_debit_note(bill.name)
+		note.bill_no, note.bill_date = "CN/42", None
+		note.posting_date, note.set_posting_time = CREDIT_DATE, 1
+		note.disable_rounded_total = 1
+		note.items[0].qty = note.items[0].received_qty = -1
+		note.insert().submit().reload()
+		self.assertFalse(note.bill_date)
+		self.assertEqual((note.items[0].qty, note.grand_total, note.outstanding_amount), (-1, -472.5, -472.5))
+		self.assertEqual(credit.reload().status, "Needs Review", credit.review_reason)
+		self.assertIn(note.name, credit.review_reason)
+		self.assertFalse(frappe.db.get_value(form.LOG, credit.einvoice_log, "link_name"))
+		self.assertRaisesRegex(frappe.ValidationError, note.name, debit, credit)
+		self.assertRaisesRegex(frappe.ValidationError, note.name, stale.insert)
+		self.assertEqual(debit(receive_credit(source, "CN-43")).grand_total, -472.5)
+
 	def test_native_debit_note_is_counted_once_and_prevents_a_duplicate(self):
 		source = make_source()
 		bill = purchase(source).insert().submit()
