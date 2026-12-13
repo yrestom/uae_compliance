@@ -6,11 +6,13 @@ from uae_compliance.tests import (
 	create_submitted_sales_invoice,
 	disable_einvoicing,
 	enable_einvoicing,
+	get_customer_address,
 	get_uae_test_company,
 	make_address,
 	make_customer,
 	make_item,
 	make_sales_invoice,
+	make_usd_party_account,
 	set_company_address,
 )
 from uae_compliance.uae_compliance.utils.print_data import (
@@ -22,6 +24,68 @@ from uae_compliance.uae_compliance.utils.qr_code import get_tax_invoice_qr_code
 
 def _print(doc, print_format):
 	return frappe.get_print("Sales Invoice", doc.name, print_format=print_format)
+
+
+class TestDiscountedVAT(FrappeTestCase):
+	def setUp(self):
+		frappe.db.savepoint("discounted_sale")
+		self.addCleanup(frappe.db.rollback, save_point="discounted_sale")
+		self.company = get_uae_test_company()
+		configure_vat_settings(self.company)
+		self.date = frappe.utils.get_year_start(frappe.utils.today())
+		make_item("_Test Discount Item")
+		make_customer("_Test Discount Customer", "100987654321003")
+
+	def discounted_sale(self, **kwargs):
+		doc = make_sales_invoice(
+			[{"item_code": "_Test Discount Item", "rate": 1000}],
+			posting_date=self.date,
+			customer="_Test Discount Customer",
+			customer_address=get_customer_address("_Test Discount Customer"),
+			uae_emirate="Dubai",
+			**kwargs,
+		).insert()
+		self.assertEqual(get_tax_invoice_data(doc)["vat"], 50)
+		doc.apply_discount_on = "Grand Total"
+		doc.discount_amount = 105
+		doc.save()
+		doc.submit()
+		doc.reload()
+		self.assertEqual((doc.net_total, doc.grand_total), (900, 945))
+		tax = doc.taxes[0]
+		self.assertEqual((tax.tax_amount, tax.tax_amount_after_discount_amount), (50, 45))
+		return doc
+
+	def test_discount_and_its_credit_note(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		doc = self.discounted_sale()
+		data = get_tax_invoice_data(doc)
+		self.assertEqual((data["vat"], data["base_vat"]), (45, 45))
+		html = _print(doc, "UAE Tax Invoice")
+		self.assertIn("45.00", html.partition("Total VAT")[2].partition("</tr>")[0])
+
+		credit = make_return_doc("Sales Invoice", doc.name)
+		credit.posting_date = self.date
+		credit.set_posting_time = 1
+		credit.uae_emirate = "Dubai"
+		credit.uae_credit_note_reason = "Returned"
+		credit.insert()
+		credit.submit()
+		credit.reload()
+		self.assertEqual(get_tax_invoice_data(credit)["vat"], -45)
+		self.assertEqual(get_credit_note_values(credit)["tax_on_difference"], -45)
+
+	def test_foreign_currency_discount(self):
+		doc = self.discounted_sale(
+			currency="USD",
+			conversion_rate=3.6725,
+			debit_to=make_usd_party_account(self.company, "Receivable"),
+		)
+		data = get_tax_invoice_data(doc)
+		self.assertEqual(data["vat"], 45)
+		self.assertEqual(data["base_vat"], doc.taxes[0].base_tax_amount_after_discount_amount)
+		self.assertAlmostEqual(data["base_vat"], 165.26, places=2)
 
 
 class TestTaxInvoicePrintFormats(FrappeTestCase):

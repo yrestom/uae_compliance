@@ -260,11 +260,40 @@ class TestMicrovista(EInvoiceTestCase):
 		model = documents[0].model
 		self.assertEqual(model["issue_date"], "2026-10-05")
 		self.assertEqual(model["lines"], 2)
-		self.assertEqual(model["payable"], 105)
+		self.assertEqual((model["taxable"], model["tax_total"], model["payable"]), (100, 5, 105))
 		self.assertEqual(model["kind"], "Invoice")
 		# The list gives the bare scheme where it does not hold the buyer's id.
 		self.assertEqual(model["seller_tin"], "1555555555")
 		self.assertEqual(model["buyer_tin"], "1234567890")
+
+	def test_inbound_keeps_the_invoice_currency_and_zero_amount_due(self):
+		row = {"invoiceMasterId": "paid", "totalAmount": 900}
+		detail = {
+			"invoice": {"invoiceCurrencyCode": "US Dollar"},
+			"invoiceDetail": {
+				"invoiceTotalAmountWithoutTax": 900,
+				"invoiceTotalTaxAmount": 45,
+				"invoiceTotalAmountWithTax": "",
+				"amountDueForPayment": 0,
+			},
+		}
+		with patch(POST, side_effect=[reply(TOKEN), reply({"data": detail})]):
+			model = self.provider.fetch_purchase(row).model
+
+		self.assertEqual(model["currency"], "USD")
+		self.assertEqual((model["taxable"], model["tax_total"], model["payable"]), (900, 45, 0))
+
+	def test_inbound_falls_back_to_the_tax_inclusive_detail_total(self):
+		row = {"invoiceMasterId": "unpaid", "totalAmount": 900, "taxAmount": 45}
+		detail = {
+			"Invoice": {"InvoiceCurrencyCode": "USD"},
+			"InvoiceDetail": {"InvoiceTotalAmountWithTax": 945, "AmountDueForPayment": None},
+		}
+		with patch(POST, side_effect=[reply(TOKEN), reply({"data": detail})]):
+			model = self.provider.fetch_purchase(row).model
+
+		self.assertEqual(model["currency"], "USD")
+		self.assertEqual((model["taxable"], model["tax_total"], model["payable"]), (900, 45, 945))
 
 	def test_purchase_listing_restarts_once_for_the_complete_sandbox_count(self):
 		rows = [{"invoiceMasterId": str(i), "totalCount": 1082} for i in range(1082)]

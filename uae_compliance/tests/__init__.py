@@ -377,10 +377,23 @@ def make_uae_company(name: str, abbr: str) -> str:
 	)
 
 
-def create_submitted_purchase_invoice(
+def make_usd_party_account(company, account_type):
+	abbr = frappe.get_cached_value("Company", company, "abbr")
+	account = frappe.get_doc(
+		doctype="Account",
+		company=company,
+		account_name=f"_Test USD {account_type}",
+		parent_account=f"Accounts {account_type} - {abbr}",
+		account_type=account_type,
+		account_currency="USD",
+	).insert()
+	return account.name
+
+
+def make_purchase_invoice(
 	rows=None, taxes=(), posting_date=None, supplier="_Test UAE Supplier", company=None, **kwargs
 ):
-	"""A submitted Purchase Invoice. `taxes` is a list of (account, rate, add_deduct) tuples."""
+	"""A draft Purchase Invoice. `taxes` is a list of (account, rate, add_deduct) tuples."""
 	company = company or get_uae_test_company()
 	make_item("_Test Print Item")
 	if not frappe.db.exists("Supplier", supplier):
@@ -413,6 +426,11 @@ def create_submitted_purchase_invoice(
 			**kwargs,
 		}
 	)
+	return doc
+
+
+def create_submitted_purchase_invoice(*args, **kwargs):
+	doc = make_purchase_invoice(*args, **kwargs)
 	doc.insert()
 	doc.submit()
 	return doc

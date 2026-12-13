@@ -22,7 +22,7 @@ def get_output_vat_amount(doc, base: bool = False) -> float | None:
 	if not get_output_vat_account(company):
 		return None
 
-	field = "base_tax_amount" if base else "tax_amount"
+	field = "base_tax_amount_after_discount_amount" if base else "tax_amount_after_discount_amount"
 	return sum(
 		flt(tax.get(field))
 		for tax in doc.get("taxes") or []

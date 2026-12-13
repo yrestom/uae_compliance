@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta
 from time import monotonic
 
 import frappe
+import pycountry
 import requests
 from frappe import _
 from frappe.utils import cint, flt
@@ -398,8 +399,7 @@ class MicrovistaASP(ASPClient):
 		return documents
 
 	def _inbound_model(self, row: dict) -> dict:
-		"""A received invoice in the shape `inbound.parse_document` gives. The list carries the
-		header; the invoice itself supplies the currency and the lines."""
+		"""A received invoice in the shape `inbound.parse_document` gives."""
 		body = self._call(
 			"get-purchase-invoice-details-by-id", params={"invoiceId": row["invoiceMasterId"]}, json={}
 		)
@@ -415,6 +415,17 @@ class MicrovistaASP(ASPClient):
 
 		lines = detail.get("Items") or detail.get("items") or []
 		issued = row.get("invoiceDate") or ""
+		# The currency field can contain an ISO name such as UAE Dirham instead of the code.
+		currency = (
+			invoice.get("InvoiceCurrencyCode") or invoice.get("invoiceCurrencyCode") or ""
+		).strip() or "AED"
+		named_currency = pycountry.currencies.get(name=currency)
+
+		# The list's totalAmount can be net of VAT. Use the invoice totals when available,
+		# keeping the amount due separate because an advance can reduce it to zero.
+		totals = detail.get("InvoiceDetail") or detail.get("invoiceDetail") or {}
+		tax = _detail_amount(totals, "InvoiceTotalTaxAmount", flt(row.get("taxAmount")))
+		gross = _detail_amount(totals, "InvoiceTotalAmountWithTax", flt(row.get("totalAmount")))
 
 		return {
 			"kind": "CreditNote" if row.get("invoiceType") in ("381", "81") else "Invoice",
@@ -422,20 +433,25 @@ class MicrovistaASP(ASPClient):
 			"number": row.get("invoiceNumber") or "",
 			"uuid": row.get("uuid") or "",
 			"issue_date": _iso_date(issued),
-			"currency": invoice.get("invoiceCurrencyCode") or "AED",
+			"currency": named_currency.alpha_3 if named_currency else currency,
 			"seller_tin": _tin(row.get("sellerElectronicID")),
 			"seller_trn": row.get("sellerTRN") or "",
 			"seller_name": row.get("sellerName") or "",
 			"buyer_tin": _tin(row.get("buyerElectronicID")),
 			"buyer_trn": row.get("buyerTRN") or "",
-			"tax_total": flt(row.get("taxAmount")),
-			"payable": flt(row.get("totalAmount")),
-			"taxable": flt(row.get("totalAmount")) - flt(row.get("taxAmount")),
+			"tax_total": tax,
+			"payable": _detail_amount(totals, "AmountDueForPayment", gross),
+			"taxable": _detail_amount(totals, "InvoiceTotalAmountWithoutTax", gross - tax),
 			"lines": len(lines),
 		}
 
 
 # ---------------------------------------------------------------------- mapping
+
+
+def _detail_amount(totals: dict, field: str, default: float) -> float:
+	value = totals.get(field, totals.get(field[0].lower() + field[1:]))
+	return flt(value) if value is not None and str(value).strip() else default
 
 
 def _delivery(details: dict | None) -> dict:
