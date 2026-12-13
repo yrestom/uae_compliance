@@ -86,7 +86,7 @@ Only companies enabled in **UAE Compliance Settings** send e-invoices (see the c
 5. **A sent invoice cannot be cancelled.** Issue a credit note. To stop the cancellation of every invoice whose sending was attempted, including a rejected one, tick **Block Cancellation After an E-Invoice Was Sent** in UAE Compliance Settings. A workflow action such as "Request for cancelation" is not covered: add the condition `not doc.uae_einvoice_status` to its transition so that it is hidden once an e-invoice exists. An invoice whose last send attempt has no known outcome (for example, a timeout) also cannot be cancelled: use **Retry** until the status is settled.
 6. Logs are kept for five years, seven for an invoice with an item ticked **Real Estate**, and cannot be deleted before.
 
-Received invoices appear as **inbound** logs, matched to your suppliers by TIN or TRN. One that cannot be read or is addressed to someone else is marked Invalid with the reason. Entering them as Purchase Invoices is still done by hand.
+Each receipt appears in **UAE E-Invoice Log** with **Direction** set to **Inbound**. Unreadable documents and those addressed to another company are marked **Invalid** with the reason. Open **UAE Inbound Invoice** in **UAE Compliance** to review the invoices prepared automatically.
 
 ### Check one company's connection and invoices
 
@@ -108,6 +108,16 @@ For **Microvista**, large fetches save documents in batches and continue automat
 
 If **Tronstride** lists a document but its XML file is unavailable, run **Fetch Purchase Invoices** again later to retry the download. For other providers, check **Error Log** before retrying.
 
+### Prepare a received invoice
+
+1. After a scheduled fetch or **Fetch Purchase Invoices**, open **UAE Inbound Invoice** in the **UAE Compliance** workspace. Filter by **Company**, **Environment**, **Supplier** or **Status**. Open the invoice number and check the seller and date against the **E-Invoice Log**.
+2. Check **Supplier**. A unique TIN or TRN match fills it in. If the identifiers are missing, ambiguous or disagree, select the supplier yourself. Save to match its part numbers.
+3. Check the **Items**. Each row shows the seller's description alongside your **Item Code**, quantity, **UOM**, net amount and **Mapping Status**. A buyer code or this supplier's **Supplier Part Number** can identify an item. Conflicting matches and ambiguous units need your choice. Expand a row to check the original identifiers, unit, price basis, allowance, charge, VAT and order references. A **Net Price** of 100000 for a **Price Base Qty** of 11 means one unit has a net amount of 9090.91 before line adjustments.
+4. Check **Net Total**, **VAT**, **Total Including VAT** and **Amount Due** separately. For example, two units at AED 450 with AED 45 VAT total AED 945. An advance of AED 945 leaves zero due.
+5. Choose **Save**. **Mapped** means the supplier and lines are mapped. For **Needs Review**, read **Review Reason** and check each indicated row. Missing provider details need checking against the original invoice. Saving records your choices for this invoice only. It creates no suppliers, items, Purchase Invoices or Purchase Receipts.
+
+The same provider reference is skipped on later fetches. A second reference for the same seller and UUID in the same company and environment stays in the log. Different details for that UUID require review. **Invalid** documents, credit notes and uncertain document types stay in the log for investigation. Check **Errors** or **Status Detail**.
+
 ### What cannot be sent yet
 
 A charge in the taxes table that is not VAT, such as freight, cannot be sent: it has no VAT category. Enter it as an item row instead. A discount on the whole invoice is sent, spread into the item rows.
@@ -115,6 +125,8 @@ A charge in the taxes table that is not VAT, such as freight, cannot be sent: it
 Invoices of metal scrap under the reverse charge and VAT that differs from the rows are refused or logged as Invalid with a clear message. Supplies the system leaves out (exempt financial services, airline e-tickets, sovereign activity) are not detected by themselves: set the **E-Invoice Exclusion** on their Items (an invoice whose rows all carry the same one is left out) or choose it on the invoice. Self-billing invoices are also unsupported, but the app does not detect or reject them: identify them yourself and issue all unsupported invoices outside the app, following your provider's process until support is added. A company whose own currency is not AED cannot send e-invoices.
 
 ### Reconciling purchases with received e-invoices
+When the log has no supplier, matching uses the **Supplier** saved on **UAE Inbound Invoice**. A conflicting choice is flagged for review and leaves the original log supplier in use. Matching uses submitted Purchase Invoices only.
+
 Open the report **UAE Purchase Reconciliation**, choose the company and period and press **Run Matching**. Received e-invoices are matched with your Purchase Invoices by supplier, bill number, date and amounts (the taxable amount and VAT may differ by AED 1 in total):
 - **Exact Match** and **Suggested Match** are linked for you. A suggestion differs in how the number is written or in the date.
 - **Mismatch** rows are likely pairs that differ too much: select one and choose **Actions > Link** to accept it.
