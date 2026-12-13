@@ -389,9 +389,9 @@ def _check_currency(xml) -> list[str]:
 def _check_conditional(xml, is_credit_note: bool, line_tag: str) -> list[str]:
 	errors = []
 	if is_credit_note:
-		if not _x(xml, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"):
-			errors.append(_("A credit note must refer to the invoice it credits."))
 		reason = _text(xml, "cac:DiscrepancyResponse/cbc:ResponseCode")
+		if reason != "VD" and not _x(xml, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"):
+			errors.append(_("A credit note must refer to the invoice it credits."))
 		if reason not in CREDIT_REASONS:
 			errors.append(
 				_("A credit note needs a reason code from the list ({0}).").format(", ".join(CREDIT_REASONS))

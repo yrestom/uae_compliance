@@ -15,6 +15,7 @@ from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoi
 	LOG,
 	_source_issues,
 	check_readiness,
+	make_debit_note,
 	make_purchase_receipt,
 	purchase_status,
 )
@@ -82,6 +83,40 @@ def purchase_detail(reference="ref-42"):
 			}
 		],
 	}
+
+
+def credit_detail(reference="credit-ref", number="CN-42", reason="DL8.61.1.A"):
+	detail = purchase_detail(reference)
+	detail["Invoice"].update(
+		InvoiceNumber=number,
+		UUID=f"uuid-{number}",
+		InvoiceTypeCode="Tax credit note",
+		CreditNoteReasonCode=reason,
+		PrecedingInvoices=[{"PrecedingInvoiceReference": "INV-42", "PrecedingInvoiceIssueDate": DATE}],
+	)
+	detail["InvoiceDetail"].update(
+		InvoiceTotalAmountWithoutTax=75,
+		InvoiceTotalTaxAmount=0,
+		InvoiceTotalAmountWithTax=75,
+		AmountDueForPayment=75,
+	)
+	detail["Additional"].clear()
+	detail["Items"][0].update(
+		ItemName="Service",
+		ItemType="Service",
+		ItemSellerIdentifier=None,
+		InvoicedQuantity=1,
+		InvoicedQuantityUnitOfMeasureCode="accounting unit",
+		ItemNetPrice=75,
+		ItemPriceBaseQuantityUnitOfMeasureCode="E50",
+		InvoiceLineNetAmount=75,
+		InvoicedItemTaxCategoryCode="Zero rated",
+		InvoicedItemTaxRate=0,
+		VatLineAmount=0,
+		InvoiceLinePurchaseOrderReference=None,
+		ReferencedPurchaseOrderLineReference=None,
+	)
+	return detail
 
 
 class TestSourceVAT(UnitTestCase):
@@ -174,6 +209,8 @@ class TestInboundInvoice(IntegrationTestCase):
 		self.assertEqual(frappe.parse_json(log.payload)["lines"], 1)
 		self.assertNotIn("CH-450", log.payload)
 		doc = frappe.get_doc(INVOICE, {"einvoice_log": log.name})
+		self.assertEqual(doc.document_type, "Invoice")
+		self.assertRaises(frappe.ValidationError, make_debit_note, doc.name)
 		self.assertEqual(
 			(doc.invoice_number, doc.items[0].mapping_status, doc.supplier, doc.currency),
 			("INV-42", "Mapped", self.supplier, "AED"),
@@ -378,30 +415,118 @@ class TestInboundInvoice(IntegrationTestCase):
 		self.assertEqual(doc.status, "Needs Review")
 		self.assertFalse(line.uom)
 
-	def test_credit_notes_and_uncertain_types_stay_in_the_log(self):
-		for kind in ("Tax credit note", 381, "81", "Commercial invoice"):
+	def test_unsupported_and_conflicting_types_stay_in_the_log(self):
+		for kind in (261, "Self billed credit note", "Commercial invoice"):
 			detail = purchase_detail(str(kind))
 			detail["Invoice"]["InvoiceTypeCode"] = kind
 			log = self.receive(detail)
 			self.assertFalse(frappe.db.exists(INVOICE, {"einvoice_log": log.name}))
-			if kind != "Commercial invoice":
-				self.assertEqual(log.document_type, "Credit Note")
-		detail = purchase_detail()
+		log = self.receive(purchase_detail(), listed_type="381")
+		self.assertEqual(log.document_type, "Credit Note")
+		for old_type in ("", "380"):
+			if old_type:
+				payload = frappe.parse_json(log.payload)
+				payload["type_code"] = old_type
+				log.db_set("payload", frappe.as_json(payload))
+			self.call.side_effect = [{"data": purchase_detail()}]
+			result = inbound.recover_microvista(self.company, "Sandbox", [log.name])
+			self.assertIn("conflicting", result[log.name])
+			self.assertFalse(frappe.db.exists(INVOICE, {"einvoice_log": log.name}))
+		detail = credit_detail()
 		detail["Buyer"]["ElectronicAddress"] = "1654321098"
-		self.assertEqual(self.receive(detail).status, "Invalid")
-		self.assertFalse(frappe.db.exists(INVOICE, self.filters))
+		log = self.receive(detail)
+		self.assertEqual(log.status, "Invalid")
+		self.assertFalse(frappe.db.exists(INVOICE, {"einvoice_log": log.name}))
 
-	def test_commercial_credit_note_labels_in_list_or_detail_are_returns(self):
-		for label in ("Commercial credit note", "Credit note related to goods or services"):
-			for source in ("list", "detail"):
-				with self.subTest(label=label, source=source):
-					detail = purchase_detail(f"{source}-{label}")
-					detail["Invoice"]["InvoiceTypeCode"] = label if source == "detail" else None
-					log = self.receive(detail, listed_type=label if source == "list" else None)
-					self.assertEqual(log.document_type, "Credit Note")
-					self.assertFalse(frappe.db.exists(INVOICE, {"einvoice_log": log.name}))
-					received = reconciliation.get_received(self.company, DATE, DATE)
-					self.assertTrue(next(row["is_return"] for row in received if row["name"] == log.name))
+	def test_volume_discount_and_multiple_invoices_are_for_review(self):
+		for index, kind in enumerate(
+			("Commercial credit note", "Credit note related to goods or services", 81)
+		):
+			detail = credit_detail(f"discount-{index}", f"VD-{index}", "VD")
+			detail["Invoice"].update(InvoiceTypeCode=None if index == 0 else kind, PrecedingInvoices=[])
+			detail["Items"][0].update(InvoicedItemTaxCategoryCode="Exempt")
+			log = self.receive(detail, listed_type=kind if index == 0 else None)
+			doc = frappe.get_doc(INVOICE, {"einvoice_log": log.name})
+			self.assertEqual((doc.document_type, doc.credit_note_type_code), ("Credit Note", "81"))
+			self.assertEqual((doc.status, doc.preceding_invoices), ("Needs Review", []))
+			self.assertEqual(doc.credit_note_reason, "Volume discount")
+			self.assertRaises(frappe.ValidationError, make_debit_note, doc.name)
+
+		detail = credit_detail()
+		detail["Invoice"]["InvoiceTypeCode"] = 381
+		detail["Invoice"]["PrecedingInvoices"].append({"PrecedingInvoiceReference": "INV-43"})
+		log = self.receive(detail)
+		doc = frappe.get_doc(INVOICE, {"einvoice_log": log.name})
+		self.assertEqual([ref.invoice_number for ref in doc.preceding_invoices], ["INV-42", "INV-43"])
+		self.assertFalse(doc.original_inbound_invoice())
+		self.assertRaises(frappe.ValidationError, make_debit_note, doc.name)
+		doc.preceding_invoices.pop()
+		self.assertRaises(frappe.CannotChangeConstantError, doc.save)
+
+	def test_recover_historical_service_credit_without_rewriting_or_matching_a_positive_bill(self):
+		self.make_supplier()
+		service = credit_detail("service", "INV-75")
+		service["Invoice"].update(InvoiceTypeCode="380", CreditNoteReasonCode="", PrecedingInvoices=[])
+		original = self.receive(service)
+		detail = credit_detail(reason="If the supply was cancelled.")
+		detail["Invoice"]["PrecedingInvoices"][0]["PrecedingInvoiceReference"] = "INV-75"
+		with patch.object(inbound, "prepare_invoice", return_value="Historical receipt"):
+			log = self.receive(detail)
+		payload = frappe.parse_json(log.payload)
+		payload.update(kind="Invoice", type_code="Tax credit note")
+		log.db_set({"document_type": "Invoice", "payload": frappe.as_json(payload), "taxable_amount": 70})
+		self.call.side_effect = [{"data": detail}]
+		name = inbound.recover_microvista(self.company, "Sandbox", [log.name])[log.name]
+		doc = frappe.get_doc(INVOICE, name)
+		self.assertEqual((doc.document_type, doc.credit_note_type_code), ("Credit Note", "381"))
+		self.assertEqual(
+			(doc.credit_note_reason_code, doc.credit_note_reason),
+			("DL8.61.1.A", "If the supply was cancelled."),
+		)
+		self.assertEqual(
+			(doc.items[0].qty, doc.items[0].price, doc.net_total, doc.tax_amount), (1, 75, 75, 0)
+		)
+		self.assertEqual(doc.items[0].item_type, "Service")
+		self.assertEqual(str(doc.preceding_invoices[0].invoice_date), DATE)
+		state = purchase_status(name)
+		self.assertEqual(state["original_inbound_invoice"], original.status_detail)
+		self.assertFalse(state["original_purchase_invoice"])
+		self.assertEqual((state["status"], state["receipt_status"]), ("Needs Review", "Not Required"))
+		for create in (create_invoice, make_purchase_receipt, make_debit_note):
+			self.assertRaises(frappe.ValidationError, create, name)
+		doc.save().reload()
+		doc.document_type = "Invoice"
+		self.assertRaises(frappe.CannotChangeConstantError, doc.save)
+
+		bill = (
+			make_purchase_invoice(
+				[{"rate": 75}],
+				company=self.company,
+				supplier=self.supplier,
+				bill_no="CN-42",
+				posting_date=DATE,
+				bill_date=DATE,
+			)
+			.insert()
+			.submit()
+		)
+		reconciliation.run_matching(self.company, DATE, DATE)
+		self.assertFalse(log.reload().link_name)
+		self.assertRaises(frappe.ValidationError, reconciliation.link_documents, log.name, bill.name)
+		self.assertEqual(
+			(log.document_type, log.taxable_amount, log.status_detail), ("Invoice", 70, "Historical receipt")
+		)
+		received = reconciliation.get_received(self.company, DATE, DATE)
+		credit = next(row for row in received if row["name"] == log.name)
+		self.assertEqual((credit["is_return"], credit["taxable"], credit["tax"]), (True, 75, 0))
+
+		detail["Invoice"]["InvoiceMasterId"] = "repeat-credit"
+		self.assertIn(name, self.receive(detail).status_detail)
+		self.assertFalse(doc.reload().source_issue)
+		detail["Invoice"]["InvoiceMasterId"] = "changed-credit"
+		detail["Invoice"]["PrecedingInvoices"][0]["PrecedingInvoiceReference"] = "INV-99"
+		self.receive(detail)
+		self.assertIn("different details", doc.reload().source_issue)
 
 	def test_recover_by_saved_reference_and_keep_old_log(self):
 		detail = purchase_detail()

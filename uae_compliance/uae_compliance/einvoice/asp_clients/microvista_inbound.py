@@ -7,16 +7,29 @@ from frappe import _
 from frappe.utils import flt
 
 from uae_compliance.exceptions import ServiceProviderError
-from uae_compliance.uae_compliance.constants.pint_ae import ENDPOINT_SCHEME
+from uae_compliance.uae_compliance.constants.pint_ae import CREDIT_REASONS, ENDPOINT_SCHEME
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
 
 CREDIT_NOTE_TYPES = {
-	"381",
-	"tax credit note",
-	"credit note",
-	"81",
-	"commercial credit note",
-	"credit note related to goods or services",
+	"381": "381",
+	"tax credit note": "381",
+	"credit note": "381",
+	"81": "81",
+	"commercial credit note": "81",
+	"credit note related to goods or services": "81",
+	"261": "261",
+	"self billed credit note": "261",
+	"self-billed credit note": "261",
+}
+
+# Purchase details may use the descriptions from Microvista's Master data sheet.
+CREDIT_REASON_LABELS = {
+	"If the supply was cancelled.": "DL8.61.1.A",
+	"If the tax treatment of the supply has changed due to a change in the nature of the supply.": "DL8.61.1.B",
+	"If the previously agreed consideration for the supply was altered for any reason (i.e. bad debt relief).": "DL8.61.1.C",
+	"If the recipient of goods or recipient of services returned them to the registrant in full or in part and the Consideration was returned in full or in part.": "DL8.61.1.D",
+	"If the tax was charged or tax treatment was applied in error.": "DL8.61.1.E",
+	"Volume Discount.": "VD",
 }
 
 
@@ -58,7 +71,11 @@ def read_purchase(row, detail):
 	# A credit note can be labelled on either the list or the detail.
 	listed_type = str(row.get("invoiceType") or "").strip()
 	type_code = str(invoice.get("invoicetypecode") or listed_type).strip()
-	credit = any(code.lower() in CREDIT_NOTE_TYPES for code in (listed_type, type_code))
+	types = {CREDIT_NOTE_TYPES.get(code.lower()) for code in (listed_type, type_code) if code}
+	credit = any(types)
+	if credit:
+		# Conflicting list/detail types stay in the log, never in positive purchasing.
+		type_code = types.pop() if len(types) == 1 else ""
 	currency = (invoice.get("invoicecurrencycode") or "").strip() or "AED"
 	named_currency = pycountry.currencies.get(name=currency)
 
@@ -96,13 +113,29 @@ def read_purchase(row, detail):
 		"paid_amount": flt(totals.get("paidamount")),
 		"rounding_amount": flt(totals.get("roundingamount")),
 		"purchase_order_reference": _fields(data.get("additional")).get("purchaseorderreference"),
-		"items": [_purchase_item(_fields(line)) for line in lines],
+		"items": [_purchase_item(_fields(line), credit) for line in lines],
 	}
+	if credit:
+		reason = (invoice.get("creditnotereasoncode") or "").strip()
+		preparation.update(
+			credit_note_reason_code=reason if reason in CREDIT_REASONS else CREDIT_REASON_LABELS.get(reason),
+			credit_note_reason=CREDIT_REASONS.get(reason, reason),
+			preceding_invoices=[],
+		)
+		for entry in invoice.get("precedinginvoices") or []:
+			fields = _fields(entry)
+			number = fields.get("precedinginvoicereference")
+			date = fields.get("precedinginvoiceissuedate")
+			if number or date:
+				preparation["preceding_invoices"].append(
+					{"invoice_number": number, "invoice_date": _iso_date(date or "") or None}
+				)
 	return InboundDocument(provider_reference=reference, model=model, preparation=preparation)
 
 
-def _purchase_item(line):
+def _purchase_item(line, credit):
 	return {
+		"item_type": line.get("itemtype") if credit else None,
 		"line_id": line.get("invoicelineidentifier"),
 		"description": line.get("itemdescription") or line.get("itemname"),
 		"seller_item_code": line.get("itemselleridentifier"),

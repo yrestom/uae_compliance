@@ -22,6 +22,36 @@ NS = {"cac": NAMESPACES["cac"], "cbc": NAMESPACES["cbc"]}
 
 
 class TestInboundVAT(UnitTestCase):
+	def test_credit_note_keeps_signed_quantities_and_all_preceding_invoices(self):
+		xml = f"""<CreditNote xmlns="{ROOTS['CreditNote']}" xmlns:cac="{NS['cac']}" xmlns:cbc="{NS['cbc']}">
+			<cbc:CreditNoteTypeCode>81</cbc:CreditNoteTypeCode>
+			<cac:DiscrepancyResponse><cbc:ResponseCode>DL8.61.1.D</cbc:ResponseCode></cac:DiscrepancyResponse>
+			<cac:BillingReference><cac:InvoiceDocumentReference>
+				<cbc:ID>INV-42</cbc:ID><cbc:IssueDate>2026-10-05</cbc:IssueDate>
+			</cac:InvoiceDocumentReference></cac:BillingReference>
+			<cac:BillingReference><cac:InvoiceDocumentReference>
+				<cbc:ID>INV-43</cbc:ID>
+			</cac:InvoiceDocumentReference></cac:BillingReference>
+			<cac:CreditNoteLine>
+				<cbc:CreditedQuantity unitCode="H87">-1</cbc:CreditedQuantity>
+				<cbc:LineExtensionAmount>-75</cbc:LineExtensionAmount>
+				<cac:Item><cac:CommodityClassification><cbc:CommodityCode>G</cbc:CommodityCode>
+				</cac:CommodityClassification></cac:Item>
+			</cac:CreditNoteLine>
+		</CreditNote>"""
+		source = inbound.parse_document(xml.encode())["preparation"]
+		self.assertEqual(source["credit_note_reason_code"], "DL8.61.1.D")
+		self.assertEqual(
+			source["preceding_invoices"],
+			[
+				{"invoice_number": "INV-42", "invoice_date": "2026-10-05"},
+				{"invoice_number": "INV-43", "invoice_date": None},
+			],
+		)
+		line = source["items"][0]
+		self.assertEqual(line["item_type"], "G")
+		self.assertEqual((line["qty"], line["source_uom"], line["net_amount"]), ("-1", "H87", "-75"))
+
 	def test_foreign_invoice_uses_only_document_currency_vat(self):
 		xml = f"""<Invoice xmlns="{ROOTS['Invoice']}" xmlns:cac="{NS['cac']}" xmlns:cbc="{NS['cbc']}">
 			<cbc:ID>INV-USD</cbc:ID><cbc:UUID>uuid-usd</cbc:UUID>
@@ -177,6 +207,29 @@ class TestInbound(PipelineTestCase):
 		)
 		self.assertEqual(work.grand_total, 2100)
 		self.assertEqual(work.status, "Needs Review")
+
+	def test_volume_discount_xml_can_arrive_without_a_reference(self):
+		xml = (
+			self._received_xml()
+			.replace(ROOTS["Invoice"], ROOTS["CreditNote"])
+			.replace("<Invoice ", "<CreditNote ")
+			.replace("</Invoice>", "</CreditNote>")
+			.replace("InvoiceLine", "CreditNoteLine")
+			.replace("InvoicedQuantity", "CreditedQuantity")
+			.replace(
+				"<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>",
+				"<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>"
+				"<cac:DiscrepancyResponse><cbc:ResponseCode>VD</cbc:ResponseCode></cac:DiscrepancyResponse>",
+			)
+		)
+		self._enable(**{"REF-VD": xml})
+		self.assertEqual(inbound.receive(self.company), 1)
+		log = frappe.get_doc("UAE E-Invoice Log", {"provider_reference": "REF-VD"})
+		self.assertEqual(log.status, "Delivered", log.errors)
+		doc = frappe.get_doc("UAE Inbound Invoice", {"einvoice_log": log.name})
+		self.assertEqual(
+			(doc.credit_note_reason_code, doc.items[0].qty, doc.status), ("VD", 2, "Needs Review")
+		)
 
 	def test_tronstride_fetch_reports_unavailable_xml_and_retries_only_missing_documents(self):
 		frappe.db.savepoint("before_tronstride_fetch")

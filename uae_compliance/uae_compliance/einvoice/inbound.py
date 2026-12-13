@@ -15,11 +15,13 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_DELIVERED,
 	STATUS_INVALID,
 )
+from uae_compliance.uae_compliance.constants.pint_ae import CREDIT_REASONS
 from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import (
 	INVOICE,
 	find_supplier,
 	prepare_invoice,
 )
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import CREDIT_NOTE_TYPES
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS
 from uae_compliance.uae_compliance.einvoice.registry import build_client, get_company_setting
 from uae_compliance.uae_compliance.einvoice.validators import validate_xml
@@ -37,7 +39,7 @@ def _text(node, path: str) -> str:
 	return found[0].strip() if isinstance(found[0], str) else (found[0].text or "").strip()
 
 
-def _invoice_line(line):
+def _invoice_line(line, credit):
 	def amount(charge):
 		return sum(
 			flt(_text(row, "cbc:Amount"))
@@ -47,13 +49,15 @@ def _invoice_line(line):
 
 	item = "cac:Item"
 	tax = f"{item}/cac:ClassifiedTaxCategory"
+	quantity = "cbc:CreditedQuantity" if credit else "cbc:InvoicedQuantity"
 	return {
+		"item_type": _text(line, f"{item}/cac:CommodityClassification/cbc:CommodityCode") if credit else None,
 		"line_id": _text(line, "cbc:ID"),
 		"description": _text(line, f"{item}/cbc:Description") or _text(line, f"{item}/cbc:Name"),
 		"seller_item_code": _text(line, f"{item}/cac:SellersItemIdentification/cbc:ID"),
 		"buyer_item_code": _text(line, f"{item}/cac:BuyersItemIdentification/cbc:ID"),
-		"qty": _text(line, "cbc:InvoicedQuantity"),
-		"source_uom": _text(line, "cbc:InvoicedQuantity/@unitCode"),
+		"qty": _text(line, quantity),
+		"source_uom": _text(line, f"{quantity}/@unitCode"),
 		"price": _text(line, "cac:Price/cbc:PriceAmount"),
 		"price_base_qty": _text(line, "cac:Price/cbc:BaseQuantity"),
 		"price_base_uom": _text(line, "cac:Price/cbc:BaseQuantity/@unitCode"),
@@ -88,6 +92,7 @@ def parse_document(xml: bytes) -> dict:
 	type_tag = "InvoiceTypeCode" if kind == "Invoice" else "CreditNoteTypeCode"
 	line_tag = "InvoiceLine" if kind == "Invoice" else "CreditNoteLine"
 	lines = root.xpath(f"cac:{line_tag}", namespaces=_NS)
+	reason = _text(root, "cac:DiscrepancyResponse/cbc:ResponseCode")
 	return {
 		"kind": kind,
 		"type_code": _text(root, f"cbc:{type_tag}"),
@@ -109,7 +114,15 @@ def parse_document(xml: bytes) -> dict:
 			"paid_amount": flt(_text(root, "cac:LegalMonetaryTotal/cbc:PrepaidAmount")),
 			"rounding_amount": flt(_text(root, "cac:LegalMonetaryTotal/cbc:PayableRoundingAmount")),
 			"purchase_order_reference": _text(root, "cac:OrderReference/cbc:ID"),
-			"items": [_invoice_line(line) for line in lines] if kind == "Invoice" else [],
+			"items": [_invoice_line(line, kind == "CreditNote") for line in lines],
+			"credit_note_reason_code": reason,
+			"credit_note_reason": CREDIT_REASONS.get(reason),
+			"preceding_invoices": [
+				{"invoice_number": _text(ref, "cbc:ID"), "invoice_date": _text(ref, "cbc:IssueDate") or None}
+				for ref in root.xpath("cac:BillingReference/cac:InvoiceDocumentReference", namespaces=_NS)
+			]
+			if kind == "CreditNote"
+			else [],
 		},
 	}
 
@@ -377,13 +390,24 @@ def recover_microvista(company: str, environment: str, logs: list[str]) -> dict:
 				results[name] = _("Already received as {0}.").format(existing)
 				continue
 
-			document = client.fetch_purchase({"invoiceMasterId": log.provider_reference})
+			old = frappe.parse_json(log.payload) or {}
+			# Recovery only fetches the detail. Keep evidence from the original list too.
+			known_credit = old.get("kind") == "CreditNote" or log.document_type in (
+				"Credit Note",
+				_("Credit Note"),
+			)
+			old_type = str(old.get("type_code") or "").strip().lower()
+			if known_credit and old_type not in CREDIT_NOTE_TYPES:
+				results[name] = _("Review the conflicting credit note type in the E-Invoice Log.")
+				continue
+			document = client.fetch_purchase(
+				{"invoiceMasterId": log.provider_reference, "invoiceType": old_type}
+			)
 			if not document:
 				results[name] = _("Details unavailable. Retry this reference later.")
 				continue
 
 			details = document.model
-			old = frappe.parse_json(log.payload) or {}
 			identifiers = {
 				"number": log.document_number,
 				"uuid": log.uuid,
@@ -394,7 +418,8 @@ def recover_microvista(company: str, environment: str, logs: list[str]) -> dict:
 				"buyer_trn": old.get("buyer_trn"),
 			}
 			if (
-				any(value and details[key] != value for key, value in identifiers.items())
+				(known_credit and details["kind"] != "CreditNote")
+				or any(value and details[key] != value for key, value in identifiers.items())
 				or _check_addressee(company, details)
 				or not frappe.db.exists("Currency", details["currency"])
 			):
@@ -402,7 +427,7 @@ def recover_microvista(company: str, environment: str, logs: list[str]) -> dict:
 					"The details do not match this receipt or company. Review the provider reference."
 				)
 				continue
-			if details["kind"] == "Invoice" and not document.preparation["items"]:
+			if not document.preparation["items"]:
 				results[name] = _("Line details unavailable. Retry this reference later.")
 				continue
 			# Use today's unique match for preparation only. Never save it on the historical log.

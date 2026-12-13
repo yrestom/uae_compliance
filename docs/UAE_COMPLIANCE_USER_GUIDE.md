@@ -118,7 +118,18 @@ If **Tronstride** lists a document but its XML file is unavailable, run **Fetch 
 6. If the purchase is already recorded, check the links shown above **Purchasing**. To resolve an ambiguous match, select the submitted **Existing Purchase Invoice** or expand the item and choose **Existing Purchase Receipt** and **Purchase Receipt Line**. You can select a receipt even without an order.
 7. Choose **Save** to keep these selections. Saving creates no suppliers, items or purchase transactions. Read **Review Reason** for any missing details, differences or remaining quantities.
 
-The same provider reference is skipped on later fetches. A second reference for the same seller and UUID in the same company and environment stays in the log. Different details for that UUID require review. **Invalid** documents, credit notes and uncertain document types stay in the log for investigation. Check **Errors** or **Status Detail**.
+The same provider reference is skipped on later fetches. A second reference for the same seller and UUID in the same company and environment stays in the log. Different details for that UUID require review. **Invalid** documents and uncertain or unsupported document types stay in the log for investigation. Check **Errors** or **Status Detail**.
+
+### Review a supplier credit note
+
+1. In **UAE Inbound Invoice**, filter **Document Type** by **Credit Note**. Open the note and check **Credit Note Reason**, **Preceding Invoices**, **Items** and **Totals**. The quantities and amounts keep the supplier's signs. A positive amount on a supplier credit reduces a purchase.
+2. Check **Supplier**, **Item Code** and **UOM**, then **Save** any changes. Follow **Original Inbound Invoice** to review the source. **Original Purchase Invoice** appears when one submitted bill matches the supplier's reference and date, if supplied, for this company, supplier and currency. Until then, check **Review Reason**. An unbooked original cannot be used for a Debit Note.
+3. For a service cancellation or quantity return, use **Check Readiness** if needed. Choose **Create Debit Note** when ready. This opens a draft against the original bill or reopens an existing draft. Check **Supplier Invoice No** and **Supplier Invoice Date** against the credit note itself. Review the negative quantities, VAT and totals. **Disable Rounded Total** keeps the fils. **Update Stock** starts off and no payment is recorded automatically.
+4. Choose **Save**, then **Submit** when correct. Return to the credit note and open **UAE Purchase Reconciliation**. Choose the period and **Run Matching**. Only a submitted Debit Note can match a supplier credit.
+
+For example, cancelling a zero-rated service of AED 75 gives a Debit Note of AED −75. Returning one of the two chairs on INV-42 gives AED −450 net and AED −22.50 VAT, a total of AED −472.50. Review any physical stock return separately.
+
+For a price or tax correction, a volume discount, several originals or an unclear reference, review the note with Accounts. A volume discount can have no preceding invoice. If a manual return applies to a single bill, open the submitted **Purchase Invoice** and use **Create > Return / Debit Note**. Check for an existing Debit Note before entering another.
 
 ### Create and track purchases
 
