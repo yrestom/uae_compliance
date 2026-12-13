@@ -50,7 +50,11 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceNotSupportedError
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.overrides.transaction import get_default_exemption_reason
-from uae_compliance.uae_compliance.utils.margin import share_in_cents
+from uae_compliance.uae_compliance.utils.margin import (
+	get_margin_weights,
+	get_original_margin_ratios,
+	share_in_cents,
+)
 from uae_compliance.uae_compliance.utils.print_data import get_output_vat_amount
 from uae_compliance.uae_compliance.utils.tax_account import (
 	get_item_wise_vat,
@@ -663,12 +667,12 @@ class PintAEBuilder:
 	def _margin_vat_of(self, row) -> float:
 		"""The VAT on the margin that is part of a row's price. The VAT charged on the invoice is shared
 		among its rows in proportion to their margin (net amount less purchase price, never below zero),
-		so a row sold at a loss takes none and the shares add up to exactly what was charged. A credit
-		note shares its VAT in proportion to its rows' amounts."""
+		so a row sold at a loss takes none and the shares add up to exactly what was charged. A linked
+		credit uses the original row's margin ratio, even for a partial return."""
 		if "_margin_vat" not in self.__dict__:
 			doc = self.doc
 			if doc.get("is_return"):
-				weights = [abs(flt(r.net_amount)) for r in doc.items]
+				weights = get_margin_weights(doc.items, doc, get_original_margin_ratios(doc.items))
 			else:
 				weights = [
 					max(0.0, flt(r.net_amount) - flt(r.get("uae_margin_purchase_price"))) for r in doc.items

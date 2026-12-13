@@ -150,6 +150,33 @@ class TestMarginSchemeDocument(MarginTestCase):
 		self.assertEqual(_text(xml, "cac:LegalMonetaryTotal/cbc:PayableAmount"), "1020.00")
 		self.assertEqual(validate_xml(etree.tostring(xml)), [])
 
+	def test_full_and_partial_credits_keep_vat_on_the_original_profitable_line(self):
+		original = self.margin_invoice(
+			[
+				{"item_code": "_Test EInv Service", "qty": 2, "rate": 500, "uae_margin_purchase_price": 600},
+				{"item_code": "_Test EInv Service", "rate": 500, "uae_margin_purchase_price": 600},
+			],
+			vat=20,
+			submit=True,
+		)
+		credit = self.credit_note_of(original, 20)
+		full = self.xml(credit)
+
+		# Return only one of the two profitable units, keeping the entire loss line.
+		credit.items[0].qty = -1
+		credit.taxes[0].tax_amount = -10
+		credit.save()
+		credit.submit()
+		credit.reload()
+		partial = self.xml(credit)
+
+		for xml, expected in ((full, ["1020.00", "500.00"]), (partial, ["510.00", "500.00"])):
+			with self.subTest(expected=expected):
+				amounts = _find(xml, "cac:CreditNoteLine/cbc:LineExtensionAmount")
+				self.assertEqual([amount.text for amount in amounts], expected)
+				self.assertEqual(_text(xml, "cac:TaxTotal/cbc:TaxAmount"), "0.00")
+				self.assertEqual(validate_xml(etree.tostring(xml)), [])
+
 	def test_the_validator_ties_category_n_to_the_margin_flag(self):
 		xml = build_xml(self.margin_invoice())[0]
 
