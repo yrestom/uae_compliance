@@ -114,10 +114,9 @@ class TestDiscountedVAT(ReconciliationTestCase):
 		from frappe.desk.query_report import run
 
 		from uae_compliance.uae_compliance.einvoice import inbound
-		from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
-		from uae_compliance.uae_compliance.einvoice.registry import get_company_setting
+		from uae_compliance.uae_compliance.einvoice.asp_clients.test_microvista import POST, TOKEN, reply
+		from uae_compliance.uae_compliance.einvoice.registry import get_client
 
-		enable_einvoicing(self.company)
 		frappe.get_doc(doctype="Supplier", supplier_name=self.supplier, uae_tin="1555555555").insert()
 		doc = make_purchase_invoice(
 			[{"rate": 1000}],
@@ -137,21 +136,52 @@ class TestDiscountedVAT(ReconciliationTestCase):
 		tax = doc.taxes[0]
 		self.assertEqual((tax.tax_amount, tax.tax_amount_after_discount_amount), (50, 45))
 
-		model = {
-			"kind": "Invoice",
-			"number": "DISC-1",
+		frappe.db.set_value("Company", self.company, "uae_tin", "1234567890")
+		enable_einvoicing(
+			self.company,
+			provider="Microvista",
+			endpoint_url="https://asp.invalid",
+			client_id="test-id",
+			client_secret="test-secret",
+			extra_config=frappe.as_json({"client_code": "C123"}),
+		)
+		token_key = get_client(self.company)._token_key()
+		frappe.cache.delete_value(token_key)
+		self.addCleanup(frappe.cache.delete_value, token_key)
+		header = {
+			"invoiceMasterId": "discount-1",
+			"invoiceNumber": doc.bill_no,
+			"invoiceType": "380",
+			"invoiceDate": frappe.utils.getdate(doc.bill_date).strftime("%d-%m-%Y"),
 			"uuid": "discount",
-			"issue_date": self.today,
-			"currency": "AED",
-			"seller_name": self.supplier,
-			"seller_tin": "1555555555",
-			"seller_trn": "",
-			"buyer_tin": "",
-			"buyer_trn": "",
-			"payable": 945,
-			"tax_total": 45,
+			"sellerName": self.supplier,
+			"sellerElectronicID": "1555555555",
+			"buyerElectronicID": "0235:1234567890",
+			"totalAmount": 900,
+			"taxAmount": 45,
 		}
-		inbound._log_document(get_company_setting(self.company), InboundDocument("DISC-1", model=model))
+		listing = reply({"data": {"paginationData": [header]}})
+		detail = {
+			"Invoice": {"InvoiceCurrencyCode": "UAE Dirham"},
+			"InvoiceDetail": {
+				"InvoiceTotalAmountWithoutTax": 900,
+				"InvoiceTotalTaxAmount": 45,
+				"InvoiceTotalAmountWithTax": 945,
+				"AmountDueForPayment": 945,
+			},
+			"Items": [{}],
+		}
+		with patch(POST, side_effect=[reply(TOKEN), listing, reply({"data": detail}), listing]) as post:
+			self.assertEqual(inbound.receive(self.company), 1)
+			self.assertEqual(post.call_count, 3)
+			self.assertEqual(inbound.receive(self.company), 0)
+			self.assertEqual(post.call_count, 4)
+
+		received = frappe.get_doc(recon.LOG, {"company": self.company, "provider_reference": "discount-1"})
+		self.assertEqual(
+			(received.taxable_amount, received.tax_amount, received.total_amount), (900, 45, 945)
+		)
+		self.assertEqual((received.provider, received.currency), ("Microvista", "AED"))
 		period = (self.company, self.today, self.today)
 		self.assertEqual(recon.get_unreconciled_input_vat(*period), (1, 45))
 		recon.run_matching(*period)
