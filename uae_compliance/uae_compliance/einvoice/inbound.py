@@ -1,5 +1,7 @@
 """Receiving e-invoices: reading a PINT AE document sent to a company into its UAE E-Invoice Log."""
 
+from contextlib import contextmanager
+
 import frappe
 from frappe import _, scrub
 from frappe.utils import add_years, flt, getdate
@@ -13,7 +15,7 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_INVALID,
 )
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS
-from uae_compliance.uae_compliance.einvoice.registry import get_client, get_company_setting
+from uae_compliance.uae_compliance.einvoice.registry import build_client, get_company_setting
 from uae_compliance.uae_compliance.einvoice.validators import validate_xml
 
 LOG = "UAE E-Invoice Log"
@@ -82,16 +84,17 @@ def receive(company: str) -> int:
 	"""Fetch the documents the provider holds for a company and log the new ones. Returns how many
 	were new. A document already logged under the same provider reference is skipped; references are
 	only compared within the provider and environment in use, as another one may reuse them."""
-	row = get_company_setting(company)
-	if not row:
-		return 0
+	row = get_company_setting(company, cached=False)
+	return receive_for_row(row) if row else 0
 
+
+def receive_for_row(row) -> int:
 	known = set(
 		frappe.get_all(
 			LOG,
 			filters={
 				"direction": DIRECTION_INBOUND,
-				"company": company,
+				"company": row.company,
 				"provider": row.provider,
 				"environment": row.environment,
 			},
@@ -99,25 +102,30 @@ def receive(company: str) -> int:
 		)
 	)
 	received = 0
-	for document in get_client(company).fetch_inbound(known):
+	for document in build_client(row).fetch_inbound(known):
 		if document.provider_reference in known:
 			continue
 
-		_log_document(company, document)
+		_log_document(row, document)
 		known.add(document.provider_reference)
 		received += 1
 
 	return received
 
 
-def receive_one_at_a_time(company: str) -> int:
-	"""`receive`, with no other run for the company at the same time. A webhook's job and the scheduler
-	can both fetch, and neither sees what the other has not committed, so one run commits before the
-	next may start; otherwise both log the same document."""
+@contextmanager
+def receive_lock(company: str):
+	"""Start a fresh transaction after waiting, and make new references visible before unlocking."""
 	with filelock(f"uae_inbound_{scrub(company)}", timeout=300):
-		received = receive(company)
 		frappe.db.commit()  # nosemgrep
-		return received
+		yield
+		frappe.db.commit()  # nosemgrep
+
+
+def receive_one_at_a_time(company: str) -> int:
+	"""Serialize scheduler and webhook jobs with manual fetches for the same company."""
+	with receive_lock(company):
+		return receive(company)
 
 
 def _read_details(document) -> dict:
@@ -133,12 +141,11 @@ def _read_details(document) -> dict:
 	return document.model
 
 
-def _log_document(company: str, document) -> None:
-	row = get_company_setting(company)
+def _log_document(row, document) -> None:
 	log = frappe.get_doc(
 		{
 			"doctype": LOG,
-			"company": company,
+			"company": row.company,
 			"direction": DIRECTION_INBOUND,
 			"provider": row.provider,
 			"environment": row.environment,
@@ -180,7 +187,7 @@ def _log_document(company: str, document) -> None:
 			else flt(details["payable"]) - flt(details.get("tax_total"))
 		)
 		log.supplier = _find_supplier(details)
-		problems += _check_addressee(company, details)
+		problems += _check_addressee(row.company, details)
 		problems += _check_specification(document)
 		if issued:
 			log.retain_until = max(log.retain_until, add_years(issued, RETENTION_YEARS))

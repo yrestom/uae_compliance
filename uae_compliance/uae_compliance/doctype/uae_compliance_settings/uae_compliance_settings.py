@@ -200,18 +200,20 @@ def _queue_action(action, setting, company, provider, environment):
 
 
 def _run_action(action, setting, company, provider, environment):
-	from uae_compliance.uae_compliance.einvoice.inbound import receive_one_at_a_time
+	from uae_compliance.uae_compliance.einvoice.inbound import receive_for_row, receive_lock
 	from uae_compliance.uae_compliance.einvoice.pipeline import poll_company
 
 	title = _("Fetch Purchase Invoices") if action == "fetch" else _("Sync Invoice Status")
 	label = escape_html(company)
 	indicator = "green"
 	try:
-		row = _saved_company(setting, company, provider, environment)
 		if action == "fetch":
-			count = receive_one_at_a_time(row.company)
+			with receive_lock(company):
+				row = _saved_company(setting, company, provider, environment)
+				count = receive_for_row(row)
 			message = _("New inbound documents logged for {0}: {1}.").format(label, count)
 		else:
+			row = _saved_company(setting, company, provider, environment)
 			checked, failed = poll_company(row.company, row.provider, row.environment)
 			message = _("Invoice statuses checked for {0}: {1}. Failed checks: {2}.").format(
 				label, checked, failed

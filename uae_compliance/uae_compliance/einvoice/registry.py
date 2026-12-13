@@ -36,9 +36,10 @@ def get_provider_class(name: str) -> type[ASPClient]:
 	return _PROVIDERS[name]
 
 
-def get_company_setting(company: str):
+def get_company_setting(company: str, *, cached: bool = True):
 	"""The enabled UAE Compliance Settings row of a company, if any."""
-	settings = frappe.get_cached_doc("UAE Compliance Settings")
+	get_settings = frappe.get_cached_doc if cached else frappe.get_doc
+	settings = get_settings("UAE Compliance Settings")
 	for row in settings.companies:
 		if row.company == company and row.enabled:
 			return row
@@ -55,9 +56,14 @@ def get_client(company: str) -> ASPClient:
 			title=_("E-Invoicing Not Enabled"),
 		)
 
+	return build_client(row)
+
+
+def build_client(row) -> ASPClient:
+	"""Build the adapter from the same settings row used to select the invoice logs."""
 	secret = get_decrypted_password(row.doctype, row.name, "client_secret", raise_exception=False)
 	config = ProviderConfig(
-		company=company,
+		company=row.company,
 		environment=row.environment,
 		endpoint_url=row.endpoint_url or "",
 		client_id=row.client_id or "",

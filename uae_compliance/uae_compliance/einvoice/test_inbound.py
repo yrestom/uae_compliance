@@ -148,10 +148,13 @@ class TestInbound(PipelineTestCase):
 
 	def test_the_same_document_is_not_logged_twice(self):
 		self._enable(**{"REF-2": self._received_xml()})
+		frappe.db.savepoint("before_receive")
 
 		self.assertEqual(inbound.receive(self.company), 1)
 		self.assertEqual(inbound.receive(self.company), 0)
 		self.assertEqual(frappe.db.count("UAE E-Invoice Log", {"provider_reference": "REF-2"}), 1)
+		frappe.db.rollback(save_point="before_receive")
+		self.assertFalse(frappe.db.exists("UAE E-Invoice Log", {"provider_reference": "REF-2"}))
 
 	def test_the_sender_is_matched_to_a_supplier_by_tin(self):
 		frappe.get_doc(
@@ -308,9 +311,10 @@ class TestInboundOneAtATime(PipelineTestCase):
 			patch.object(frappe.db, "commit", side_effect=lambda: order.append("commit")),
 			patch.object(inbound, "filelock") as lock,
 		):
+			lock.return_value.__enter__.side_effect = lambda: order.append("acquire")
 			lock.return_value.__exit__.side_effect = lambda *args: order.append("release")
 			received = inbound.receive_one_at_a_time(self.company)
 
 		self.assertEqual(received, 2)
-		self.assertEqual(order, ["fetch", "commit", "release"])
+		self.assertEqual(order, ["acquire", "commit", "fetch", "commit", "release"])
 		self.assertIn(self.company.lower().replace(" ", "_"), lock.call_args.args[0])

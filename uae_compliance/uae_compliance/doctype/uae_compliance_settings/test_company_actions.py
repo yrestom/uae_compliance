@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import Mock, patch
 
 import frappe
@@ -6,6 +8,7 @@ from frappe.tests import IntegrationTestCase
 from uae_compliance.exceptions import ServiceProviderError
 from uae_compliance.tests import make_uae_company
 from uae_compliance.uae_compliance.doctype.uae_compliance_settings import uae_compliance_settings as actions
+from uae_compliance.uae_compliance.einvoice import inbound
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument, StatusResult
 from uae_compliance.uae_compliance.einvoice.asp_clients import microvista
 from uae_compliance.uae_compliance.einvoice.asp_clients.mock import MockASP
@@ -15,6 +18,22 @@ SETTINGS = "UAE Compliance Settings"
 LOG = "UAE E-Invoice Log"
 
 
+def make_manager():
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": f"actions-{frappe.generate_hash(length=10)}@example.com",
+				"first_name": "Settings Manager",
+				"send_welcome_email": 0,
+				"roles": [{"role": "System Manager"}],
+			}
+		)
+		.insert()
+		.name
+	)
+
+
 class TestCompanyActions(IntegrationTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -22,19 +41,7 @@ class TestCompanyActions(IntegrationTestCase):
 		cls.company = make_uae_company("_Test Action Company", "TAC1")
 		cls.other = make_uae_company("_Test Other Action Company", "TAC2")
 		frappe.db.set_value("Company", cls.company, "uae_tin", "1234567890")
-		cls.manager = (
-			frappe.get_doc(
-				{
-					"doctype": "User",
-					"email": f"actions-{frappe.generate_hash(length=10)}@example.com",
-					"first_name": "Settings Manager",
-					"send_welcome_email": 0,
-					"roles": [{"role": "System Manager"}],
-				}
-			)
-			.insert()
-			.name
-		)
+		cls.manager = make_manager()
 
 		for reference, overrides in (
 			("sent", {}),
@@ -223,3 +230,89 @@ class TestCompanyActions(IntegrationTestCase):
 		)
 		self.assertIn("Failed checks: 2", frappe.publish_realtime.call_args.kwargs["message"]["message"])
 		self.assertEqual(frappe.publish_realtime.call_args.kwargs["message"]["indicator"], "orange")
+
+
+class TestConcurrentFetch(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		suffix = frappe.generate_hash(length=4)
+		self.manager = make_manager()
+		self.companies = [make_uae_company(f"_Test Fetch {c} {suffix}", c + suffix) for c in "AB"]
+		self.company = self.companies[1]
+		settings = frappe.get_doc(SETTINGS)
+		# Insert only our child rows so no existing settings or credentials are rewritten.
+		for company in self.companies:
+			self.row = settings.append(
+				"companies",
+				{
+					"company": company,
+					"provider": "Mock",
+					"environment": "Sandbox",
+					"enabled": 1,
+					"extra_config": frappe.as_json({"inbound": {"R1": "<invalid>"}}),
+				},
+			).insert()
+		self.addCleanup(self.remove_fixtures)
+		frappe.db.commit()  # nosemgrep
+		self.enterContext(self.set_user(self.manager))
+		self.enterContext(patch.object(frappe, "publish_realtime"))
+
+	def remove_fixtures(self):
+		frappe.db.rollback()
+		for company in self.companies:
+			frappe.db.delete(LOG, {"company": company})
+			frappe.db.delete(self.row.doctype, {"company": company})
+			frappe.delete_doc("Company", company, delete_permanently=True)
+		frappe.delete_doc("User", self.manager, delete_permanently=True)
+		frappe.db.commit()  # nosemgrep
+		frappe.clear_document_cache(SETTINGS, SETTINGS)
+
+	def manual_fetch(self, site, sites_path):
+		frappe.init(site, sites_path=sites_path)
+		try:
+			frappe.connect()
+			frappe.flags.in_test = True
+			frappe.set_user(self.manager)
+			# Establish the waiting job's snapshot before the first job commits.
+			frappe.get_doc(SETTINGS)
+			actions._run_action("fetch", self.row.name, self.company, "Mock", "Sandbox")
+		finally:
+			frappe.destroy()
+
+	def start_waiting_fetch(self):
+		waiting = Event()
+		filelock = inbound.filelock
+
+		def wait_for_lock(*args, **kwargs):
+			waiting.set()
+			return filelock(*args, **kwargs)
+
+		pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
+		with patch.object(inbound, "filelock", wait_for_lock):
+			job = pool.submit(self.manual_fetch, frappe.local.site, frappe.local.sites_path)
+			self.assertTrue(waiting.wait(10))
+		return job
+
+	def test_manual_fetch_sees_the_reference_committed_while_waiting(self):
+		with inbound.receive_lock(self.company):
+			job = self.start_waiting_fetch()
+			self.assertEqual(inbound.receive(self.company), 1)
+		job.result(timeout=10)
+		frappe.db.rollback()
+		filters = {"company": ("in", self.companies)}
+		self.assertEqual(
+			frappe.get_all(LOG, filters=filters, fields=["company", "direction", "provider_reference"]),
+			[{"company": self.company, "direction": "Inbound", "provider_reference": "R1"}],
+		)
+		self.assertFalse(frappe.db.exists("Purchase Invoice", filters))
+		result = frappe.publish_realtime.call_args.kwargs
+		self.assertEqual(result["user"], self.manager)
+		self.assertIn(f"{self.company}: 0.", result["message"]["message"])
+
+	def test_manual_fetch_rechecks_the_environment_after_waiting(self):
+		with patch.object(MockASP, "fetch_inbound") as fetch:
+			with inbound.receive_lock(self.company):
+				job = self.start_waiting_fetch()
+				self.row.db_set("environment", "Production")
+			self.assertRaises(frappe.ValidationError, job.result, timeout=10)
+			fetch.assert_not_called()
