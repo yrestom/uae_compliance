@@ -92,6 +92,23 @@ A document number can be sent once on the sandbox account tested: ClearTax keeps
 ### Mock
 Provider `Mock` talks to nobody. Extra Configuration `{"behavior": "clear"}` clears documents over successive status checks. Set `behavior` to `reject` to reject documents, or to `timeout` to simulate a timeout on submission. For development and tests only.
 
+## Customer information requests
+
+Set up a default outgoing Email Account and set the site's `host_name` to its public HTTPS address. Enable the scheduler and long queue worker. Send a test request from a Customer before a bulk run.
+
+| Customer Information Requests setting | Default | Effect |
+|---|---|---|
+| Link Validity (Days) | 30 | A link can be used once within this period. The minimum is one day. |
+| Days Between Reminders | 7 | Minimum number of days after the last email before a reminder is due. Must be positive. |
+| Maximum Reminders | 2 | Set to 0 to disable reminders. |
+| Daily Email Limit | 500 | Shared by single requests, bulk requests and reminders. Set to 0 for unlimited sending. |
+
+The daily job expires old links and sends due reminders. Each queued message counts once, even when it is a reminder for an existing request. A failed attempt rolls back its reservation. A bulk run processes up to 500 customers per job and stops at the daily limit.
+
+System Managers and Accounts Managers can manage requests for customers they can access. Approval requires permission to write the Customer and to create or edit its Address and Contact. On a standard ERPNext 16 site the Accounts Manager role can read a Customer. A reviewer who also has Sales User can edit the Customer. Check the site’s Role Permission Manager for local changes. A shared primary address or contact must be replaced with a dedicated record before approval.
+
+The public page `/party-info` checks an encrypted random token, expiry, request status and current recipient. Treat the full link as confidential. The form allows up to 20 submissions per IP per hour. It checks file extensions and signatures and accepts PDF, PNG and JPEG files of up to 5 MB each. Files remain private on the request unless a reviewer chooses to attach them to the Customer. See the user guide before enabling that option.
+
 ## Schemes and other documents
 - **UAE VAT Adjustment:** bad debt relief and other non-transaction adjustments that appear in the adjustment column of the return.
 - **UAE Capital Asset:** assets of AED 5,000,000 or more whose input VAT is adjusted over 5 years (10 for buildings).

@@ -263,6 +263,7 @@ before_migrate = "uae_compliance.patches.check_version_compatibility.execute"
 before_tests = "uae_compliance.tests.before_tests"
 
 doctype_js = {
+	"Customer": "public/js/customer.js",
 	"Item Tax Template": "uae_compliance/client_scripts/item_tax_template.js",
 	"Sales Order": "uae_compliance/client_scripts/transaction_tab.js",
 	"Delivery Note": "uae_compliance/client_scripts/transaction_tab.js",
@@ -324,6 +325,7 @@ jinja = {
 }
 
 scheduler_events = {
+	"daily_long": ["uae_compliance.uae_compliance.party_request.sender.process_daily"],
 	"cron": {
 		"*/5 * * * *": ["uae_compliance.uae_compliance.einvoice.pipeline.process_pending"],
 	},

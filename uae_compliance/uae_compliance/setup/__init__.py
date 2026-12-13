@@ -78,6 +78,20 @@ def set_default_settings() -> None:
 		if not frappe.db.exists("Singles", {"doctype": "UAE Compliance Settings", "field": fieldname}):
 			frappe.db.set_single_value("UAE Compliance Settings", fieldname, value)
 
+	set_information_request_defaults()
+
+
+def set_information_request_defaults() -> None:
+	"""Existing Single records need the new defaults. Never overwrite an explicit zero."""
+	doctype = "UAE Compliance Settings"
+	stored = frappe.db.get_singles_dict(doctype)
+	for field in ("validity_days", "reminder_days", "max_reminders", "daily_limit"):
+		fieldname = f"info_request_{field}"
+		if fieldname not in stored:
+			frappe.db.set_single_value(
+				doctype, fieldname, frappe.get_meta(doctype).get_field(fieldname).default
+			)
+
 
 def hide_erpnext_uae_fields() -> None:
 	"""Hide ERPNext's own UAE localization fields (replaced by this app) with Property Setters.

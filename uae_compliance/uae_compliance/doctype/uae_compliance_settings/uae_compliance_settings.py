@@ -15,6 +15,7 @@ class UAEComplianceSettings(Document):
 		self.validate_account_ownership()
 		self.validate_distinct_vat_accounts()
 		self.validate_patterns()
+		self.validate_request_settings()
 		self.validate_einvoice_companies()
 
 	def validate_unique_vat_account_per_company(self):
@@ -77,6 +78,14 @@ class UAEComplianceSettings(Document):
 					_("{0} is not a valid regular expression: {1}").format(_(label), str(e)),
 					title=_("Invalid Pattern"),
 				)
+
+	def validate_request_settings(self):
+		from frappe.utils import cint
+
+		for fieldname in ("info_request_validity_days", "info_request_reminder_days"):
+			value = self.get(fieldname)
+			if value is not None and cint(value) < 1:
+				frappe.throw(_("{0} must be at least one day.").format(_(self.meta.get_label(fieldname))))
 
 	def validate_einvoice_companies(self):
 		seen = set()

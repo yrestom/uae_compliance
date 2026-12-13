@@ -1,0 +1,8 @@
+<p>{{ _("Dear {0},").format(customer_name) | e }}</p>
+{% if reminder %}
+<p>{{ _("Please remember to complete your customer information.") }}</p>
+{% endif %}
+<p>{{ _("To comply with the UAE Electronic Invoicing requirements, we ask you to complete a short customer information form. It takes a few minutes. Please keep your trade licence, VAT or CT registration certificate and an address proof ready to upload.") }}</p>
+<p><a href="{{ link | e }}">{{ _("Complete the form") }}</a></p>
+<p>{{ _("You can also copy this link into your browser.") }}<br>{{ link | e }}</p>
+<p>{{ _("This link is personal to you and is valid until {0}.").format(expires_on) }}</p>

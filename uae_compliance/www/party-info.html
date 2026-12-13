@@ -1,0 +1,145 @@
+{% extends "templates/web.html" %}
+
+{% macro text(values, name, label, required=False, help="") %}
+<div class="form-group">
+	<label for="{{ name }}">{{ label }}{% if required %} <span class="text-danger">*</span>{% endif %}</label>
+	<input class="form-control" id="{{ name }}" name="{{ name }}" value="{{ values.get(name, '') | e }}"
+		{% if required %}required{% endif %}>
+	{% if help %}<small class="form-text text-muted">{{ help }}</small>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro select(values, name, label, options, required=False, help="") %}
+<div class="form-group">
+	<label for="{{ name }}">{{ label }}{% if required %} <span class="text-danger">*</span>{% endif %}</label>
+	<select class="form-control" id="{{ name }}" name="{{ name }}" {% if required %}required{% endif %}>
+		<option value=""></option>
+		{% for option in options %}
+		<option {% if option == values.get(name) %}selected{% endif %}>{{ option | e }}</option>
+		{% endfor %}
+	</select>
+	{% if help %}<small class="form-text text-muted">{{ help }}</small>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro file(name, label, help) %}
+<div class="form-group">
+	<label for="{{ name }}">{{ label }}</label>
+	<input type="file" class="form-control-file" id="{{ name }}" name="{{ name }}" accept=".pdf,.png,.jpg,.jpeg">
+	<small class="form-text text-muted">{{ help }}</small>
+</div>
+{% endmacro %}
+
+{% block page_content %}
+<div class="container my-5" style="max-width: 760px">
+	<h1 class="h3">{{ _("Customer Information Form") }}</h1>
+
+	{% if error %}
+	<div class="alert alert-warning mt-4">{{ error | e }}</div>
+	{% else %}
+	<p class="text-muted">
+		{{ _("Please complete this form to support our compliance with the mandatory UAE Electronic Invoicing requirements under Ministerial Decisions No. 243 and 244 of 2025. The information is used to verify your legal and tax identity, keep accurate customer records and issue e-invoices correctly. Fields marked * are required.") }}
+	</p>
+
+	<form id="party-form" method="post">
+		<h2 class="h5 mt-4">{{ _("1. Customer Details") }}</h2>
+		{{ select(form_values, "customer_type", _("Customer Type"), customer_types, True) }}
+		{{ text(form_values, "legal_name", _("Customer Name as per Legal Documents"), True, _("Enter the full legal name shown on official documents.")) }}
+		{{ text(form_values, "digital_location_number", _("Digital Location Number"), False, _("Enter your Digital Location Number, if you have one.")) }}
+
+		<h2 class="h5 mt-4">{{ _("2. Address & Contact") }}</h2>
+		{{ text(form_values, "address_line1", _("Street Name"), True, _("Enter the building number, street name and area.")) }}
+		{{ text(form_values, "city", _("City"), True) }}
+		{{ select(form_values, "country", _("Country"), countries, True) }}
+		{{ select(form_values, "emirate", _("Emirate / State"), emirates, False, _("Required for a UAE address.")) }}
+		{{ text(form_values, "pincode", _("Postal Code"), False, _("Enter the postal or ZIP code, if used.")) }}
+		{{ text(form_values, "contact_person", _("Contact Person"), True) }}
+		{{ text(form_values, "phone", _("Phone Number")) }}
+		{{ text(form_values, "mobile_no", _("Mobile Number"), False, _("Enter a phone number or a mobile number.")) }}
+		{{ text(form_values, "email_ids", _("Email"), True, _("Enter the primary email first. Separate additional emails with a semicolon (;). Existing secondary emails will be kept.")) }}
+
+		<h2 class="h5 mt-4">{{ _("3. Tax & E-Invoicing") }}</h2>
+		{{ text(form_values, "trn", _("Tax Registration Number (TRN)"), False, _("For a UAE VAT-registered customer: the 15-digit VAT number.")) }}
+		<div class="form-check mb-3">
+			<input class="form-check-input" type="checkbox" id="peppol_registered" name="peppol_registered"
+				{% if form_values.get("peppol_registered") %}checked{% endif %}>
+			<label class="form-check-label" for="peppol_registered">{{ _("We are registered on the Peppol network") }}</label>
+		</div>
+		{{ text(form_values, "tin", _("TIN Number (Peppol ID)"), False, _("The 10-digit tax number that routes your e-invoices. Required if you are registered on Peppol.")) }}
+		{{ text(form_values, "bank_account_no", _("Bank Account Number / IBAN"), False, _("For payment by bank transfer, if applicable.")) }}
+
+		<h2 class="h5 mt-4">{{ _("4. Identification") }}</h2>
+		{{ select(form_values, "legal_registration_type", _("Type of ID"), registration_types, True, _("The type of ID entered below.")) }}
+		{{ text(form_values, "legal_registration_id", _("Registration / Identification Number"), True, _("Enter the trade license, Emirates ID, passport or government decision number.")) }}
+		{{ text(form_values, "licence_authority", _("Issuing Authority"), False, _("The authority that issued the trade license. Required for a trade license.")) }}
+		{{ select(form_values, "passport_country", _("Passport Issuing Country"), countries, False, _("Only when the ID type is Passport.")) }}
+
+		<h2 class="h5 mt-4">{{ _("5. Supporting Documents") }}</h2>
+		<p class="text-muted small">{{ _("PDF, PNG or JPG, up to 5 MB each.") }}</p>
+		{{ file("trade_licence", _("Trade Licence (copy)"), _("A valid trade licence copy. Not needed for individuals.")) }}
+		{{ file("vat_certificate", _("VAT / CT Registration Certificate (copy)"), _("Required if you entered a TRN. It must show that TRN.")) }}
+		{{ file("address_proof", _("Address Proof (copy) *"), _("A document showing the registered address, such as an Ejari or tenancy contract, a utility bill or a bank statement from the last 3 months.")) }}
+
+		<div id="form-error" class="alert alert-danger d-none"></div>
+		<button type="submit" class="btn btn-primary">{{ _("Submit") }}</button>
+	</form>
+
+	<div id="form-done" class="alert alert-success d-none">
+		{{ _("Thank you. We have received your information.") }}
+	</div>
+	{% endif %}
+</div>
+{% endblock %}
+
+{% block script %}
+{% if not error %}
+<script>
+	const form = document.getElementById("party-form");
+	const errorBox = document.getElementById("form-error");
+
+	const button = form.querySelector('button[type="submit"]');
+	const retry = {{ _("The form could not be submitted. Please try again.") | tojson }};
+
+	function messageOf(response) {
+		const messages = JSON.parse(response._server_messages || "[]").map((m) => JSON.parse(m).message);
+		// Parse formatted validation messages in an inert template. Display only their text.
+		const holder = document.createElement("template");
+		holder.innerHTML = messages.join(" ");
+		return holder.content.textContent || retry;
+	}
+
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		if (button.disabled) return;
+		button.disabled = true;
+		errorBox.classList.add("d-none");
+		const data = new FormData(form);
+		data.set("peppol_registered", form.peppol_registered.checked ? "1" : "0");
+		data.set("request", {{ request_name | tojson }});
+		data.set("token", {{ token | tojson }});
+
+		try {
+			const response = await fetch("/api/method/uae_compliance.uae_compliance.party_request.public_form.submit", {
+				method: "POST",
+				body: data,
+				headers: { "X-Frappe-CSRF-Token": window.frappe?.csrf_token || "" },
+			});
+			const result = await response.json();
+			if (response.ok && !result.exc) {
+				form.classList.add("d-none");
+				document.getElementById("form-done").classList.remove("d-none");
+				window.scrollTo(0, 0);
+				return;
+			}
+			errorBox.textContent = messageOf(result);
+		} catch {
+			errorBox.textContent = retry;
+		} finally {
+			button.disabled = false;
+		}
+		errorBox.classList.remove("d-none");
+		errorBox.scrollIntoView();
+	});
+</script>
+{% endif %}
+{% endblock %}

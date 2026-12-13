@@ -88,6 +88,20 @@ Open the report **UAE Purchase Reconciliation**, choose the company and period a
 
 The **UAE Compliance** workspace (top level) shows number cards and charts for sent e-invoices (in progress, needing action, cleared this month) and received e-invoices (unmatched, received this month), with shortcuts to the settings, the log, the VAT return and the reports. The **UAE E-Invoice Status** report lists the invoices that must be e-invoiced with their status, attempts and first error. Choose **Not Sent** to find invoices that have no log.
 
+### Collecting customer details
+
+Use a personal email link to ask customers to confirm their legal name, contact details, address, tax numbers and registration documents.
+
+1. Open a Customer and choose **Actions > Send Information Request**. The link goes to the primary email of the current primary contact. Changing that email or disabling the customer prevents use of the old link.
+2. For a group, open **UAE Compliance Settings > Actions > Send Information Requests**. Choose **Customers missing TRN or TIN** or **All customers**. Check the counts before sending. The action skips disabled customers, customers without a primary email and customers with an active request or a submission awaiting review.
+3. The customer opens the link, checks the prefilled fields and uploads proof of address. A company or partnership also needs a trade licence. A TRN holder needs a VAT or CT registration certificate. The TIN serves as the Peppol ID. Each PDF, PNG or JPEG file can be up to 5 MB.
+4. Open the **UAE Party Information Request** marked **Submitted**. Check the details and documents. Choose **Reject** and enter a reason to close the request without updating the customer. You can send a new request after rejection or expiry.
+5. Choose **Approve** to save the reviewed details and update the customer, primary address and primary contact. The customer name changes only if **Update Customer Name on Approval** is checked. Existing secondary phone numbers and emails are preserved. The bank account number and Digital Location Number stay on the request.
+
+**Document privacy.** By default, only the request holds the private files. Select **Attach Documents to Customer on Approval** only if users who can read that Customer should also have access to the documents.
+
+A link works once. The daily job sends reminders until submission, expiry or the configured reminder limit. Bulk requests run in batches of up to 500. If the daily email limit stops a run, start it again the next day to reach the remaining customers.
+
 ## 7. When something looks wrong
 
 | You see | Likely cause |

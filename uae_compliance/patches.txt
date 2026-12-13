@@ -18,3 +18,4 @@ uae_compliance.patches.v1.remove_item_vat_category
 uae_compliance.patches.v1.merge_uae_sections
 uae_compliance.patches.v1.merge_item_hsn_sac_code
 uae_compliance.patches.v1.merge_einvoice_settings
+execute:from uae_compliance.uae_compliance.setup import set_information_request_defaults; set_information_request_defaults() #1
