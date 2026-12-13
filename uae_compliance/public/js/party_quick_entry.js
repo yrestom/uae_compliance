@@ -1,3 +1,13 @@
+class UAEAddressQuickEntryForm extends frappe.ui.form.AddressQuickEntryForm {
+	update_doc(values) {
+		const doc = super.update_doc(values);
+		if (this.is_new() && doc.country && doc.country !== "United Arab Emirates") {
+			delete doc.uae_emirate;
+		}
+		return doc;
+	}
+}
+
 class UAEPartyQuickEntryForm extends frappe.ui.form.ContactAddressQuickEntryForm {
 	async setup() {
 		await frappe.model.with_doctype("Address");
@@ -21,5 +31,6 @@ class UAEPartyQuickEntryForm extends frappe.ui.form.ContactAddressQuickEntryForm
 	}
 }
 
+frappe.ui.form.AddressQuickEntryForm = UAEAddressQuickEntryForm;
 frappe.ui.form.CustomerQuickEntryForm = UAEPartyQuickEntryForm;
 frappe.ui.form.SupplierQuickEntryForm = UAEPartyQuickEntryForm;
