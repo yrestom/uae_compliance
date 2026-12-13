@@ -168,6 +168,43 @@ class TestInboundPurchase(IntegrationTestCase):
 		pr.insert().submit().reload()
 		self.assert_posted(source, pi)
 
+	def test_order_receipt_after_linked_invoice(self):
+		source = make_source()
+		pi = draft(source, PI).insert().submit().reload()
+		stale = draft(source, PR)
+		one = purchase_order.make_purchase_receipt(source.purchase_order)
+		one.items[0].received_qty = one.items[0].qty = 1
+		one.insert().submit().reload()
+		self.assertFalse(one.items[0].purchase_invoice_item)
+		self.assertEqual(one.items[0].billed_amt, 450)
+		self.assertEqual(source.reload().receipt_status, "Partial", source.review_reason)
+		self.assertRaises(frappe.ValidationError, stale.insert)
+		two = draft(source, PR)
+		self.assertEqual((two.items[0].qty, two.items[0].purchase_invoice_item), (1, pi.items[0].name))
+		two.insert().submit().reload()
+		self.assert_posted(source, pi.reload())
+
+	def test_multiple_invoices_for_order_receipt_require_selection(self):
+		source = make_source()
+		earlier = purchase_order.make_purchase_invoice(source.purchase_order)
+		earlier.items[0].qty = 1
+		earlier.bill_no, earlier.bill_date = "PREVIOUS", DATE
+		earlier.insert().submit()
+		pi = draft(source, PI).insert().submit()
+		one = purchase_order.make_purchase_receipt(source.purchase_order)
+		one.items[0].received_qty = one.items[0].qty = 1
+		one.insert().submit().reload()
+		self.assertEqual(source.reload().status, "Needs Review")
+		self.assertIn(one.name, source.review_reason)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		source.items[0].existing_receipt = one.name
+		source.items[0].existing_receipt_item = one.items[0].name
+		source.save()
+		two = draft(source, PR)
+		self.assertEqual((two.items[0].qty, two.items[0].purchase_invoice_item), (1, pi.items[0].name))
+		two.insert().submit().reload()
+		self.assertEqual(source.reload().status, "Completed", source.review_reason)
+
 	def test_partial_receipts_first(self):
 		source = make_source()
 		one = draft(source, PR)
@@ -294,6 +331,13 @@ class TestInboundPurchase(IntegrationTestCase):
 		source.items[0].existing_receipt = source.items[0].existing_receipt_item = None
 		source.save()
 		pi.insert().submit()
+		source.items[0].existing_receipt = pr.name
+		source.items[0].existing_receipt_item = pr.items[0].name
+		source.save()
+		self.assertEqual(source.status, "Needs Review")
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		source.items[0].existing_receipt = source.items[0].existing_receipt_item = None
+		source.save()
 		final = draft(source, PR).insert().submit()
 		self.assertEqual(final.items[0].qty, 1)
 		self.assertEqual(source.reload().status, "Completed", source.review_reason)

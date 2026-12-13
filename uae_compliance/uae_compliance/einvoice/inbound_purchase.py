@@ -308,28 +308,42 @@ def _find_receipts(doc, plan, receipts, current, issues):
 						)
 				elif not _compatible(line, item) or not _same_party(doc, pr):
 					continue
-				elif row.existing_receipt:
-					if row.existing_receipt != name or row.existing_receipt_item != item.name:
+				elif row.existing_receipt and (
+					row.existing_receipt != name or row.existing_receipt_item != item.name
+				):
+					continue
+				elif (
+					plan.invoice
+					and line.po_item
+					and item.name not in line.receipt_refs
+					and item.purchase_invoice_item != line.invoice_item.name
+				):
+					if item.purchase_invoice_item or line.receipt_refs or plan.invoice.update_stock:
 						continue
-				elif plan.invoice:
+					if pr.docstatus and not indirect:
+						continue
+					other = flt(line.po_item.billed_amt - line.invoice_item.amount, item.precision("amount"))
+					# A linked invoice could only be saved from the order if the earlier
+					# receipt had already been fully billed. FIFO can now include both bills.
 					if (
-						item.name not in line.receipt_refs
-						and item.purchase_invoice_item != line.invoice_item.name
+						plan.invoice.uae_inbound_invoice
+						and pr.creation < plan.invoice.creation
+						and available == 0
+						and other >= item.billed_amt
 					):
-						if (
-							indirect
-							and not item.purchase_invoice_item
-							and not line.receipt_refs
-							and not plan.invoice.uae_inbound_invoice
-							and not plan.invoice.update_stock
-						):
-							issues.append(
-								_(
-									"Row {0}: check whether Purchase Receipt {1} was billed through the order."
-								).format(row.idx, name)
-							)
 						continue
-				elif not line.po_item or available == 0:
+					if (
+						not row.existing_receipt
+						and pr.docstatus
+						and (other or available is None or qty > line.qty)
+					):
+						issues.append(
+							_("Row {0}: select the matching Purchase Receipt and row. Check {1}.").format(
+								row.idx, name
+							)
+						)
+						continue
+				elif not plan.invoice and not row.existing_receipt and (not line.po_item or available == 0):
 					continue
 				possible[key].append((pr, item, qty if plan.invoice or name in linked else available))
 	used = set()
@@ -339,10 +353,15 @@ def _find_receipts(doc, plan, receipts, current, issues):
 		candidates = possible[key]
 		if row.existing_receipt and not any(p.name == row.existing_receipt for p, _, _ in candidates):
 			issues.append(_("Row {0}: check the selected receipt and item.").format(row.idx))
-		if not plan.invoice and len([p for p, _, _ in candidates if p.name not in linked]) > 1:
+		unlinked = [
+			p.name
+			for p, item, _ in candidates
+			if p.name not in linked and item.name not in line.receipt_refs and not item.purchase_invoice_item
+		]
+		if len(unlinked) > 1:
 			issues.append(
 				_("Row {0}: select the matching Purchase Receipt and row from {1}.").format(
-					row.idx, ", ".join(p.name for p, _, _ in candidates)
+					row.idx, ", ".join(unlinked)
 				)
 			)
 			continue
