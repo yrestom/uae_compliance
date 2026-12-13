@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests import IntegrationTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from uae_compliance.tests import (
 	configure_vat_settings,
@@ -10,9 +10,14 @@ from uae_compliance.tests import (
 	make_item,
 	make_purchase_invoice,
 )
-from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import INVOICE, LOG
+from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import (
+	INVOICE,
+	LOG,
+	_source_issues,
+)
 from uae_compliance.uae_compliance.einvoice import inbound, reconciliation
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import MicrovistaASP
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import read_purchase
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Company", "Currency", "Item", "Supplier", "UAE E-Invoice Log", "UOM"]
 DATE = "2026-10-05"
@@ -59,6 +64,26 @@ def purchase_detail(reference="ref-42"):
 			}
 		],
 	}
+
+
+class TestSourceVAT(UnitTestCase):
+	def test_required_vat_fields_by_category(self):
+		for category, amount, needs_review in (
+			("O", 0, False),
+			("Services outside scope of tax / Not subject to tax", 0, False),
+			("O", None, True),
+			("E", None, False),
+			("Exempt from tax", None, False),
+			("S", 45, True),
+		):
+			with self.subTest(category=category, amount=amount):
+				detail = purchase_detail()
+				detail["Items"][0].update(
+					InvoicedItemTaxCategoryCode=category, InvoicedItemTaxRate=None, VatLineAmount=amount
+				)
+				document = read_purchase({"invoiceMasterId": "ref-42"}, detail)
+				issues = list(_source_issues(document.model, document.preparation))
+				self.assertEqual(bool(issues), needs_review)
 
 
 class TestInboundInvoice(IntegrationTestCase):

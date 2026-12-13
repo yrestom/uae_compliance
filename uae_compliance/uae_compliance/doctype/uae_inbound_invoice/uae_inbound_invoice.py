@@ -8,10 +8,17 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate
 
+from uae_compliance.uae_compliance.constants.pint_ae import NO_VAT_CATEGORY_CODES
+
 INVOICE = "UAE Inbound Invoice"
 LOG = "UAE E-Invoice Log"
 # Some Microvista quantities use unit names while their price bases use UN/ECE codes.
 UNIT_LABELS = {"one": "C62", "accounting unit": "E50"}
+TAX_CATEGORY_LABELS = {
+	"Exempt": "E",
+	"Exempt from tax": "E",
+	"Services outside scope of tax / Not subject to tax": "O",
+}
 
 
 class UAEInboundInvoice(Document):
@@ -163,8 +170,12 @@ def _source_issues(details, preparation):
 		yield _("Check the missing invoice or seller identifiers in the E-Invoice Log.")
 	for index, item in enumerate(preparation.get("items", []), 1):
 		required = ["price", "qty", "source_uom", "net_amount", "tax_category"]
-		if item.get("tax_category") not in ("E", "Exempt"):
-			required.extend(["tax_rate", "tax_amount"])
+		category = item.get("tax_category")
+		code = TAX_CATEGORY_LABELS.get(category, category)
+		if code not in NO_VAT_CATEGORY_CODES:
+			required.append("tax_rate")
+		if code != "E":
+			required.append("tax_amount")
 		if any(item.get(key) in (None, "") for key in required):
 			yield _("Row {0}: check the missing quantity, price or tax details with the seller.").format(
 				index
