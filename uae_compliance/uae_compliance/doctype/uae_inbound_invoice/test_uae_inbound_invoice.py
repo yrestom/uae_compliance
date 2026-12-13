@@ -90,9 +90,9 @@ class TestInboundInvoice(IntegrationTestCase):
 		self.item.save()
 		frappe.db.set_value("UOM", "Nos", "uae_uncefact_code", "H87")
 
-	def receive(self, detail):
+	def receive(self, detail, listed_type=None):
 		ref = detail["Invoice"]["InvoiceMasterId"]
-		listing = {"data": {"paginationData": [{"invoiceMasterId": ref}]}}
+		listing = {"data": {"paginationData": [{"invoiceMasterId": ref, "invoiceType": listed_type}]}}
 		self.call.side_effect = [listing, {"data": detail}, listing]
 		self.assertEqual(inbound.receive(self.company), 1)
 		self.assertEqual(inbound.receive(self.company), 0)
@@ -289,6 +289,18 @@ class TestInboundInvoice(IntegrationTestCase):
 		detail["Buyer"]["ElectronicAddress"] = "1654321098"
 		self.assertEqual(self.receive(detail).status, "Invalid")
 		self.assertFalse(frappe.db.exists(INVOICE, self.filters))
+
+	def test_commercial_credit_note_labels_in_list_or_detail_are_returns(self):
+		for label in ("Commercial credit note", "Credit note related to goods or services"):
+			for source in ("list", "detail"):
+				with self.subTest(label=label, source=source):
+					detail = purchase_detail(f"{source}-{label}")
+					detail["Invoice"]["InvoiceTypeCode"] = label if source == "detail" else None
+					log = self.receive(detail, listed_type=label if source == "list" else None)
+					self.assertEqual(log.document_type, "Credit Note")
+					self.assertFalse(frappe.db.exists(INVOICE, {"einvoice_log": log.name}))
+					received = reconciliation.get_received(self.company, DATE, DATE)
+					self.assertTrue(next(row["is_return"] for row in received if row["name"] == log.name))
 
 	def test_recover_by_saved_reference_and_keep_old_log(self):
 		detail = purchase_detail()

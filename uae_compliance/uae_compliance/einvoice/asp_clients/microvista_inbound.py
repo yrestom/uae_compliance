@@ -10,6 +10,15 @@ from uae_compliance.exceptions import ServiceProviderError
 from uae_compliance.uae_compliance.constants.pint_ae import ENDPOINT_SCHEME
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
 
+CREDIT_NOTE_TYPES = {
+	"381",
+	"tax credit note",
+	"credit note",
+	"81",
+	"commercial credit note",
+	"credit note related to goods or services",
+}
+
 
 def _tin(value) -> str:
 	"""A TIN from an electronic id. The list gives the Peppol scheme alone ("0235") where the buyer's
@@ -49,9 +58,7 @@ def read_purchase(row, detail):
 	# A credit note can be labelled on either the list or the detail.
 	listed_type = str(row.get("invoiceType") or "").strip()
 	type_code = str(invoice.get("invoicetypecode") or listed_type).strip()
-	credit = any(
-		code.lower() in ("381", "81", "tax credit note", "credit note") for code in (listed_type, type_code)
-	)
+	credit = any(code.lower() in CREDIT_NOTE_TYPES for code in (listed_type, type_code))
 	currency = (invoice.get("invoicecurrencycode") or "").strip() or "AED"
 	named_currency = pycountry.currencies.get(name=currency)
 
