@@ -9,7 +9,7 @@ from frappe import _
 from frappe.utils import flt, getdate
 
 from uae_compliance.uae_compliance.einvoice.inbound_purchase import _line_data, _same_party
-from uae_compliance.uae_compliance.einvoice.inbound_transactions import PI, matching_bills
+from uae_compliance.uae_compliance.einvoice.inbound_transactions import PI, matching_bills, returned_stock
 from uae_compliance.uae_compliance.einvoice.reconciliation import bill_numbers_match
 from uae_compliance.uae_compliance.utils.tax_account import get_input_vat_account, get_item_wise_vat
 
@@ -87,30 +87,10 @@ def _existing_note(doc, invoices, current, issues):
 	return note
 
 
-def _returned_stock(original, note, lock):
-	"""Lock prior returns on save so a waiter sees quantities submitted against the same bill."""
-	bills = frappe.db.get_values(
-		PI, dict(return_against=original.name, docstatus=1, is_return=1), pluck=True, for_update=lock
-	)
-	if note and note.name in bills:
-		bills.remove(note.name)
-	returned = defaultdict(float)
-	if bills:
-		for row in frappe.db.get_values(
-			PI + " Item",
-			{"parent": ("in", bills)},
-			["purchase_invoice_item", "qty", "conversion_factor"],
-			as_dict=True,
-			for_update=lock,
-		):
-			returned[row.purchase_invoice_item] += abs(row.qty) * row.conversion_factor
-	return returned
-
-
 def _match_rows(doc, plan, lock):
 	original = plan.original
 	issues = plan.invoice_issues
-	returned = _returned_stock(original, plan.invoice, lock)
+	returned = returned_stock(original, lock=lock, exclude=plan.invoice)
 	if any(not key for key in returned):
 		issues.append(
 			_("Review earlier Debit Notes without an original invoice row on {0}.").format(original.name)

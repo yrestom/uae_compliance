@@ -154,6 +154,56 @@ class TestInboundDebitNote(IntegrationTestCase):
 		self.assertEqual(credit.reload().status, "Completed", credit.review_reason)
 		self.assertEqual(len(form.purchase_status(credit.name)["purchases"]), 2)
 
+	def test_debit_note_after_partial_receipt_without_order(self):
+		source = make_source(order=False)
+		source.warehouse = frappe.db.get_value(
+			"Warehouse", {"company": source.company, "is_group": 0, "disabled": 0}
+		)
+		source.save()
+		bill = purchase(source)
+		bill.set("taxes", [])
+		bill.append(
+			"taxes",
+			dict(
+				category="Total",
+				charge_type="On Net Total",
+				account_head=get_vat_accounts(source.company)[1],
+				rate=5,
+				description="VAT",
+			),
+		)
+		bill.insert().submit().reload()
+		receipt = purchase(source, PR).insert()
+		receipt.items[0].qty = receipt.items[0].received_qty = 1
+		receipt.save().submit().reload()
+		note = debit(receive_credit(source)).insert()
+		self.assertEqual(source.reload().receipt_status, "Partial")
+		self.assertEqual(purchase(source, PR).items[0].qty, 1)
+		note.submit().reload()
+		self.assertFalse(purchase_invoice.make_purchase_receipt(bill.name).items)
+		self.assertEqual((source.reload().status, source.receipt_status), ("Completed", "Submitted"))
+		self.assertRaises(frappe.ValidationError, purchase, source, PR)
+		note.cancel()
+		self.assertEqual((source.reload().status, source.receipt_status), ("In Progress", "Partial"))
+		self.assertEqual(purchase(source, PR).items[0].qty, 1)
+
+	def test_debit_note_before_receipt_reduces_draft_and_save_balance(self):
+		source = make_source()
+		bill = purchase(source).insert().submit()
+		note = debit(receive_credit(source)).insert()
+		stale = purchase(source, PR)
+		self.assertEqual(stale.items[0].qty, 2)
+		note.submit().reload()
+		self.assertEqual(purchase_invoice.make_purchase_receipt(bill.name).items[0].qty, 1)
+		self.assertEqual(form.check_readiness(source.name)["receipt"]["status"], "Ready")
+		self.assertRaisesRegex(frappe.ValidationError, "Only 1", stale.insert)
+		receipt = purchase(source, PR).insert().submit().reload()
+		self.assertEqual((receipt.items[0].qty, receipt.items[0].received_qty), (1, 1))
+		self.assertEqual((source.reload().status, source.receipt_status), ("Completed", "Submitted"))
+		order = frappe.get_doc("Purchase Order", source.purchase_order).items[0]
+		self.assertEqual((order.received_qty, order.billed_amt), (1, 900))
+		self.assertEqual((bill.reload().outstanding_amount, note.paid_amount), (945, 0))
+
 	def test_service_cancellation_waits_for_paid_original_and_does_not_refund(self):
 		def zero_rate(order, document):
 			document.model.update(tax_total=0, payable=75)
@@ -238,12 +288,14 @@ class TestInboundDebitNote(IntegrationTestCase):
 		note.insert().submit()
 		self.assertFalse(note.uae_inbound_invoice)
 		self.assertEqual(credit.reload().status, "Completed", credit.review_reason)
+		self.assertEqual((source.reload().status, source.receipt_status), ("Completed", "Not Required"))
 		self.assertRaises(frappe.ValidationError, stale.insert)
 		self.assertRaises(frappe.ValidationError, debit, credit)
 		reconciliation.link_documents(credit.einvoice_log, note.name)
 		self.assertEqual(form.purchase_status(credit.name)["purchases"][0]["name"], note.name)
 		note.cancel()
 		self.assertEqual(credit.reload().status, "Ready", credit.review_reason)
+		self.assertEqual(purchase(source, PR).items[0].qty, 2)
 
 	def test_select_only_the_matching_item_and_review_ambiguous_bills(self):
 		source = make_source(order=False, stock=False)
