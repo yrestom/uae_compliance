@@ -1,10 +1,13 @@
 import json
 import re
+from functools import partial
+from time import monotonic
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import escape_html
+from frappe.utils.background_jobs import get_queues_timeout, is_job_enqueued
 from requests.exceptions import RequestException
 
 from uae_compliance.uae_compliance.einvoice.registry import get_client, get_provider_class
@@ -183,24 +186,48 @@ def sync_invoice_status(setting: str, company: str, provider: str, environment: 
 
 def _queue_action(action, setting, company, provider, environment):
 	row = _saved_company(setting, company, provider, environment)
-	job = frappe.enqueue(
+	if not enqueue_action(action, row):
+		return _("This action is already queued or running for {0}.").format(row.company)
+	return _("Queued for {0}. Results will appear in UAE E-Invoice Log.").format(row.company)
+
+
+def enqueue_action(action, row, *, scheduled=False, progress=None, alternate=False):
+	# A running job cannot enqueue its own deduplicated ID. Alternate between two IDs,
+	# and keep both the scheduler and the button from starting a second fetch.
+	job_id = f"uae-einvoice-{action}-{row.name}"
+	if (
+		action == "fetch"
+		and row.provider == "Microvista"
+		and not progress
+		and is_job_enqueued(job_id + "-next")
+	):
+		return None
+
+	return frappe.enqueue(
 		_run_action,
 		queue="long",
-		job_id=f"uae-einvoice-{action}-{row.name}",
+		job_id=job_id + ("-next" if alternate else ""),
 		deduplicate=True,
+		enqueue_after_commit=bool(progress),
 		action=action,
 		setting=row.name,
 		company=row.company,
 		provider=row.provider,
 		environment=row.environment,
+		scheduled=scheduled,
+		progress=progress,
+		alternate=alternate,
 	)
-	if not job:
-		return _("This action is already queued or running for {0}.").format(row.company)
-	return _("Queued for {0}. Results will appear in UAE E-Invoice Log.").format(row.company)
 
 
-def _run_action(action, setting, company, provider, environment):
-	from uae_compliance.uae_compliance.einvoice.inbound import receive_for_row, receive_lock
+def _run_action(
+	action, setting, company, provider, environment, scheduled=False, progress=None, alternate=False
+):
+	from uae_compliance.uae_compliance.einvoice.inbound import (
+		receive_for_row,
+		receive_lock,
+		receive_microvista,
+	)
 	from uae_compliance.uae_compliance.einvoice.pipeline import poll_company
 
 	title = _("Fetch Purchase Invoices") if action == "fetch" else _("Sync Invoice Status")
@@ -208,9 +235,21 @@ def _run_action(action, setting, company, provider, environment):
 	indicator = "green"
 	try:
 		if action == "fetch":
+			deadline = monotonic() + get_queues_timeout()["long"]
+			load_row = partial(_saved_company, setting, company, provider, environment)
 			with receive_lock(company):
-				row = _saved_company(setting, company, provider, environment)
-				count, failed = receive_for_row(row)
+				row = load_row()
+				if provider == "Microvista":
+					count, failed, more = receive_microvista(row, load_row, deadline, **(progress or {}))
+					if more:
+						enqueue_action(
+							action, row, scheduled=scheduled, progress=more, alternate=not alternate
+						)
+						return
+				else:
+					count, failed = receive_for_row(row)
+			if scheduled:
+				return
 			message = _("New inbound documents logged for {0}: {1}.").format(label, count)
 			if failed:
 				message += " " + _("Documents that could not be fetched: {0}. Check Error Log.").format(
@@ -226,6 +265,8 @@ def _run_action(action, setting, company, provider, environment):
 			if failed:
 				indicator = "orange"
 	except Exception:
+		if scheduled:
+			raise
 		message = _("The action failed for {0}. Check the saved settings and Error Log.").format(label)
 		_notify(title, message, "red", after_commit=False)
 		raise

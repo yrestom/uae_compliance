@@ -457,11 +457,24 @@ def process_pending() -> None:
 	):
 		_run(poll_log, name)
 
+	settings = frappe.get_cached_doc("UAE Compliance Settings")
+	for row in settings.companies:
+		if row.enabled:
+			_run(_receive_pending, row.company)
+
+
+def _receive_pending(company: str):
+	from uae_compliance.uae_compliance.doctype.uae_compliance_settings.uae_compliance_settings import (
+		enqueue_action,
+	)
 	from uae_compliance.uae_compliance.einvoice.inbound import receive_one_at_a_time
 
-	settings = frappe.get_cached_doc("UAE Compliance Settings")
-	for company in [row.company for row in settings.companies if row.enabled]:
-		_run(receive_one_at_a_time, company)
+	row = get_company_setting(company)
+	if row and row.provider == "Microvista":
+		# Fetching a large backlog can exceed the scheduler's five-minute timeout.
+		return enqueue_action("fetch", row, scheduled=True)
+
+	return receive_one_at_a_time(company)
 
 
 def poll_company(company: str, provider: str, environment: str) -> tuple[int, int]:

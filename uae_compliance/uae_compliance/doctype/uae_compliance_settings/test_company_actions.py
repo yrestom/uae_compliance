@@ -4,11 +4,12 @@ from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import background_jobs
 
 from uae_compliance.exceptions import ServiceProviderError
 from uae_compliance.tests import make_uae_company
 from uae_compliance.uae_compliance.doctype.uae_compliance_settings import uae_compliance_settings as actions
-from uae_compliance.uae_compliance.einvoice import inbound
+from uae_compliance.uae_compliance.einvoice import inbound, pipeline
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument, StatusResult
 from uae_compliance.uae_compliance.einvoice.asp_clients import microvista
 from uae_compliance.uae_compliance.einvoice.asp_clients.mock import MockASP
@@ -16,6 +17,10 @@ from uae_compliance.uae_compliance.einvoice.registry import get_client
 
 SETTINGS = "UAE Compliance Settings"
 LOG = "UAE E-Invoice Log"
+
+
+def action_messages():
+	return [call.kwargs for call in frappe.publish_realtime.call_args_list if call.args == ("msgprint",)]
 
 
 def make_manager():
@@ -94,6 +99,7 @@ class TestCompanyActions(IntegrationTestCase):
 		self.assertEqual(kwargs.pop("queue"), "long")
 		kwargs.pop("job_id")
 		self.assertTrue(kwargs.pop("deduplicate"))
+		self.assertFalse(kwargs.pop("enqueue_after_commit"))
 		return lambda: job(**kwargs)
 
 	def microvista(self, code):
@@ -256,6 +262,31 @@ class TestCompanyActions(IntegrationTestCase):
 			self.assert_fetch_result("green", 0)
 		self.assertFalse(frappe.db.exists(LOG, {"company": self.company, "provider_reference": "R1"}))
 
+	def test_scheduled_microvista_fetch_uses_the_long_queue_and_stays_silent(self):
+		self.microvista("C123")
+		with patch.object(frappe, "enqueue") as enqueue:
+			pipeline._receive_pending(self.company)
+		enqueue.assert_called_once()
+		job, kwargs = enqueue.call_args.args[0], enqueue.call_args.kwargs
+		self.assertEqual(kwargs.pop("queue"), "long")
+		self.assertEqual(kwargs.pop("job_id"), f"uae-einvoice-fetch-{self.row.name}")
+		self.assertTrue(kwargs.pop("deduplicate"))
+		self.assertFalse(kwargs.pop("enqueue_after_commit"))
+		with patch.object(microvista.MicrovistaASP, "_purchase_rows", return_value=[]):
+			job(**kwargs)
+		self.assertEqual(action_messages(), [])
+
+	def test_button_and_scheduler_skip_an_active_continuation(self):
+		self.microvista("C123")
+		with (
+			patch.object(actions, "is_job_enqueued", return_value=True) as active,
+			patch.object(frappe, "enqueue") as enqueue,
+		):
+			self.assertIn("already queued", actions.fetch_purchase_invoices(**self.args))
+			pipeline._receive_pending(self.company)
+			enqueue.assert_not_called()
+			active.assert_called_with(f"uae-einvoice-fetch-{self.row.name}-next")
+
 	def test_sync_only_polls_sent_documents_in_the_selected_account(self):
 		job = self.queue(actions.sync_invoice_status)
 		with (
@@ -344,6 +375,89 @@ class TestConcurrentFetch(IntegrationTestCase):
 			job = pool.submit(self.manual_fetch, frappe.local.site, frappe.local.sites_path)
 			self.assertTrue(waiting.wait(10))
 		return job
+
+	def microvista_job(self):
+		self.row.db_set("provider", "Microvista")
+		self.references = [f"R{i}" for i in range(12)]
+		rows = [{"invoiceMasterId": ref, "invoiceDate": "05-10-2026"} for ref in self.references]
+		self.listing = {"data": {"paginationData": rows}}
+		self.detail = {"data": {"Invoice": {"invoiceCurrencyCode": "AED"}}}
+		return lambda: actions._run_action("fetch", self.row.name, self.company, "Microvista", "Sandbox")
+
+	def test_continuation_counts_the_whole_fetch_and_never_retries_failures_in_the_same_run(self):
+		fetch = self.microvista_job()
+		first = [self.listing, *[{"success": False}] * 3, *[self.detail] * 7]
+		with (
+			patch.object(frappe, "log_error"),
+			patch.object(background_jobs, "get_queue", return_value=Mock(count=0)) as queue,
+			patch.object(actions, "monotonic", return_value=0),
+			patch.object(microvista, "monotonic", side_effect=[0] * 11 + [1300]),
+			patch.object(microvista.MicrovistaASP, "_call", side_effect=first),
+		):
+			fetch()
+
+		frappe.db.rollback()
+		filters = {"company": self.company, "direction": "Inbound"}
+		self.assertEqual(frappe.db.count(LOG, filters), 7)
+		self.assertEqual(action_messages(), [])
+		queue.assert_called_once_with("long", is_async=True)
+		queue.return_value.enqueue_call.assert_called_once()
+		queued = queue.return_value.enqueue_call.call_args.kwargs
+		self.assertTrue(queued["job_id"].endswith(f"uae-einvoice-fetch-{self.row.name}-next"))
+		self.assertEqual(queued["kwargs"]["user"], self.manager)
+		job, kwargs = queued["kwargs"]["method"], queued["kwargs"]["kwargs"]
+		self.assertEqual(kwargs["progress"]["references"], self.references[10:])
+		self.assertEqual(set(kwargs["progress"]), {"period", "references", "received", "failed"})
+		with patch.object(
+			microvista.MicrovistaASP, "_call", side_effect=[self.listing, self.detail, self.detail]
+		) as call:
+			job(**kwargs)
+		self.assertEqual(
+			[c.kwargs["params"]["invoiceId"] for c in call.call_args_list[1:]], self.references[10:]
+		)
+		(result,) = action_messages()
+		self.assertEqual(result["user"], self.manager)
+		self.assertEqual(result["message"]["indicator"], "orange")
+		self.assertIn(f"{self.company}: 9.", result["message"]["message"])
+		self.assertIn("could not be fetched: 3.", result["message"]["message"])
+
+		with patch.object(
+			microvista.MicrovistaASP, "_call", side_effect=[self.listing, *[self.detail] * 3]
+		) as call:
+			fetch()
+		self.assertEqual(
+			[c.kwargs["params"]["invoiceId"] for c in call.call_args_list[1:]], self.references[:3]
+		)
+		self.assertCountEqual(
+			frappe.get_all(LOG, filters=filters, pluck="provider_reference"), self.references
+		)
+
+	def test_changed_selection_stops_the_next_batch_and_keeps_committed_logs(self):
+		fetch = self.microvista_job()
+
+		def reply(path, **kwargs):
+			if "params" not in kwargs:
+				return self.listing
+			if kwargs["params"]["invoiceId"] == "R9":
+				self.row.db_set("environment", "Production")
+			return self.detail
+
+		with patch.object(microvista.MicrovistaASP, "_call", side_effect=reply):
+			self.assertRaises(frappe.ValidationError, fetch)
+		frappe.db.rollback()
+		filters = {"company": self.company, "environment": "Sandbox"}
+		self.assertEqual(frappe.db.count(LOG, filters), 10)
+		self.row.db_set("environment", "Sandbox")
+		with patch.object(
+			microvista.MicrovistaASP, "_call", side_effect=[self.listing, self.detail, self.detail]
+		) as call:
+			fetch()
+		self.assertEqual(
+			[c.kwargs["params"]["invoiceId"] for c in call.call_args_list[1:]], self.references[10:]
+		)
+		self.assertCountEqual(
+			frappe.get_all(LOG, filters=filters, pluck="provider_reference"), self.references
+		)
 
 	def test_manual_fetch_sees_the_reference_committed_while_waiting(self):
 		with inbound.receive_lock(self.company):

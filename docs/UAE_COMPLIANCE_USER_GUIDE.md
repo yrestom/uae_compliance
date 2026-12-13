@@ -85,6 +85,8 @@ Received invoices appear as **inbound** logs, matched to your suppliers by TIN o
 
 For either background action, wait for the result in Desk. To review the documents, open **UAE E-Invoice Log** and filter by **Company**, **Provider**, **Environment** and **Direction**.
 
+For **Microvista**, large fetches save documents in batches and continue automatically. You can review saved documents while the fetch runs. Wait for one result covering all batches. If the fetch stops, run **Fetch Purchase Invoices** again to pick up the remaining documents.
+
 **Fetch Purchase Invoices** shows how many new documents were logged, including those marked **Invalid**. A green result with zero new documents means there was nothing new to log. If some invoice details could not be fetched, the result shows the failure count in orange, or in red if no new documents were logged. Check **Error Log** and run **Fetch Purchase Invoices** again. Documents already logged are kept and skipped on the next run.
 
 ### What cannot be sent yet

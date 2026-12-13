@@ -266,6 +266,66 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(model["seller_tin"], "1555555555")
 		self.assertEqual(model["buyer_tin"], "1234567890")
 
+	def test_purchase_listing_restarts_once_for_the_complete_sandbox_count(self):
+		rows = [{"invoiceMasterId": str(i), "totalCount": 1082} for i in range(1082)]
+		with (
+			patch.object(self.provider, "_purchase_rows", side_effect=[rows[:100], rows]) as listing,
+			patch.object(self.provider, "_inbound_model", return_value={}) as details,
+		):
+			documents = self.provider.fetch_inbound()
+
+		self.assertEqual([call.args[2:] for call in listing.call_args_list], [(0, 100), (0, 1082)])
+		self.assertEqual(len({doc.provider_reference for doc in documents}), 1082)
+		self.assertEqual(details.call_count, 1082)
+
+	def test_larger_counts_keep_a_bounded_page_size_after_restart(self):
+		rows = [{"invoiceMasterId": str(i), "totalCount": 2100} for i in range(2100)]
+		with patch.object(
+			self.provider, "_purchase_rows", side_effect=[rows[:100], rows[:2000], rows[2000:]]
+		) as listing:
+			headers = self.provider.purchase_headers(self.provider.purchase_period())
+
+		self.assertEqual([call.args[2:] for call in listing.call_args_list], [(0, 100), (0, 2000), (1, 2000)])
+		self.assertEqual(len(headers), 2100)
+
+	def test_capped_pages_advance_by_one_and_overlapping_ids_are_attempted_once(self):
+		rows = [{"invoiceMasterId": ref, "totalCount": 4} for ref in "abcd"]
+		known = {"a", "b"}
+		with (
+			patch.object(
+				self.provider, "_purchase_rows", side_effect=[rows[:2], rows[1:3], rows[2:]]
+			) as listing,
+			patch.object(
+				self.provider, "_inbound_model", side_effect=[ServiceProviderError(), {}]
+			) as details,
+			patch("frappe.log_error"),
+		):
+			documents = self.provider.fetch_inbound(known)
+
+		self.assertEqual([call.args[2] for call in listing.call_args_list], [0, 1, 2])
+		self.assertEqual(known, {"a", "b"})
+		self.assertEqual([call.args[0]["invoiceMasterId"] for call in details.call_args_list], ["c", "d"])
+		self.assertEqual([doc.provider_reference for doc in documents], ["d"])
+		self.assertEqual(self.provider.inbound_failures, 1)
+
+	def test_full_page_without_a_total_needs_another_page_even_when_all_are_known(self):
+		rows = [{"invoiceMasterId": str(i)} for i in range(100)]
+		with patch.object(self.provider, "_purchase_rows", side_effect=[rows, []]) as listing:
+			self.assertEqual(self.provider.fetch_inbound({str(i) for i in range(100)}), [])
+		self.assertEqual([call.args[2] for call in listing.call_args_list], [0, 1])
+
+	def test_an_incomplete_or_repeating_listing_fails_before_any_details(self):
+		page = [{"invoiceMasterId": str(i)} for i in range(100)]
+		capped = [{"invoiceMasterId": "a", "totalCount": 3}]
+		for pages in ([page, page], [capped, capped], [capped, []], [[{"totalCount": 1}]]):
+			with (
+				self.subTest(pages=len(pages)),
+				patch.object(self.provider, "_purchase_rows", side_effect=pages),
+				patch.object(self.provider, "_inbound_model") as details,
+			):
+				self.assertRaises(ServiceProviderError, self.provider.fetch_inbound)
+				details.assert_not_called()
+
 	def test_a_failed_detail_fetch_is_skipped_and_the_others_are_received(self):
 		listing = {
 			"data": {

@@ -8,6 +8,7 @@ from frappe.utils import add_years, flt, getdate
 from frappe.utils.synchronization import filelock
 from lxml import etree
 
+from uae_compliance.exceptions import GatewayTimeoutError, ServiceProviderError
 from uae_compliance.uae_compliance.constants.einvoice import (
 	DIRECTION_INBOUND,
 	RETENTION_YEARS,
@@ -92,9 +93,8 @@ def receive(company: str) -> int:
 	return received
 
 
-def receive_for_row(row) -> tuple[int, int]:
-	"""Return the number of new logs and the number of failed detail requests."""
-	known = set(
+def _known_references(row) -> set[str]:
+	return set(
 		frappe.get_all(
 			LOG,
 			filters={
@@ -106,6 +106,11 @@ def receive_for_row(row) -> tuple[int, int]:
 			pluck="provider_reference",
 		)
 	)
+
+
+def receive_for_row(row) -> tuple[int, int]:
+	"""Return the number of new logs and the number of failed detail requests."""
+	known = _known_references(row)
 	received = 0
 	client = build_client(row)
 	for document in client.fetch_inbound(known):
@@ -117,6 +122,48 @@ def receive_for_row(row) -> tuple[int, int]:
 		received += 1
 
 	return received, client.inbound_failures
+
+
+def receive_microvista(row, refresh_row, deadline, *, period=None, references=None, received=0, failed=0):
+	"""Run under the company lock. Only the unattempted IDs, dates and counts travel between jobs."""
+	client = build_client(row)
+	period = period or client.purchase_period()
+	headers = client.purchase_headers(period, deadline)
+	known = _known_references(row)
+	pending = [ref for ref in (headers if references is None else references) if ref not in known]
+	if references and set(pending).difference(headers):
+		raise ServiceProviderError(
+			_("Microvista no longer lists all the pending purchase invoices. Try again.")
+		)
+
+	for index, reference in enumerate(pending):
+		if index and index % 10 == 0:
+			frappe.db.commit()  # nosemgrep
+			row = refresh_row()
+			client = build_client(row)
+
+		if not client.can_fetch(deadline):
+			if not index:
+				raise GatewayTimeoutError(_("Microvista took too long to start fetching purchase invoices."))
+			return (
+				received,
+				failed,
+				{
+					"period": period,
+					"references": pending[index:],
+					"received": received,
+					"failed": failed,
+				},
+			)
+
+		document = client.fetch_purchase(headers[reference])
+		if document:
+			_log_document(row, document)
+			received += 1
+		else:
+			failed += 1
+
+	return received, failed, None
 
 
 @contextmanager
