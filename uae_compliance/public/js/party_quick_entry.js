@@ -2,7 +2,8 @@ class UAEAddressQuickEntryForm extends frappe.ui.form.AddressQuickEntryForm {
 	update_doc(values) {
 		const doc = super.update_doc(values);
 		if (this.is_new() && doc.country && doc.country !== "United Arab Emirates") {
-			delete doc.uae_emirate;
+			// An omitted field would get the Address default again on insert.
+			doc.uae_emirate = "";
 		}
 		return doc;
 	}

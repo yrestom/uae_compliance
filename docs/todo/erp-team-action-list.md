@@ -12,7 +12,7 @@ Branch: `feat/erp-team-action-list`. Pull request goes to `develop`.
 - [x] **4. Customer licence authority** (Medium). Required when the type is Trade License, for all customers. The form already enforced it; the server check is new.
 - [x] **5. Customer passport country** (Medium). Required when the ID type is Passport, on the form and on the server.
 - [x] **6. Customer registration type** (Medium). Required when a registration ID is entered, on the form and on the server. Existing customers with no type are listed in the UAE Master Data Issues report.
-- [x] **7. Address emirate** (Medium). Required when the country is United Arab Emirates, on the form and on the server. Existing addresses with no emirate are listed in the UAE Master Data Issues report.
+- [x] **7. Address emirate** (Medium). Required when the country is United Arab Emirates, on the form and on the server. Existing addresses with no emirate are listed in the UAE Master Data Issues report. For new addresses in Customer, Supplier and Address Quick Entry, the selected UAE emirate overrides the Address default. Without a selection, the existing UAE default still applies. Saving a new address outside the UAE clears the emirate and keeps State/Province. Existing address edits are unchanged (user decision on PR #11, 2026-12-13).
 - [x] **8. Sales Invoice customer address** (Medium). Submit is blocked for a UAE invoice with no customer address. ERPNext fills the primary address during validation, so the block applies when the customer has no usable address at all. That fallback is ERPNext's own and is not removed.
 
 ## Create field

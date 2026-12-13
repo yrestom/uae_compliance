@@ -20,16 +20,16 @@ vm.runInNewContext(script, { frappe: { ui: { form } } });
 
 test("switching a new Address to Oman drops Dubai and keeps State", () => {
 	const entry = new form.AddressQuickEntryForm();
-	entry.doc = { __islocal: 1, country: "United Arab Emirates" };
+	entry.doc = { __islocal: 1, country: "United Arab Emirates", uae_emirate: "Abu Dhabi" };
 	const doc = entry.update_doc({ country: "Oman", state: "Muscat", uae_emirate: "Dubai" });
 	assert.equal(doc.country, "Oman");
 	assert.equal(doc.state, "Muscat");
-	assert.ok(!doc.uae_emirate);
+	assert.equal(doc.uae_emirate, "");
 });
 
 test("a new UAE Address keeps the selected Emirate", () => {
 	const entry = new form.AddressQuickEntryForm();
-	entry.doc = { __islocal: 1 };
+	entry.doc = { __islocal: 1, uae_emirate: "Abu Dhabi" };
 	const doc = entry.update_doc({ country: "United Arab Emirates", uae_emirate: "Dubai" });
 	assert.equal(doc.uae_emirate, "Dubai");
 });

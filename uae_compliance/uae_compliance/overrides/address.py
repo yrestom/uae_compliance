@@ -13,9 +13,14 @@ class PrimaryAddressMixin:
 
 
 def set_primary_address_emirate(doc, method=None):
-	emirate = frappe.flags.get("uae_primary_address_emirate")
-	if emirate and doc.country == UAE and not doc.get("uae_emirate"):
-		doc.uae_emirate = emirate
+	if "uae_primary_address_emirate" not in frappe.flags:
+		return
+
+	# Frappe has already applied Address defaults before this hook.
+	if doc.country != UAE:
+		doc.uae_emirate = ""
+	elif frappe.flags.uae_primary_address_emirate:
+		doc.uae_emirate = frappe.flags.uae_primary_address_emirate
 
 
 def validate(doc, method=None):
