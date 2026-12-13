@@ -305,6 +305,7 @@ def _find_receipts(doc, plan, receipts, current, issues):
 	if current and current.doctype == PR:
 		names.discard(current.name)
 	possible = defaultdict(list)
+	fifo = defaultdict(dict)
 	for name in sorted(names):
 		pr = linked.get(name) or frappe.get_doc(PR, name)
 		if pr.docstatus == 2 or pr.is_return or (pr.uae_inbound_invoice and name not in linked):
@@ -332,10 +333,6 @@ def _find_receipts(doc, plan, receipts, current, issues):
 						)
 				elif not _compatible(line, item) or not _same_party(doc, pr):
 					continue
-				elif row.existing_receipt and (
-					row.existing_receipt != name or row.existing_receipt_item != item.name
-				):
-					continue
 				elif (
 					plan.invoice
 					and line.po_item
@@ -356,11 +353,9 @@ def _find_receipts(doc, plan, receipts, current, issues):
 						and other >= item.billed_amt
 					):
 						continue
-					if (
-						not row.existing_receipt
-						and pr.docstatus
-						and (other or available is None or qty > line.qty)
-					):
+					if pr.docstatus and not other and available == 0 and qty <= line.qty:
+						fifo[key][item.name] = qty
+					elif pr.docstatus and not row.existing_receipt:
 						issues.append(
 							_("Row {0}: select the matching Purchase Receipt and row. Check {1}.").format(
 								row.idx, name
@@ -375,8 +370,19 @@ def _find_receipts(doc, plan, receipts, current, issues):
 	for key, line in plan.lines.items():
 		row = line.row
 		candidates = possible[key]
-		if row.existing_receipt and not any(p.name == row.existing_receipt for p, _, _ in candidates):
-			issues.append(_("Row {0}: check the selected receipt and item.").format(row.idx))
+		# One invoice can fully bill several order receipts. A manual selection
+		# resolves ambiguous rows only, without hiding these allocations.
+		if flt(sum(fifo[key].values()) - line.qty, 6) <= 0:
+			line.receipt_refs.update(fifo[key])
+		if row.existing_receipt:
+			selection = (row.existing_receipt, row.existing_receipt_item)
+			if not any((p.name, item.name) == selection for p, item, _ in candidates):
+				issues.append(_("Row {0}: check the selected receipt and item.").format(row.idx))
+			candidates = [
+				(p, item, qty)
+				for p, item, qty in candidates
+				if p.name in linked or item.name in line.receipt_refs or (p.name, item.name) == selection
+			]
 		unlinked = [
 			p.name
 			for p, item, _ in candidates

@@ -189,6 +189,35 @@ class TestInboundPurchase(IntegrationTestCase):
 		two.insert().submit().reload()
 		self.assert_posted(source, pi.reload())
 
+	def test_split_order_receipts_after_linked_invoice(self):
+		source = make_source()
+		pi = draft(source, PI).insert().submit()
+
+		def receive_one():
+			pr = purchase_order.make_purchase_receipt(source.purchase_order)
+			pr.items[0].received_qty = pr.items[0].qty = 1
+			pr.insert().submit().reload()
+			self.assertFalse(pr.items[0].purchase_invoice_item)
+			self.assertEqual(pr.items[0].billed_amt, 450)
+			return pr
+
+		one = receive_one()
+		stale = draft(source, PR)
+		self.assertEqual(stale.items[0].qty, 1)
+		two = receive_one()
+		self.assert_posted(source, pi.reload())
+		po_item = frappe.get_doc("Purchase Order", source.purchase_order).items[0]
+		self.assertEqual(po_item.qty - po_item.received_qty, 1)
+
+		source.items[0].existing_receipt = one.name
+		source.items[0].existing_receipt_item = one.items[0].name
+		source.save().reload()
+		self.assertEqual((source.status, source.receipt_status), ("Completed", "Submitted"))
+		plan = purchase_plan(source, get_transactions(source))
+		self.assertEqual({r.name for r in plan.receipts}, {one.name, two.name})
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		self.assertRaisesRegex(frappe.ValidationError, "Only 0", stale.insert)
+
 	def test_multiple_invoices_for_order_receipt_require_selection(self):
 		source = make_source()
 		earlier = purchase_order.make_purchase_invoice(source.purchase_order)
