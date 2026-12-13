@@ -1,10 +1,12 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.desk.query_report import run
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from uae_compliance.tests import (
 	configure_vat_settings,
+	create_submitted_purchase_invoice,
 	enable_einvoicing,
 	get_uae_test_company,
 	make_item,
@@ -554,3 +556,23 @@ class TestInboundInvoice(IntegrationTestCase):
 		doc.save()
 		self.assertIn(name, recover())
 		self.assertEqual(doc.reload().supplier, self.supplier)
+
+		_, tax = configure_vat_settings(self.company)
+		bill = create_submitted_purchase_invoice(
+			[{"qty": 2, "rate": 450}],
+			supplier=self.supplier,
+			bill_no="INV-42",
+			posting_date=DATE,
+			bill_date=DATE,
+			taxes=[(tax, 5, "Add")],
+		)
+		reconciliation.run_matching(self.company, DATE, DATE)
+		filters = {"company": self.company, "from_date": DATE, "to_date": DATE}
+		rows = run("UAE Purchase Reconciliation", filters)["result"]
+		row = next(row for row in rows if row.get("received") == log.name)
+		self.assertEqual((row["status"], row["invoice"], row["differences"]), ("Exact Match", bill.name, ""))
+		self.assertEqual((row["received_taxable"], row["received_tax"]), (900, 45))
+		self.assertEqual(log.reload().link_name, bill.name)
+		self.assertEqual(
+			(log.taxable_amount, log.total_amount, log.status_detail), (855, 900, "Original receipt")
+		)

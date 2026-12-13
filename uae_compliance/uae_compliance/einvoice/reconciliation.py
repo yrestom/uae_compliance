@@ -185,8 +185,8 @@ def get_received(company: str, from_date, to_date, matched: bool | None = False)
 	)
 	if not rows:
 		return []
-	# Explicit recovery can identify a credit in an old invoice log, even with a known supplier.
-	# Read its verified amounts without rewriting the receipt or changing a stored match.
+	# Recovery can correct the document type or amounts on either kind of receipt.
+	# Use the verified details without rewriting the log or changing a stored match.
 	by_log = {row.name: row for row in rows}
 	for source in frappe.get_all(
 		"UAE Inbound Invoice",
@@ -196,11 +196,10 @@ def get_received(company: str, from_date, to_date, matched: bool | None = False)
 		row = by_log[source.einvoice_log]
 		if not row.supplier and not row.link_name:
 			row.supplier = source.supplier
-		if source.document_type == "Credit Note":
-			row.document_type = source.document_type
-			row.taxable_amount = source.net_total
-			row.tax_amount = source.tax_amount
-			row.total_amount = source.amount_due
+		row.document_type = source.document_type
+		row.taxable_amount = source.net_total
+		row.tax_amount = source.tax_amount
+		row.total_amount = source.amount_due
 
 	return [_received(row) for row in rows]
 
