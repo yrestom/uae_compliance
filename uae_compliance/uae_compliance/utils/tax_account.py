@@ -53,7 +53,7 @@ def get_item_wise_vat(doc) -> dict:
 		return {}
 
 	vat = {}
-	for item, tax, rate, amount in _item_tax_details(doc, account):
+	for item, tax, rate, amount in get_item_tax_details(doc, (account,)):
 		line = vat.setdefault(
 			item.idx, frappe._dict(rate=None, amount=0.0, actual_amount=0.0, overrides_zero_rate=False)
 		)
@@ -76,22 +76,23 @@ def get_item_wise_vat(doc) -> dict:
 	return vat
 
 
-def _item_tax_details(doc, account):
+def get_item_tax_details(doc, accounts):
+	"""Yield each tax allocation to the selected accounts before summing rates and amounts."""
 	if not doc.meta.has_field("item_wise_tax_details"):
 		yield from legacy_item_tax_details(
-			doc.items, [tax for tax in doc.taxes if tax.account_head == account]
+			doc.items, [tax for tax in doc.taxes if tax.account_head in accounts]
 		)
 		return
 
 	# During validation ERPNext has calculated the taxes but has yet to assign child row names.
 	if doc.get("update_item_wise_tax_details"):
 		for detail in doc.get("_item_wise_tax_details") or []:
-			if detail.tax.account_head == account:
+			if detail.tax.account_head in accounts:
 				yield detail.item, detail.tax, detail.rate, detail.amount
 		return
 
 	items = {item.name: item for item in doc.items}
-	taxes = {tax.name: tax for tax in doc.taxes if tax.account_head == account}
+	taxes = {tax.name: tax for tax in doc.taxes if tax.account_head in accounts}
 	for detail in doc.item_wise_tax_details:
 		if detail.tax_row in taxes and detail.item_row in items:
 			yield items[detail.item_row], taxes[detail.tax_row], detail.rate, detail.amount

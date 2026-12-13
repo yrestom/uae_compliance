@@ -6,9 +6,10 @@ from frappe.utils import fmt_money
 
 from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES, STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.utils.tax_account import (
+	get_input_vat_account,
+	get_item_tax_details,
 	get_item_wise_vat,
-	is_input_vat_account,
-	is_output_vat_account,
+	get_output_vat_account,
 )
 from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_template_category
 
@@ -17,8 +18,14 @@ def validate_vat_category_tax_consistency(doc) -> dict:
 	"""A Zero Rated / Exempt / Out of Scope row must not carry VAT, and a row's category must agree
 	with its Item Tax Template. Standard Rated at a net 0% can be valid outside e-invoicing."""
 	vat = get_item_wise_vat(doc)
-	if not vat and doc.items:
-		_validate_actual_vat_without_applicable_items(doc)
+	purchase = doc.doctype == "Purchase Invoice"
+	reverse_charge = purchase and doc.get("uae_is_reverse_charge")
+	if doc.items and (reverse_charge or not vat):
+		accounts = [get_input_vat_account(doc.company) if purchase else get_output_vat_account(doc.company)]
+		if reverse_charge:
+			accounts.append(get_output_vat_account(doc.company))
+			_validate_reverse_charge_actual_vat(doc, accounts)
+		_validate_actual_vat_without_applicable_items(doc, accounts)
 
 	overridden = {row.item_code for row in doc.items if row.idx in vat and vat[row.idx].overrides_zero_rate}
 	if overridden:
@@ -60,7 +67,7 @@ def validate_vat_category_tax_consistency(doc) -> dict:
 					_(category),
 					fmt_money(detail.actual_amount, currency=get_company_currency(doc.company)),
 					STANDARD_VAT_RATE,
-					_("Input VAT Account") if doc.doctype == "Purchase Invoice" else _("Output VAT Account"),
+					_("Input VAT Account") if purchase else _("Output VAT Account"),
 				),
 				title=_("VAT Category Mismatch"),
 			)
@@ -76,20 +83,37 @@ def validate_vat_category_tax_consistency(doc) -> dict:
 	return vat
 
 
-def _validate_actual_vat_without_applicable_items(doc) -> None:
+def _validate_reverse_charge_actual_vat(doc, accounts) -> None:
+	# Add and Deduct can cancel on an untaxed item even though each allocation is wrong.
+	for item, tax, _rate, amount in get_item_tax_details(doc, accounts):
+		if tax.charge_type != "Actual" or not amount or item.uae_vat_category not in NO_TAX_VAT_CATEGORIES:
+			continue
+
+		frappe.throw(
+			_(
+				"Row #{0}: item {1} is {2} but the Actual VAT row for {3} allocated {4} to it."
+				" In the item's Item Tax Template, under Tax Rates, tick Not Applicable for both"
+				" the Input VAT Account and the Output VAT Account. Save the template and select it again."
+			).format(
+				item.idx,
+				frappe.bold(item.item_code),
+				_(item.uae_vat_category),
+				frappe.bold(tax.account_head),
+				fmt_money(amount, currency=get_company_currency(doc.company)),
+			),
+			title=_("VAT Category Mismatch"),
+		)
+
+
+def _validate_actual_vat_without_applicable_items(doc, accounts) -> None:
 	# When every item excludes the account, ERPNext puts the entire Actual charge on the
 	# last item without creating an item-wise tax detail, e.g. on a partial return.
 	row = doc.items[-1]
 	if row.uae_vat_category not in NO_TAX_VAT_CATEGORIES:
 		return
 
-	is_vat_account = is_input_vat_account if doc.doctype == "Purchase Invoice" else is_output_vat_account
 	for tax in doc.taxes:
-		if (
-			tax.charge_type != "Actual"
-			or not tax.tax_amount
-			or not is_vat_account(tax.account_head, doc.company)
-		):
+		if tax.charge_type != "Actual" or not tax.tax_amount or tax.account_head not in accounts:
 			continue
 		if all(
 			frappe.parse_json(item.item_tax_rate or "{}").get(tax.account_head) == NOT_APPLICABLE_TAX
