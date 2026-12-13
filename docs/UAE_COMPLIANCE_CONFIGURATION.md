@@ -35,16 +35,23 @@ Each Sales Invoice records the result on submission: **E-Invoice Applicable**, a
 
 Each invoice shows its e-invoice status; the **UAE E-Invoice Log** holds the XML, the provider's response, errors and attempts, and has **Retry** and **Check Status** buttons. Changing a company's provider or environment does not move existing logs: they keep using the ones they were created under, so finish or retry them before switching.
 
+### Manual actions for one company
+
+Save **UAE Compliance Settings**, then expand an enabled row in **E-Invoice Companies**. Users need write access to the settings and read access to the table at permission level 1. **Sync Invoice Status** checks only the **UAE E-Invoice Log** records the user can read. The default **System Manager** and **Accounts Manager** roles have these rights.
+
+- **Test Connection** uses the saved provider credentials. A successful check confirms access to the endpoint tested. To verify that the provider accepts an invoice, complete a separate sandbox submission.
+- **Fetch Purchase Invoices** and **Sync Invoice Status** require a worker listening on the `long` queue. Both work with the scheduler paused. Keep Desk open to see the result. See [the user guide](UAE_COMPLIANCE_USER_GUIDE.md#check-one-companys-connection-and-invoices) for the records each action updates.
+
 ### Microvista
 | Field | Value |
 |---|---|
 | Provider | Microvista |
 | Endpoint URL | the API base URL of the environment |
-| Client ID | the API secret (`x-apiSecret`) |
+| Client ID | the Access Key (`x-apiSecret`) |
 | Client Secret | the secret key (`x-secretKey`) |
 | Extra Configuration | JSON: `{"client_code": "<code>"}`; optional `version` (default `v1`), `inbound_days` (how far back received invoices are listed, default 30) and `timeout` in seconds (default 60) |
 
-The company's UAE TIN is the taxpayer. `client_code` is required; a missing one is reported before any call. Use the sandbox until a document has been sent, polled to Cleared and checked in Microvista's portal.
+The **TIN (Peppol)** on the company's **UAE Compliance** tab must match the Microvista account. Use a test company for sandbox credentials. Replace the `CLIENT_CODE` placeholder in **Extra Configuration** with the provider's **Client Code**. **Test Connection** requests a fresh token and checks access to the purchase invoice list without importing any records. Use the sandbox until a document has been sent, polled to Cleared and checked in Microvista's portal.
 
 ### Omega One
 | Field | Value |
@@ -85,7 +92,7 @@ The Environment of the row decides where an invoice goes: Sandbox is Tronstride'
 | Client Secret | the API client's secret, from the ClearTax portal |
 | Extra Configuration | optional JSON: `trn` and `branch` (sent as `x-clear-trn` and `x-clear-branch`; leave them out unless ClearTax asks, as a TRN that does not match is refused with a bare 403), `inbound_days` (default 30) and `timeout` in seconds (default 60) |
 
-The company's UAE TIN is the taxpayer. ClearTax gives one access token per client secret and a new one revokes the old, so companies on the same account share it, and **no other system may create a token for the same client secret** (an integration that does so signs this one out; the app renews its token once when that happens). The sandbox allows 10 token requests an hour. The client secret may also be restricted to allowed IP addresses in the portal.
+The company's UAE TIN is the taxpayer. Companies that use the same ClearTax client secret share one access token. **Test Connection** refreshes that token and counts toward the sandbox limit of 10 token requests an hour. Each new token revokes the previous one. **Do not use the same client secret in another system.** If another integration signs this app out, the app tries to renew its token once. The portal may also restrict the client secret to allowed IP addresses.
 
 A document number can be sent once on the sandbox account tested: ClearTax keeps a rejected document and blocks its number. The app therefore never sends a rejected number again, with any provider: the user cancels the rejected invoice and amends it (a new number).
 

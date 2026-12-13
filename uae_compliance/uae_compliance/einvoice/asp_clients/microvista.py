@@ -206,7 +206,12 @@ class MicrovistaASP(ASPClient):
 	# ------------------------------------------------------------------ the interface
 
 	def validate_credentials(self) -> None:
+		# Token issuance does not check x-clientCode. Read one page without fetching or logging invoices.
+		if self.config.extra.get("client_code") == "CLIENT_CODE":
+			raise ServiceProviderError(_("Replace CLIENT_CODE in Extra Configuration."))
 		self._token(refresh=True)
+		today = date.today()
+		self._purchase_rows(today, today, 0, 1)
 
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Send the invoice. Microvista identifies an invoice by its number and has no idempotency key,
@@ -305,6 +310,19 @@ class MicrovistaASP(ASPClient):
 			if isinstance(error, dict)
 		]
 
+	def _purchase_rows(self, start_date: date, end_date: date, start: int, size: int) -> list[dict]:
+		body = self._call(
+			"get-purchase-invoice-details",
+			json={
+				"fromDate": f"{start_date.isoformat()}T00:00:00.000Z",
+				"toDate": f"{end_date.isoformat()}T23:59:59.000Z",
+				"pageSize": size,
+				"pageStart": start,
+				"tin": self.taxpayer_tin,
+			},
+		)
+		return self._rows(body)
+
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched
 		by id for its currency and number of lines."""
@@ -314,17 +332,7 @@ class MicrovistaASP(ASPClient):
 		documents = []
 		start = 0
 		while True:
-			body = self._call(
-				"get-purchase-invoice-details",
-				json={
-					"fromDate": f"{start_date.isoformat()}T00:00:00.000Z",
-					"toDate": f"{today.isoformat()}T23:59:59.000Z",
-					"pageSize": PAGE_SIZE,
-					"pageStart": start,
-					"tin": self.taxpayer_tin,
-				},
-			)
-			rows = self._rows(body)
+			rows = self._purchase_rows(start_date, today, start, PAGE_SIZE)
 			for row in rows:
 				reference = row.get("invoiceMasterId")
 				if not reference or reference in known:

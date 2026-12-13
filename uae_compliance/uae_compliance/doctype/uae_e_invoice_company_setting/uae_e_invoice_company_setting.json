@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-14 00:00:00.000000",
+ "modified": "2026-12-13 09:50:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "owner": "Administrator",
@@ -22,6 +22,9 @@
   "provider",
   "environment",
   "mandatory_from",
+  "test_connection",
+  "fetch_purchase_invoices",
+  "sync_invoice_status",
   "column_break_uaeeic",
   "endpoint_url",
   "client_id",
@@ -67,6 +70,24 @@
    "fieldname": "mandatory_from",
    "fieldtype": "Date",
    "label": "E-Invoice From"
+  },
+  {
+   "fieldname": "test_connection",
+   "fieldtype": "Button",
+   "label": "Test Connection",
+   "depends_on": "eval:doc.enabled && !doc.__islocal"
+  },
+  {
+   "fieldname": "fetch_purchase_invoices",
+   "fieldtype": "Button",
+   "label": "Fetch Purchase Invoices",
+   "depends_on": "eval:doc.enabled && !doc.__islocal"
+  },
+  {
+   "fieldname": "sync_invoice_status",
+   "fieldtype": "Button",
+   "label": "Sync Invoice Status",
+   "depends_on": "eval:doc.enabled && !doc.__islocal"
   },
   {
    "fieldname": "column_break_uaeeic",
