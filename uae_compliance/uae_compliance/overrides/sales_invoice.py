@@ -30,6 +30,14 @@ def validate(doc, method=None):
 		clear_uae_fields(doc)
 		return
 
+	# Amend copies even no_copy fields. The new invoice gets its own e-invoice on submission.
+	if doc.get("amended_from") and doc.is_new():
+		doc.uae_einvoice_uuid = None
+		doc.uae_einvoice_status = None
+		doc.uae_einvoice_log = None
+		doc.uae_einvoice_applicable = 0
+		doc.uae_einvoice_exclusion_reason = None
+
 	set_vat_category_defaults(doc)
 	vat = validate_vat_category_tax_consistency(doc)
 	validate_no_mixed_vat_category_per_item_code(doc)
