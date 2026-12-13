@@ -18,3 +18,4 @@ uae_compliance.patches.v1.remove_item_vat_category
 uae_compliance.patches.v1.merge_uae_sections
 uae_compliance.patches.v1.merge_item_hsn_sac_code
 uae_compliance.patches.v1.merge_einvoice_settings
+uae_compliance.patches.enable_address_emirate_quick_entry

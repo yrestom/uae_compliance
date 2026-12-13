@@ -377,6 +377,7 @@ CUSTOM_FIELDS = {
 			"Select",
 			"state",
 			options=EMIRATE_SELECT_OPTIONS,
+			allow_in_quick_entry=1,
 			mandatory_depends_on=f"eval:doc.country=='{UAE}'",
 		),
 		_field(
