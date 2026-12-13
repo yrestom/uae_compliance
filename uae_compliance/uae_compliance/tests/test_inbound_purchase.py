@@ -1,0 +1,397 @@
+import frappe
+from erpnext.buying.doctype.purchase_order import purchase_order
+from frappe.tests import IntegrationTestCase
+from frappe.utils import flt, getdate
+
+from uae_compliance.tests import get_uae_test_company, get_vat_accounts, make_item
+from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
+from uae_compliance.uae_compliance.einvoice.inbound import _log_document
+from uae_compliance.uae_compliance.einvoice.inbound_purchase import (
+	make_draft,
+	purchase_plan,
+	purchase_warnings,
+)
+from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_transactions
+
+DATE = "2026-10-05"
+PI = "Purchase Invoice"
+PR = "Purchase Receipt"
+
+
+def make_source(
+	*,
+	order=True,
+	stock=True,
+	qty=2,
+	rate=450,
+	order_qty=3,
+	base_qty=1,
+	paid=0,
+	split=False,
+	order_rate=None,
+	currency="AED",
+	service=False,
+):
+	"""An independently received invoice. Roll back the company settings with the transaction."""
+	company = get_uae_test_company()
+	_, tax = get_vat_accounts(company)
+	supplier = frappe.get_doc(
+		doctype="Supplier", supplier_name="_Test Inbound Seller", uae_tin="1555555555"
+	).insert()
+	item = make_item("_Test Inbound Chair")
+	item.is_stock_item = stock
+	item.save()
+	warehouse = frappe.db.get_value("Warehouse", {"company": company, "is_group": 0, "disabled": 0})
+	frappe.db.set_value("UOM", "Nos", "uae_uncefact_code", "H87")
+	po = None
+	if order:
+		po = (
+			frappe.get_doc(
+				doctype="Purchase Order",
+				company=company,
+				supplier=supplier.name,
+				transaction_date=DATE,
+				schedule_date=DATE,
+				currency="AED",
+				disable_rounded_total=1,
+				items=[
+					dict(
+						item_code=item.name,
+						qty=order_qty,
+						rate=order_rate if order_rate is not None else rate / base_qty,
+						warehouse=warehouse,
+					)
+				],
+				taxes=[
+					dict(
+						category="Total",
+						charge_type="On Net Total",
+						account_head=tax,
+						rate=5,
+						description="VAT",
+					)
+				],
+			)
+			.insert()
+			.submit()
+		)
+	net = flt(qty * rate / base_qty, 2)
+	vat = flt(net * 0.05, 2)
+	document = InboundDocument(
+		provider_reference="ref-42",
+		model=dict(
+			kind="Invoice",
+			type_code="380",
+			number="INV-42",
+			uuid="uuid-42",
+			currency=currency,
+			seller_tin=supplier.uae_tin,
+			seller_name=supplier.supplier_name,
+			seller_trn="",
+			taxable=net,
+			tax_total=vat,
+			payable=net + vat - paid,
+			issue_date=DATE,
+			buyer_tin="",
+			buyer_trn="",
+		),
+		preparation=dict(
+			purchase_order_reference=po.name if po else None,
+			paid_amount=paid,
+			items=[
+				dict(
+					buyer_item_code=item.name,
+					qty=qty,
+					source_uom="H87",
+					price=rate,
+					price_base_qty=base_qty,
+					price_base_uom="H87",
+					net_amount=net,
+					tax_category="S",
+					tax_rate=5,
+					tax_amount=vat,
+				)
+			],
+		),
+	)
+	if service:
+		extra = make_item("_Test Inbound Service")
+		document.preparation["items"].append(
+			dict(
+				buyer_item_code=extra.name,
+				qty=1,
+				price=50,
+				source_uom="H87",
+				price_base_qty=1,
+				net_amount=50,
+				tax_rate=5,
+				tax_amount=2.5,
+				tax_category="S",
+			)
+		)
+		document.model.update(taxable=net + 50, tax_total=vat + 2.5, payable=net + vat + 52.5)
+	if split:
+		row = document.preparation["items"][0]
+		document.preparation["items"] = [
+			dict(row, qty=qty / 2, net_amount=net / 2, tax_amount=vat / 2) for _ in range(2)
+		]
+	_log_document(frappe._dict(company=company, environment="Sandbox", provider="Microvista"), document)
+	return frappe.get_doc("UAE Inbound Invoice", {"company": company, "uuid": "uuid-42"})
+
+
+def draft(source, doctype):
+	source.reload()
+	return make_draft(source, get_transactions(source), doctype)
+
+
+class TestInboundPurchase(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("inbound_purchase")
+		self.addCleanup(frappe.clear_document_cache, "Buying Settings", "Buying Settings")
+		self.addCleanup(frappe.db.rollback, save_point="inbound_purchase")
+
+	def test_invoice_first(self):
+		source = make_source(paid=945)
+		self.assertEqual(source.status, "Ready", source.review_reason)
+		pi = draft(source, PI)
+		self.assertTrue(pi.is_new())
+		self.assertEqual(pi.items[0].uae_vat_category, "Standard Rated")
+		self.assertEqual((pi.bill_no, getdate(pi.bill_date)), ("INV-42", getdate(DATE)))
+		self.assertEqual((pi.net_total, pi.total_taxes_and_charges, pi.grand_total), (900, 45, 945))
+		self.assertEqual(sum(term.payment_amount for term in pi.payment_schedule), 945)
+		pi.insert().submit().reload()
+		self.assertEqual((pi.is_paid, pi.outstanding_amount), (0, 945))
+		self.assertEqual(pi.items[0].uae_vat_category, "Standard Rated")
+		pr = draft(source, PR)
+		self.assertEqual(pr.items[0].purchase_invoice_item, pi.items[0].name)
+		pr.insert().submit().reload()
+		self.assert_posted(source, pi)
+
+	def test_partial_receipts_first(self):
+		source = make_source()
+		one = draft(source, PR)
+		one.items[0].qty = one.items[0].received_qty = 1
+		one.insert().submit().reload()
+		self.assertEqual(source.reload().receipt_status, "Partial", source.review_reason)
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+		two = draft(source, PR)
+		self.assertEqual(two.items[0].received_qty, 1)
+		two.insert().submit().reload()
+		pi = draft(source, PI)
+		self.assertEqual({r.pr_detail for r in pi.items}, {one.items[0].name, two.items[0].name})
+		self.assertEqual({r.po_detail for r in pi.items}, {source.items[0].purchase_order_item})
+		pi.insert().submit().reload()
+		self.assert_posted(source, pi)
+
+	def assert_posted(self, source, pi):
+		source.reload()
+		self.assertEqual(source.status, "Completed", source.review_reason)
+		po = frappe.get_doc("Purchase Order", source.purchase_order)
+		self.assertEqual((po.items[0].received_qty, po.items[0].billed_amt), (2, 900))
+		movements = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"item_code": source.items[0].item_code, "is_cancelled": 0},
+			pluck="actual_qty",
+		)
+		self.assertEqual(sum(movements), 2)
+		payables = frappe.get_all(
+			"GL Entry",
+			filters={"company": source.company, "party": source.supplier, "is_cancelled": 0},
+			pluck="credit",
+		)
+		self.assertEqual(sum(payables), 945)
+		self.assertEqual((pi.net_total, pi.total_taxes_and_charges, pi.outstanding_amount), (900, 45, 945))
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+
+	def test_standalone_free_service_keeps_zero_despite_price_list(self):
+		source = make_source(order=False, stock=False, rate=0)
+		self.assertEqual(source.receipt_status, "Not Required")
+		frappe.get_doc(
+			doctype="Item Price",
+			item_code=source.items[0].item_code,
+			price_list="Standard Buying",
+			price_list_rate=450,
+			uom="Nos",
+			valid_from=DATE,
+		).insert()
+		pi = draft(source, PI)
+		self.assertEqual(pi.items[0].net_amount, 0)
+		pi.insert().submit().reload()
+		self.assertEqual(pi.net_total, 0)
+		self.assertEqual(source.reload().status, "Completed")
+
+	def test_standalone_receipt_then_invoice(self):
+		source = make_source(order=False)
+		source.warehouse = frappe.db.get_value(
+			"Warehouse", {"company": source.company, "is_group": 0, "disabled": 0}
+		)
+		source.save()
+		pr = draft(source, PR)
+		pr.uae_inbound_invoice = pr.items[0].uae_inbound_invoice_item = None
+		pr.insert().submit()
+		source.items[0].existing_receipt = pr.name
+		source.items[0].existing_receipt_item = pr.items[0].name
+		source.save()
+		pi = draft(source, PI)
+		self.assertEqual(pi.items[0].pr_detail, pr.items[0].name)
+		pi.insert().submit().reload()
+		self.assertEqual(source.reload().status, "Completed")
+
+	def test_order_price_difference_and_free_item(self):
+		frappe.db.set_single_value("Buying Settings", "maintain_same_rate_action", "Warn")
+		source = make_source(rate=0, order_rate=450)
+		plan = purchase_plan(source, get_transactions(source))
+		self.assertTrue(any("450" in warning for warning in plan.warnings))
+		pi = draft(source, PI)
+		pi.insert().submit().reload()
+		self.assertEqual((pi.items[0].rate, pi.net_total), (0, 0))
+
+	def test_supplier_rows_share_an_order_row(self):
+		source = make_source(split=True)
+		pi = draft(source, PI)
+		self.assertEqual([r.qty for r in pi.items], [1, 1])
+		self.assertEqual({r.uae_inbound_invoice_item for r in pi.items}, {r.name for r in source.items})
+		pi.insert().submit()
+		draft(source, PR).insert().submit()
+		self.assert_posted(source, pi.reload())
+
+	def test_order_balance_is_shared(self):
+		source = make_source(split=True, qty=4)
+		self.assertEqual(source.status, "Needs Review")
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+
+	def test_existing_external_receipt(self):
+		source = make_source()
+		pr = purchase_order.make_purchase_receipt(source.purchase_order)
+		pr.items[0].received_qty = pr.items[0].qty = 2
+		pr.insert().submit()
+		self.assertEqual(source.reload().receipt_status, "Submitted", source.review_reason)
+		pi = draft(source, PI)
+		self.assertEqual(pi.items[0].pr_detail, pr.items[0].name)
+		pi.insert().submit()
+		self.assert_posted(source, pi.reload())
+
+	def test_order_billing_exhausted_external_receipt(self):
+		source = make_source(qty=1)
+		pr = purchase_order.make_purchase_receipt(source.purchase_order)
+		pr.items[0].received_qty = pr.items[0].qty = 2
+		pr.insert().submit()
+		earlier = purchase_order.make_purchase_invoice(source.purchase_order)
+		earlier.items[0].qty = 2
+		earlier.bill_no, earlier.bill_date = "PREVIOUS", DATE
+		earlier.insert().submit()
+		self.assertEqual(pr.reload().items[0].billed_amt, 900)
+		pi = draft(source, PI)
+		self.assertFalse(pi.items[0].pr_detail)
+		self.assertEqual(pi.items[0].qty, 1)
+		source.items[0].existing_receipt = pr.name
+		source.items[0].existing_receipt_item = pr.items[0].name
+		source.save()
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+		source.items[0].existing_receipt = source.items[0].existing_receipt_item = None
+		source.save()
+		pi.insert().submit()
+		final = draft(source, PR).insert().submit()
+		self.assertEqual(final.items[0].qty, 1)
+		self.assertEqual(source.reload().status, "Completed", source.review_reason)
+
+	def test_external_invoice_is_not_billed_again(self):
+		source = make_source()
+		pi = purchase_order.make_purchase_invoice(source.purchase_order)
+		pi.bill_no, pi.bill_date = "INV-42", DATE
+		pi.items[0].qty = 2
+		pi.insert().submit()
+		self.assertEqual(source.reload().invoice_status, "Submitted", source.review_reason)
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+		pr = draft(source, PR)
+		self.assertEqual(pr.items[0].purchase_invoice_item, pi.items[0].name)
+		pr.insert().submit()
+		self.assert_posted(source, pi.reload())
+
+	def test_price_base_and_native_vat(self):
+		source = make_source(qty=1, rate=100000, base_qty=11)
+		pi = draft(source, PI).insert().submit().reload()
+		self.assertEqual(
+			(pi.net_total, pi.total_taxes_and_charges, pi.grand_total), (9090.91, 454.55, 9545.46)
+		)
+
+	def test_small_tax_difference_and_line_adjustments_are_visible(self):
+		source = make_source(order=False)
+		row = source.items[0]
+		row.allowance_amount, row.charge_amount, row.net_amount = 20, 10, 890
+		row.tax_amount += 0.03
+		pi = make_draft(source, get_transactions(source), PI)
+		self.assertEqual((pi.items[0].rate, pi.net_total), (445, 890))
+		self.assertTrue(any("45.03" in warning for warning in purchase_warnings(source, pi)))
+
+	def test_no_warehouse_blocks_receipt_only(self):
+		source = make_source(order=False)
+		self.addCleanup(frappe.clear_document_cache, "Company", source.company)
+		frappe.db.set_value("Company", source.company, "default_warehouse", None)
+		source.save()
+		self.assertEqual((source.invoice_status, source.receipt_status), ("Ready", "Needs Review"))
+		self.assertEqual(source.status, "Partially Ready")
+		self.assertIn("Warehouse", source.review_reason)
+		self.assertEqual(draft(source, PI).items[0].qty, 2)
+
+	def test_local_conversion_preserves_stock_and_net(self):
+		source = make_source(order=False)
+		item = frappe.get_doc("Item", source.items[0].item_code)
+		item.append("uoms", {"uom": "Box", "conversion_factor": 2})
+		item.save()
+		source.items[0].uom = "Box"
+		source.save()
+		pi = draft(source, PI).insert().submit().reload()
+		row = pi.items[0]
+		self.assertEqual((row.qty, row.stock_qty, row.net_amount), (1, 2, 900))
+
+	def test_warehouse_and_supplier_exceptions_are_path_specific(self):
+		frappe.db.set_single_value("Buying Settings", {"po_required": "Yes", "pr_required": "Yes"})
+		source = make_source(order=False)
+		frappe.db.set_value(
+			"Supplier",
+			source.supplier,
+			{
+				"allow_purchase_invoice_creation_without_purchase_order": 1,
+				"allow_purchase_invoice_creation_without_purchase_receipt": 1,
+			},
+		)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		self.assertEqual(draft(source, PI).net_total, 900)
+
+	def test_no_exchange_rate_on_posting_date(self):
+		self.addCleanup(
+			frappe.clear_document_cache, "Currency Exchange Settings", "Currency Exchange Settings"
+		)
+		frappe.db.set_single_value("Currency Exchange Settings", "disabled", 1)
+		source = make_source(order=False, currency="USD")
+		self.assertRaisesRegex(frappe.ValidationError, "(?i)exchange rate", draft, source, PI)
+
+	def test_multiple_external_receipts_require_selection(self):
+		source = make_source(qty=1)
+		for _ in range(2):
+			pr = purchase_order.make_purchase_receipt(source.purchase_order)
+			pr.items[0].received_qty = pr.items[0].qty = 1
+			pr.insert().submit()
+		self.assertEqual(source.reload().status, "Needs Review")
+		self.assertRaises(frappe.ValidationError, draft, source, PI)
+		source.items[0].existing_receipt = pr.name
+		source.items[0].existing_receipt_item = pr.items[0].name
+		source.save()
+		pi = draft(source, PI).insert().submit().reload()
+		self.assertEqual(pi.items[0].pr_detail, pr.items[0].name)
+
+	def test_mixed_service_is_invoiced_once_after_receiving_goods(self):
+		source = make_source(order=False, service=True)
+		source.warehouse = frappe.db.get_value(
+			"Warehouse", {"company": source.company, "is_group": 0, "disabled": 0}
+		)
+		source.save()
+		pr = draft(source, PR).insert().submit()
+		self.assertEqual(len(pr.items), 1)
+		pi = draft(source, PI).insert().submit().reload()
+		self.assertEqual((len(pi.items), pi.net_total), (2, 950))
+		self.assertEqual([r.pr_detail for r in pi.items if r.pr_detail], [pr.items[0].name])
