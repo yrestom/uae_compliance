@@ -258,6 +258,7 @@ override_doctype_dashboards = {
 # ------------------
 before_install = "uae_compliance.patches.check_version_compatibility.execute"
 after_install = "uae_compliance.install.after_install"
+setup_wizard_complete = "uae_compliance.uae_compliance.setup.fill_unit_codes"
 before_uninstall = "uae_compliance.uninstall.before_uninstall"
 before_migrate = "uae_compliance.patches.check_version_compatibility.execute"
 before_tests = "uae_compliance.tests.before_tests"
