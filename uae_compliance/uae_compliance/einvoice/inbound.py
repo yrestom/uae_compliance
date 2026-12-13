@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _, scrub
-from frappe.utils import add_years, flt, getdate
+from frappe.utils import add_years, create_batch, flt, getdate
 from frappe.utils.synchronization import filelock
 from lxml import etree
 
@@ -136,32 +136,42 @@ def receive_microvista(row, refresh_row, deadline, *, period=None, references=No
 			_("Microvista no longer lists all the pending purchase invoices. Try again.")
 		)
 
-	for index, reference in enumerate(pending):
-		if index and index % 10 == 0:
-			frappe.db.commit()  # nosemgrep
+	attempted = 0
+	for batch in create_batch(pending, 10):
+		if attempted:
 			row = refresh_row()
 			client = build_client(row)
 
-		if not client.can_fetch(deadline):
-			if not index:
-				raise GatewayTimeoutError(_("Microvista took too long to start fetching purchase invoices."))
+		# Inbound and outbound logs lock the same naming series until commit.
+		results = []
+		for reference in batch:
+			if not client.can_fetch(deadline):
+				break
+			results.append(client.fetch_purchase(headers[reference]))
+
+		attempted += len(results)
+		if not attempted:
+			raise GatewayTimeoutError(_("Microvista took too long to start fetching purchase invoices."))
+
+		for document in results:
+			if document:
+				_log_document(row, document)
+				received += 1
+			else:
+				failed += 1
+		frappe.db.commit()  # nosemgrep
+
+		if len(results) < len(batch):
 			return (
 				received,
 				failed,
 				{
 					"period": period,
-					"references": pending[index:],
+					"references": pending[attempted:],
 					"received": received,
 					"failed": failed,
 				},
 			)
-
-		document = client.fetch_purchase(headers[reference])
-		if document:
-			_log_document(row, document)
-			received += 1
-		else:
-			failed += 1
 
 	return received, failed, None
 

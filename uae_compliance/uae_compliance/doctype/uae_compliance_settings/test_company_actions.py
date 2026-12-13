@@ -432,6 +432,35 @@ class TestConcurrentFetch(IntegrationTestCase):
 			frappe.get_all(LOG, filters=filters, pluck="provider_reference"), self.references
 		)
 
+	def test_fetch_writes_between_batches_and_saves_a_partial_batch_before_continuing(self):
+		fetch = self.microvista_job()
+		filters = {"company": self.company, "direction": "Inbound"}
+		logged_at_request = []
+
+		def reply(path, **kwargs):
+			if "params" not in kwargs:
+				return self.listing
+			logged_at_request.append(frappe.db.count(LOG, filters))
+			return self.detail
+
+		with (
+			patch.object(actions, "monotonic", return_value=0),
+			patch.object(microvista, "monotonic", side_effect=[0] * 12 + [1300]),
+			patch.object(microvista.MicrovistaASP, "_call", side_effect=reply),
+			patch.object(frappe, "enqueue") as enqueue,
+		):
+			fetch()
+
+		self.assertEqual(logged_at_request, [0] * 10 + [10])
+		frappe.db.rollback()
+		self.assertCountEqual(
+			frappe.get_all(LOG, filters=filters, pluck="provider_reference"), self.references[:11]
+		)
+		progress = enqueue.call_args.kwargs["progress"]
+		self.assertEqual(progress["references"], self.references[11:])
+		self.assertEqual(progress["received"], 11)
+		self.assertEqual(action_messages(), [])
+
 	def test_changed_selection_stops_the_next_batch_and_keeps_committed_logs(self):
 		fetch = self.microvista_job()
 
