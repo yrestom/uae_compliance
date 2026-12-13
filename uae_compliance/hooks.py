@@ -307,6 +307,13 @@ doc_events = {
 		"validate": "uae_compliance.uae_compliance.overrides.purchase_invoice.validate",
 		"on_cancel": "uae_compliance.uae_compliance.einvoice.reconciliation.release_cancelled_invoice",
 	},
+	("Purchase Invoice", "Purchase Receipt"): {
+		"validate": "uae_compliance.uae_compliance.einvoice.inbound_transactions.validate_purchase",
+		"on_update": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+		"on_submit": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+		"on_cancel": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+		"after_delete": "uae_compliance.uae_compliance.einvoice.inbound_transactions.refresh_status",
+	},
 	("Customer", "Supplier"): {
 		"validate": "uae_compliance.uae_compliance.overrides.party.validate_trn_and_tin",
 	},

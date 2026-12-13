@@ -3,17 +3,20 @@
 from collections import defaultdict
 
 import frappe
+from erpnext.buying.report.purchase_order_analysis.purchase_order_analysis import get_billed_qty_data
 from erpnext.stock.doctype.item.item import get_allowed_uoms
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate
 
 from uae_compliance.uae_compliance.constants.pint_ae import NO_VAT_CATEGORY_CODES
+from uae_compliance.uae_compliance.einvoice import inbound_purchase
+from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_transactions
 
 INVOICE = "UAE Inbound Invoice"
 LOG = "UAE E-Invoice Log"
 # Some Microvista quantities use unit names while their price bases use UN/ECE codes.
-UNIT_LABELS = {"one": "C62", "accounting unit": "E50"}
+UNIT_LABELS = {"one": "C62", "accounting unit": "E50", "group": "10", "kilogram": "KGM"}
 TAX_CATEGORY_LABELS = {
 	"Exempt": "E",
 	"Exempt from tax": "E",
@@ -29,8 +32,21 @@ class UAEInboundInvoice(Document):
 	def validate(self):
 		previous = self.get_doc_before_save()
 		if previous and not _same_lines(previous.items, self.items, check_names=True):
-			frappe.throw(_("The received invoice lines cannot be changed. Edit Item Code and UOM only."))
+			frappe.throw(_("The received invoice lines cannot be changed. Edit the local links only."))
 
+		if (
+			self.existing_invoice
+			and frappe.db.get_value("Purchase Invoice", self.existing_invoice, "docstatus") != 1
+		):
+			frappe.throw(_("Choose a submitted Purchase Invoice."))
+		receipts = {row.existing_receipt for row in self.items if row.existing_receipt}
+		if receipts and frappe.db.count(
+			"Purchase Receipt", {"name": ("in", list(receipts)), "docstatus": 1}
+		) != len(receipts):
+			frappe.throw(_("Choose submitted Purchase Receipts."))
+		recalculate(self, auto_map=True)
+
+	def set_mapping_issues(self, *, auto_map=False):
 		issues = [self.source_issue] if self.source_issue else []
 		if not self.supplier:
 			issues.append(_("Select a Supplier."))
@@ -42,14 +58,14 @@ class UAEInboundInvoice(Document):
 			issues.append(_("The Supplier differs from the E-Invoice Log. Check the seller identifiers."))
 
 		if self.items:
-			issues.extend(self.map_items(previous))
+			issues.extend(self.map_items(auto_map))
 		else:
 			issues.append(_("The provider supplied no line details. Check the E-Invoice Log."))
-		self.review_reason = "\n".join(issues)
-		self.status = "Needs Review" if issues else "Mapped"
+		self.flags.mapping_issues = issues
 
-	def map_items(self, previous):
+	def map_items(self, auto_map):
 		"""Only exact buyer codes and this supplier's part numbers are evidence of an item."""
+		previous = self.get_doc_before_save() if auto_map else None
 		parts = defaultdict(set)
 		codes = {row.item_code for row in self.items} | {row.buyer_item_code for row in self.items}
 		part_numbers = {row.seller_item_code for row in self.items if row.seller_item_code}
@@ -58,7 +74,7 @@ class UAEInboundInvoice(Document):
 			suppliers.add(previous.supplier)
 		suppliers.discard(None)
 		suppliers.discard("")
-		if suppliers and part_numbers:
+		if auto_map and suppliers and part_numbers:
 			for part in frappe.get_all(
 				"Item Supplier",
 				filters={
@@ -79,7 +95,7 @@ class UAEInboundInvoice(Document):
 				"is_purchase_item": 1,
 				"has_variants": 0,
 			},
-			fields=["name", "stock_uom", "variant_of"],
+			fields=["name", "stock_uom", "variant_of", "is_stock_item", "is_fixed_asset"],
 		)
 		units = get_allowed_uoms(items) if items else {}
 		uom_names = {uom for allowed in units.values() for uom in allowed}
@@ -92,12 +108,18 @@ class UAEInboundInvoice(Document):
 				as_list=True,
 			)
 		)
+		self.flags.item_masters = {item.name: item for item in items}
+		self.flags.item_units = units
+		self.flags.unit_codes = unit_codes
+		self.flags.conflicting_items = set()
 		restrict = frappe.get_single_value("Stock Settings", "allow_uom_with_conversion_rate_defined_in_item")
 		for index, row in enumerate(self.items):
 			old = previous.items[index] if previous else None
 			candidates = parts[self.supplier, row.seller_item_code].intersection(units)
 			if row.buyer_item_code in units:
 				candidates.add(row.buyer_item_code)
+			if len(candidates) > 1:
+				self.flags.conflicting_items.add(row.idx)
 			if old and self.supplier != previous.supplier and row.item_code == old.item_code:
 				# Recheck inferred links while preserving an explicit choice on an unidentified line.
 				if (
@@ -105,14 +127,15 @@ class UAEInboundInvoice(Document):
 					or row.item_code in parts[previous.supplier, row.seller_item_code]
 				):
 					row.item_code = None
-			if not row.item_code and len(candidates) == 1:
+			if auto_map and not row.item_code and len(candidates) == 1:
 				row.item_code = next(iter(candidates))
 
 			allowed = units.get(row.item_code, {})
 			if old and row.item_code != old.item_code and row.uom == old.uom and row.uom not in allowed:
 				row.uom = None
 			source = _unit_code(row.source_uom)
-			if not row.uom and source:
+			row.flags.source_unit = source
+			if auto_map and not row.uom and source:
 				matches = [u for u in allowed if u in unit_codes and source in (unit_codes[u], u.upper())]
 				if len(matches) == 1:
 					row.uom = matches[0]
@@ -126,6 +149,142 @@ class UAEInboundInvoice(Document):
 				yield _("Row {0}: check the different Source UOM and Price Base UOM.").format(row.idx)
 			else:
 				row.mapping_status = "Mapped"
+
+
+def recalculate(doc, *, auto_map=False):
+	"""Make suggestions only on save. Checking a purchase always uses the saved choices."""
+	doc.set_mapping_issues(auto_map=auto_map)
+	if auto_map:
+		before = [(row.item_code, row.uom) for row in doc.items]
+		inbound_purchase.map_order(doc)
+		if before != [(row.item_code, row.uom) for row in doc.items]:
+			doc.set_mapping_issues()
+	transactions = get_transactions(doc)
+	plan = inbound_purchase.purchase_plan(doc, transactions)
+	doc.status = plan.status
+	doc.invoice_status = plan.invoice_status
+	doc.receipt_status = plan.receipt_status
+	plan.remaining = []
+	if doc.receipt_status == "Partial":
+		plan.remaining = [
+			_("Row {0}: {1} {2} still to receive.").format(line.row.idx, line.remaining, line.row.uom)
+			for line in plan.lines.values()
+			if line.stock and line.remaining
+		]
+	doc.review_reason = "\n".join(
+		dict.fromkeys(plan.invoice_issues + plan.receipt_issues + plan.remaining + plan.warnings)
+	)
+	return transactions, plan
+
+
+@frappe.whitelist()
+def purchase_status(name: str):
+	"""Refresh links when returning from a purchase, even when Desk cached this form."""
+	doc = frappe.get_doc(INVOICE, name)
+	transactions, plan = recalculate(doc)
+	history = {}
+	for target in [*transactions.invoices, *transactions.receipts, plan.invoice, *plan.receipts]:
+		if target:
+			history[target.doctype, target.name] = {
+				"doctype": target.doctype,
+				"name": target.name,
+				"docstatus": target.docstatus,
+				"status": target.status,
+				"update_stock": target.get("update_stock"),
+			}
+	return {
+		"status": doc.status,
+		"invoice_status": doc.invoice_status,
+		"receipt_status": doc.receipt_status,
+		"review_reason": doc.review_reason,
+		"purchases": list(history.values()),
+	}
+
+
+@frappe.whitelist()
+def check_readiness(name: str):
+	doc = frappe.get_doc(INVOICE, name)
+	transactions, plan = recalculate(doc)
+	results = {}
+	for path, doctype in (("invoice", "Purchase Invoice"), ("receipt", "Purchase Receipt")):
+		status = plan[path + "_status"]
+		issues = plan[path + "_issues"]
+		if status in ("Ready", "Partial") and not issues:
+			try:
+				inbound_purchase.make_draft(doc, transactions, doctype, plan=plan)
+			except frappe.ValidationError as exc:
+				frappe.clear_last_message()
+				status = "Needs Review"
+				issues = [str(exc)]
+		results[path] = {"status": status, "issues": issues}
+	results["receipt"]["issues"] = results["receipt"]["issues"] + plan.remaining
+	results["warnings"] = list(dict.fromkeys(plan.warnings))
+	return results
+
+
+@frappe.whitelist()
+def make_purchase_invoice(source_name: str):
+	return _purchase_draft(source_name, "Purchase Invoice")
+
+
+@frappe.whitelist()
+def make_purchase_receipt(source_name: str):
+	return _purchase_draft(source_name, "Purchase Receipt")
+
+
+def _purchase_draft(source_name, doctype):
+	doc = frappe.get_doc(INVOICE, source_name)
+	transactions, plan = recalculate(doc)
+	draft = inbound_purchase.make_draft(doc, transactions, doctype, plan=plan)
+	if plan.warnings:
+		frappe.msgprint(
+			list(dict.fromkeys(plan.warnings)),
+			title=_("Review Differences"),
+			as_list=True,
+			indicator="orange",
+		)
+	return draft
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def open_orders(doctype, txt, searchfield, start, page_len, filters):
+	if not filters.get("supplier"):
+		return []
+	return frappe.get_list(
+		"Purchase Order",
+		fields=["name", "transaction_date", "status"],
+		filters={
+			"company": filters["company"],
+			"supplier": filters["supplier"],
+			"currency": filters["currency"],
+			"docstatus": 1,
+			"status": ("not in", ["Closed", "On Hold", "Completed"]),
+			"name": ("like", f"%{txt}%"),
+		},
+		or_filters={"per_billed": ("<", 100), "per_received": ("<", 100)},
+		as_list=True,
+		start=start,
+		page_length=page_len,
+	)
+
+
+@frappe.whitelist()
+def purchase_lines(name: str, is_order: bool):
+	doc = frappe.get_doc("Purchase Order" if is_order else "Purchase Receipt", name)
+	billed = get_billed_qty_data(doc.items) if is_order else {}
+	options = []
+	for row in doc.items:
+		label = _("#{0} · {1} · {2} {3} at {4} {5}").format(
+			row.idx, row.item_code, row.qty, row.uom, row.rate, doc.currency
+		)
+		if is_order:
+			label += _(" · To bill {0} · To receive {1}").format(
+				flt(row.qty - flt(billed.get(row.name)), row.precision("qty")),
+				flt(row.qty - row.received_qty, row.precision("qty")),
+			)
+		options.append({"label": label, "value": row.name, "item_code": row.item_code, "uom": row.uom})
+	return options
 
 
 def _unit_code(unit):
@@ -238,13 +397,10 @@ def prepare_invoice(log, details, preparation):
 				"Another receipt with this UUID has different details. Check E-Invoice Log {0}."
 			).format(log.name)
 			if reason not in (other.source_issue or ""):
-				other.db_set(
-					{
-						"source_issue": (reason + "\n" + (other.source_issue or "")).strip(),
-						"review_reason": (reason + "\n" + (other.review_reason or "")).strip(),
-						"status": "Needs Review",
-					}
-				)
+				other.source_issue = (reason + "\n" + (other.source_issue or "")).strip()
+				recalculate(other)
+				fields = ("source_issue", "status", "invoice_status", "receipt_status", "review_reason")
+				other.db_set({field: other.get(field) for field in fields})
 			return reason
 
 	invoice.flags.from_receipt = True
