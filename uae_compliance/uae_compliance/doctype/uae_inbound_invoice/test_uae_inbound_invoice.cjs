@@ -28,6 +28,8 @@ async function form(state = {}) {
 		set_route: (...args) => calls.push(args),
 	};
 	const frm = {
+		queries: {},
+		set_query: (field, ...args) => (frm.queries[field] = args.at(-1)),
 		doc: { name: "INV-42", purchase_order: "PO-3", items: [row] },
 		is_new: () => false,
 		is_dirty: () => frm.dirty,
@@ -42,6 +44,7 @@ async function form(state = {}) {
 	};
 	const child = "UAE Inbound Invoice Item";
 	vm.runInNewContext(script, { frappe, locals: { [child]: { line: row } }, __: (text) => text });
+	events["UAE Inbound Invoice"].setup(frm);
 	await events["UAE Inbound Invoice"].refresh(frm);
 	return { buttons, calls, frm, expand: () => events[child].form_render(frm, child, "line") };
 }
@@ -87,4 +90,26 @@ test("choose repeated items by row number while retaining distinct order row nam
 		[undefined, "line1", "line2"]
 	);
 	assert.match(choices[2].label, /^#2 · CHAIR/);
+});
+
+test("existing invoices on the same date can have different bill number punctuation", async () => {
+	const { frm } = await form();
+	const { filters } = frm.queries.existing_invoice({
+		company: "Buyer",
+		supplier: "Seller",
+		currency: "AED",
+		invoice_date: "2026-10-05",
+		invoice_number: "INV-42",
+	});
+	assert.deepEqual(
+		{ ...filters },
+		{
+			company: "Buyer",
+			supplier: "Seller",
+			currency: "AED",
+			docstatus: 1,
+			is_return: 0,
+			bill_date: "2026-10-05",
+		}
+	);
 });

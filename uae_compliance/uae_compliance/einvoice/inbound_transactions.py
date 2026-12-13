@@ -7,6 +7,8 @@ from erpnext.buying.doctype.buying_settings.buying_settings import bills_rejecte
 from frappe import _
 from frappe.utils import flt, getdate
 
+from uae_compliance.uae_compliance.einvoice.reconciliation import bill_numbers_match
+
 SOURCE = "UAE Inbound Invoice"
 PI = "Purchase Invoice"
 PR = "Purchase Receipt"
@@ -50,6 +52,19 @@ def refresh_status(doc, method):
 		update_status(name)
 
 
+def matching_bills(doctype, filters, bills):
+	"""Keep literal number conflicts across dates and check equivalent numbers on the bill date."""
+	number, date = ("bill_no", "bill_date") if doctype == PI else ("invoice_number", "invoice_date")
+	numbers = {value for value, _ in bills if value}
+	if not numbers:
+		return set()
+	alternatives = {number: ("in", list(numbers))}
+	if dates := {day for value, day in bills if value and day}:
+		alternatives[date] = ("in", list(dates))
+	rows = frappe.get_all(doctype, filters=filters, or_filters=alternatives, fields=["name", number])
+	return {row.name for row in rows if any(bill_numbers_match(row[number], value) for value in numbers)}
+
+
 def _affected_sources(doc):
 	# A purchase entered outside the preparation form can also consume an open balance.
 	names = {doc.uae_inbound_invoice} if doc.uae_inbound_invoice else set()
@@ -60,8 +75,7 @@ def _affected_sources(doc):
 		links["purchase_order"] = ("in", list(orders))
 	if doc.doctype == PI:
 		links["existing_invoice"] = doc.name
-		if doc.bill_no:
-			links["invoice_number"] = doc.bill_no
+		names.update(matching_bills(SOURCE, filters, [(doc.bill_no, doc.bill_date)]))
 	else:
 		names.update(frappe.get_all(SOURCE + " Item", filters={"existing_receipt": doc.name}, pluck="parent"))
 		invoices = {
@@ -70,8 +84,10 @@ def _affected_sources(doc):
 		if invoices and not doc.uae_inbound_invoice:
 			# A receipt made directly from a standalone invoice has no order or inbound link.
 			links["existing_invoice"] = ("in", list(invoices))
-			bills = frappe.get_all(PI, filters={"name": ("in", list(invoices))}, pluck="bill_no")
-			links["invoice_number"] = ("in", list(filter(None, bills)))
+			bills = frappe.get_all(
+				PI, filters={"name": ("in", list(invoices))}, fields=["bill_no", "bill_date"], as_list=True
+			)
+			names.update(matching_bills(SOURCE, filters, bills))
 	if links:
 		names.update(frappe.get_all(SOURCE, filters=filters, or_filters=links, pluck="name"))
 	return names

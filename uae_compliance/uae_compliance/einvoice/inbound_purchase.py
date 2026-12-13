@@ -12,7 +12,8 @@ from erpnext.stock.get_item_details import get_item_warehouse_
 from frappe import _
 from frappe.utils import flt, getdate
 
-from uae_compliance.uae_compliance.einvoice.inbound_transactions import billed_qty
+from uae_compliance.uae_compliance.einvoice.inbound_transactions import billed_qty, matching_bills
+from uae_compliance.uae_compliance.einvoice.reconciliation import bill_numbers_match
 from uae_compliance.uae_compliance.overrides.purchase_invoice import set_vat_category_defaults
 from uae_compliance.uae_compliance.utils.company import is_uae_company
 from uae_compliance.uae_compliance.utils.tax_account import get_input_vat_account, get_item_tax_details
@@ -172,23 +173,13 @@ def _find_invoice(doc, plan, invoices, current, issues):
 	matched = frappe.db.get_value("UAE E-Invoice Log", doc.einvoice_log, "link_name")
 	selected = doc.existing_invoice or matched
 	linked = {pi.name: pi for pi in invoices if pi.docstatus != 2 and pi != current}
-	candidates = (
-		set(
-			frappe.get_all(
-				PI,
-				filters=dict(
-					company=doc.company,
-					supplier=doc.supplier,
-					bill_no=doc.invoice_number,
-					is_return=0,
-					docstatus=("<", 2),
-				),
-				pluck="name",
-			)
+	candidates = set()
+	if doc.supplier:
+		candidates = matching_bills(
+			PI,
+			dict(company=doc.company, supplier=doc.supplier, is_return=0, docstatus=("<", 2)),
+			[(doc.invoice_number, doc.invoice_date)],
 		)
-		if doc.supplier and doc.invoice_number
-		else set()
-	)
 	if current and current.doctype == PI:
 		candidates.discard(current.name)
 		linked.pop(current.name, None)
@@ -217,7 +208,7 @@ def _find_invoice(doc, plan, invoices, current, issues):
 			external
 			and (
 				pi.uae_inbound_invoice
-				or pi.bill_no != doc.invoice_number
+				or not bill_numbers_match(pi.bill_no, doc.invoice_number)
 				or not pi.bill_date
 				or getdate(pi.bill_date) != getdate(doc.invoice_date)
 				or flt(pi.net_total - doc.net_total, pi.precision("net_total"))

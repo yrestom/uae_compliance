@@ -3,6 +3,7 @@ from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_purc
 from erpnext.buying.report.purchase_order_analysis.purchase_order_analysis import get_billed_qty_data
 from frappe.tests import IntegrationTestCase
 
+from uae_compliance.tests import get_vat_accounts, make_purchase_invoice
 from uae_compliance.uae_compliance.einvoice import reconciliation
 from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_transactions
 from uae_compliance.uae_compliance.tests.test_inbound_purchase import DATE, PI, PR, draft, make_source
@@ -168,6 +169,79 @@ class TestInboundTransactions(IntegrationTestCase):
 		self.assertEqual(self.source.reload().status, "Completed")
 		self.assert_posting(bill)
 
+	def standalone_bill(self):
+		self.source = make_source(order=False)
+		self.source.warehouse = frappe.db.get_value(
+			"Warehouse", {"company": self.source.company, "is_group": 0, "disabled": 0}
+		)
+		self.source.save()
+		return make_purchase_invoice(
+			[
+				dict(
+					item_code=self.source.items[0].item_code, qty=2, rate=450, warehouse=self.source.warehouse
+				)
+			],
+			taxes=[(get_vat_accounts(self.source.company)[1], 5, "Add")],
+			supplier=self.source.supplier,
+			company=self.source.company,
+			bill_no="INV/42",
+			bill_date=DATE,
+			posting_date=DATE,
+			update_stock=1,
+		)
+
+	def test_equivalent_standalone_bill_prevents_duplicate_before_reconciliation(self):
+		bill = self.standalone_bill()
+		stale, receipt = self.purchase(PI), self.purchase(PR)
+		self.assertEqual(stale.bill_no, "INV-42")
+		bill.insert().submit().reload()
+		log = frappe.get_doc(reconciliation.LOG, self.source.einvoice_log)
+		self.assertFalse(log.link_name)
+		self.assertEqual(self.source.reload().status, "Completed", self.source.review_reason)
+		self.assertEqual(
+			(self.source.invoice_status, self.source.receipt_status), ("Submitted", "Not Required")
+		)
+		self.assertRaises(frappe.ValidationError, self.purchase, PI)
+		self.assertRaises(frappe.ValidationError, self.purchase, PR)
+		self.assertRaisesRegex(frappe.ValidationError, bill.name, stale.insert)
+		self.assertRaisesRegex(frappe.ValidationError, bill.name, receipt.insert)
+		self.assert_stock_and_gl(bill, bill.items[0])
+		reconciliation.link_documents(log.name, bill.name)
+		self.assertEqual(log.reload().link_name, bill.name)
+		self.assertRaises(frappe.ValidationError, self.purchase, PI)
+		bill.cancel()
+		self.assertEqual(self.source.reload().status, "Ready", self.source.review_reason)
+
+	def test_equivalent_bill_numbers_require_selection(self):
+		bill = self.standalone_bill()
+		bill.update_stock = 0
+		bill.insert().submit()
+		other = frappe.copy_doc(bill)
+		other.bill_no = "INV-42"
+		other.insert()
+		self.assertEqual(self.source.reload().status, "Needs Review")
+		self.assertIn(bill.name, self.source.review_reason)
+		self.assertIn(other.name, self.source.review_reason)
+		self.assertRaises(frappe.ValidationError, self.purchase, PI)
+		self.source.existing_invoice = bill.name
+		self.source.save().reload()
+		self.assertEqual(self.source.invoice_status, "Submitted", self.source.review_reason)
+		self.assertEqual(self.purchase(PR).items[0].purchase_invoice, bill.name)
+
+	def test_equivalent_bill_number_requires_exact_totals_and_quantities(self):
+		bill = self.standalone_bill()
+		bill.items[0].qty = 1
+		bill.insert().reload()
+		self.assertEqual(self.source.reload().status, "Needs Review")
+		self.assertIn("totals", self.source.review_reason)
+		bill.items[0].rate = 900
+		bill.save().submit().reload()
+		self.assertEqual(bill.grand_total, 945)
+		self.assertEqual(self.source.reload().status, "Needs Review")
+		self.assertIn("quantity", self.source.review_reason)
+		self.assertRaises(frappe.ValidationError, self.purchase, PI)
+		self.assertRaises(frappe.ValidationError, self.purchase, PR)
+
 	def test_receipt_from_standalone_invoice_updates_the_preparation(self):
 		self.source = make_source(order=False)
 		self.source.warehouse = frappe.db.get_value(
@@ -187,6 +261,9 @@ class TestInboundTransactions(IntegrationTestCase):
 		item = order.items[0]
 		self.assertEqual((item.qty - item.received_qty, item.billed_amt), (1, 900))
 		self.assertEqual(item.qty - get_billed_qty_data(order.items)[item.name], 1)
+		self.assert_stock_and_gl(bill, item)
+
+	def assert_stock_and_gl(self, bill, item):
 		self.assertEqual(
 			(bill.net_total, bill.total_taxes_and_charges, bill.outstanding_amount), (900, 45, 945)
 		)

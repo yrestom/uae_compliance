@@ -18,7 +18,7 @@ frappe.ui.form.on("UAE Inbound Invoice", {
 			filters: { company: doc.company, supplier: doc.supplier, currency: doc.currency },
 		}));
 		frm.set_query("existing_invoice", (doc) => ({
-			filters: { ...submitted_filters(doc), bill_no: doc.invoice_number },
+			filters: { ...submitted_filters(doc), bill_date: doc.invoice_date },
 		}));
 		frm.set_query("existing_receipt", "items", (doc) => ({
 			filters: submitted_filters(doc),
