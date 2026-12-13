@@ -55,7 +55,9 @@ def get_tax_invoice_data(doc) -> dict:
 			detail = item_vat.get(item.idx)
 			rate = detail.rate if detail else None
 			base_vat = flt(detail.amount, 2) if detail else 0.0
-			vat = flt(net * flt(rate) / 100, 2) if foreign else base_vat
+			vat = base_vat
+			if foreign:
+				vat = flt(net * rate / 100 if rate is not None else base_vat / doc.conversion_rate, 2)
 		lines.append(
 			{
 				"item": item,

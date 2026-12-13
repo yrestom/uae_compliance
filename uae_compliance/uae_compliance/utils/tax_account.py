@@ -54,9 +54,13 @@ def get_item_wise_vat(doc) -> dict:
 
 	vat = {}
 	for item, tax, rate, amount in _item_tax_details(doc, account):
-		line = vat.setdefault(item.idx, frappe._dict(rate=0.0, amount=0.0, overrides_zero_rate=False))
-		line.rate += flt(rate)
+		line = vat.setdefault(item.idx, frappe._dict(rate=None, amount=0.0, overrides_zero_rate=False))
 		line.amount += flt(amount)
+		# Actual allocates a fixed amount without specifying a percentage.
+		if tax.charge_type == "Actual":
+			continue
+
+		line.rate = flt(line.rate) + flt(rate)
 		# ERPNext inserts a zero placeholder when the item template supplies the tax row.
 		if (
 			tax.charge_type == "On Net Total"

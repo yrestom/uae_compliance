@@ -230,7 +230,8 @@ class PintAEBuilder:
 			if code == "S":
 				# A missing rate means the invoice does not say, so the standard rate applies; an explicit
 				# 0% on a standard rated row has no PINT AE category to be reported under.
-				vat_rate = item_vat[row.idx].rate if row.idx in item_vat else STANDARD_VAT_RATE
+				detail = item_vat.get(row.idx)
+				vat_rate = detail.rate if detail and detail.rate is not None else STANDARD_VAT_RATE
 				if not vat_rate:
 					raise EInvoiceNotSupportedError(
 						_(
