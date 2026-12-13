@@ -1,7 +1,9 @@
 import frappe
+from erpnext import get_company_currency
 from frappe import _
+from frappe.utils import fmt_money
 
-from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES
+from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES, STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.utils.tax_account import get_item_wise_vat
 from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_template_category
 
@@ -34,14 +36,31 @@ def validate_vat_category_tax_consistency(doc) -> dict:
 				title=_("VAT Category Mismatch"),
 			)
 
-		if category not in NO_TAX_VAT_CATEGORIES:
+		detail = vat.get(row.idx)
+		if category not in NO_TAX_VAT_CATEGORIES or not detail:
 			continue
 
-		rate = vat[row.idx].rate if row.idx in vat else 0
-		if rate:
+		if detail.actual_amount:
+			frappe.throw(
+				_(
+					"Row #{0}: item {1} is {2} but the Actual VAT row allocated {3} to it."
+					" Use On Net Total at {4}% with a 0% Item Tax Template for this item."
+					" To keep Actual, tick Not Applicable for the {5} in the item's Item Tax Template."
+				).format(
+					row.idx,
+					frappe.bold(row.item_code),
+					_(category),
+					fmt_money(detail.actual_amount, currency=get_company_currency(doc.company)),
+					STANDARD_VAT_RATE,
+					_("Input VAT Account") if doc.doctype == "Purchase Invoice" else _("Output VAT Account"),
+				),
+				title=_("VAT Category Mismatch"),
+			)
+
+		if detail.rate:
 			frappe.throw(
 				_("Row #{0}: item {1} is marked {2} but a {3}% VAT rate was applied to it.").format(
-					row.idx, frappe.bold(row.item_code), category, rate
+					row.idx, frappe.bold(row.item_code), category, detail.rate
 				),
 				title=_("VAT Category Mismatch"),
 			)

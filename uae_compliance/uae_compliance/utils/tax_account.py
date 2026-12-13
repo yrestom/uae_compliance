@@ -54,10 +54,13 @@ def get_item_wise_vat(doc) -> dict:
 
 	vat = {}
 	for item, tax, rate, amount in _item_tax_details(doc, account):
-		line = vat.setdefault(item.idx, frappe._dict(rate=None, amount=0.0, overrides_zero_rate=False))
+		line = vat.setdefault(
+			item.idx, frappe._dict(rate=None, amount=0.0, actual_amount=0.0, overrides_zero_rate=False)
+		)
 		line.amount += flt(amount)
 		# Actual allocates a fixed amount without specifying a percentage.
 		if tax.charge_type == "Actual":
+			line.actual_amount += flt(amount)
 			continue
 
 		line.rate = flt(line.rate) + flt(rate)

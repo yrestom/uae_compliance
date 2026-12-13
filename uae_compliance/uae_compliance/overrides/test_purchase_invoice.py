@@ -3,12 +3,15 @@ from frappe.tests.utils import FrappeTestCase, change_settings
 
 from uae_compliance.tests import (
 	configure_vat_settings,
+	get_category_template,
 	get_rate_template,
 	get_uae_test_company,
+	get_unique_test_date,
 	get_vat_accounts,
 	make_address,
 	make_item,
 )
+from uae_compliance.uae_compliance.utils.vat_return import get_invoice_rows
 
 
 class TestPurchaseInvoice(FrappeTestCase):
@@ -181,6 +184,48 @@ class TestPurchaseInvoice(FrappeTestCase):
 		doc = self._invoice(rc_rows=[(self.input, 5, "Add")])
 		doc.items[0].item_code = item.name
 		self.assertRaises(frappe.ValidationError, doc.insert)
+
+	def test_fixed_input_vat_excludes_the_exempt_item(self):
+		frappe.db.savepoint("fixed_input_vat")
+		self.addCleanup(frappe.db.rollback, save_point="fixed_input_vat")
+		configure_vat_settings(self.company)
+		template = frappe.get_doc("Item Tax Template", get_category_template("Exempt"))
+		self.addCleanup(frappe.clear_document_cache, template.doctype, template.name)
+		template.taxes[0].tax_type = self.input
+		template.save()
+		date = get_unique_test_date()
+		doc = self._invoice(rc_rows=[(self.input, 5, "Add")], bill_no="FIXED-VAT", posting_date=date)
+		doc.append(
+			"items",
+			{
+				"item_code": make_item("_Test Exempt Service").name,
+				"qty": 1,
+				"rate": 100,
+				"item_tax_template": template.name,
+			},
+		)
+		doc.insert()
+		doc.reload()
+		self.assertEqual(doc.grand_total, 205)
+		fixed_vat = {"charge_type": "Actual", "rate": 0, "tax_amount": 5}
+		doc.taxes[0].update(fixed_vat)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, r"Row #2.*Exempt.*Actual.*2\.50.*Not Applicable.*Input VAT Account"
+		):
+			doc.save()
+
+		template.taxes[0].not_applicable = 1
+		template.save()
+		doc.reload()
+		doc.taxes[0].update(fixed_vat)
+		doc.save()
+		doc.submit()
+		doc.reload()
+		self.assertEqual((doc.taxes[0].charge_type, doc.grand_total), ("Actual", 205))
+		rows = get_invoice_rows("Purchase Invoice", self.company, date, date)
+		self.assertEqual(
+			[(r.category, r.input_vat_amount) for r in rows], [("Standard Rated", 5), ("Exempt", 0)]
+		)
 
 	def test_item_template_can_supply_the_input_vat_row(self):
 		frappe.db.savepoint("item_input_vat")

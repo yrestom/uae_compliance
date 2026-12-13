@@ -70,6 +70,12 @@ class TestSalesInvoice(FrappeTestCase):
 		doc = make_sales_invoice([{"item_code": self.standard.name, "uae_vat_category": "Exempt"}])
 		self.assertRaises(frappe.ValidationError, doc.insert)
 
+	def test_out_of_scope_row_cannot_receive_fixed_vat(self):
+		doc = make_sales_invoice([{"item_code": self.standard.name, "uae_vat_category": "Out of Scope"}])
+		doc.taxes[0].update({"charge_type": "Actual", "rate": 0, "tax_amount": 5})
+		with self.assertRaisesRegex(frappe.ValidationError, "Row #1.*Out of Scope.*Actual"):
+			doc.insert()
+
 	def test_a_taxed_out_of_scope_row_is_rejected_on_edit(self):
 		doc = make_sales_invoice([{"item_code": self.standard.name, "vat_rate": 0}]).insert()
 		doc.reload()
