@@ -61,8 +61,9 @@ def matching_bills(doctype, filters, bills):
 	alternatives = {number: ("in", list(numbers))}
 	if dates := {day for value, day in bills if value and day}:
 		alternatives[date] = ("in", list(dates))
-	rows = frappe.get_all(doctype, filters=filters, or_filters=alternatives, fields=["name", number])
-	return {row.name for row in rows if any(bill_numbers_match(row[number], value) for value in numbers)}
+	key = "parent" if doctype == "UAE Preceding Invoice" else "name"
+	rows = frappe.get_all(doctype, filters=filters, or_filters=alternatives, fields=[key, number])
+	return {row[key] for row in rows if any(bill_numbers_match(row[number], value) for value in numbers)}
 
 
 def _affected_sources(doc):
@@ -75,6 +76,17 @@ def _affected_sources(doc):
 		links["purchase_order"] = ("in", list(orders))
 	if doc.doctype == PI:
 		links["existing_invoice"] = doc.name
+		if doc.docstatus:
+			# Posting or cancelling a bill or a return changes the quantity available to credits.
+			bill = (doc.bill_no, doc.bill_date)
+			if doc.return_against:
+				# A submitted Debit Note also changes what remains to receive on the original bill.
+				links["existing_invoice"] = ("in", [doc.name, doc.return_against])
+				bill = frappe.db.get_value(PI, doc.return_against, ["bill_no", "bill_date"])
+				if bill:
+					names.update(matching_bills(SOURCE, filters, [bill]))
+			if bill and (credits := matching_bills("UAE Preceding Invoice", {}, [bill])):
+				links["name"] = ("in", list(credits))
 		names.update(matching_bills(SOURCE, filters, [(doc.bill_no, doc.bill_date)]))
 	else:
 		names.update(frappe.get_all(SOURCE + " Item", filters={"existing_receipt": doc.name}, pluck="parent"))
@@ -106,11 +118,16 @@ def validate_purchase(doc, method):
 			frappe.throw(_("Keep the UAE Inbound Invoice linked to these items."))
 		return
 
-	from uae_compliance.uae_compliance.einvoice.inbound_purchase import purchase_plan, purchase_warnings
+	from uae_compliance.uae_compliance.einvoice.inbound_purchase import purchase_warnings
 
 	source = frappe.get_doc(SOURCE, source_name, for_update=True)
 	invoicing = doc.doctype == PI
-	if doc.is_return or any(doc.get(key) != source.get(key) for key in ("company", "supplier", "currency")):
+	credit = source.document_type == "Credit Note"
+	if (
+		bool(doc.is_return) != credit
+		or (credit and not invoicing)
+		or any(doc.get(key) != source.get(key) for key in ("company", "supplier", "currency"))
+	):
 		frappe.throw(
 			_("Check the purchase type, Company, Supplier and Currency against {0}.").format(source.name)
 		)
@@ -124,12 +141,14 @@ def validate_purchase(doc, method):
 		)
 
 	transactions = get_transactions(source, current=doc)
-	plan = purchase_plan(source, transactions, current=doc)
+	plan = source.purchasing.purchase_plan(source, transactions, current=doc)
 	issues = plan.invoice_issues if invoicing else plan.receipt_issues
 	if issues:
 		frappe.throw(issues, as_list=True)
 	if invoicing and plan.invoice:
 		frappe.throw(_("Use the existing Purchase Invoice {0}.").format(plan.invoice.name))
+	if credit:
+		return
 	if any(receipt.docstatus == 0 for receipt in plan.receipts):
 		frappe.throw(_("Finish the existing Purchase Receipt draft for {0}.").format(source.name))
 	if not invoicing and plan.invoice and plan.invoice.update_stock:
@@ -140,6 +159,26 @@ def validate_purchase(doc, method):
 	_validate_rows(source, plan, doc)
 	for warning in purchase_warnings(source, doc):
 		frappe.msgprint(warning, indicator="orange")
+
+
+def returned_stock(original, *, lock, exclude=None):
+	"""Lock prior returns on save so a waiter sees quantities submitted against the same bill."""
+	bills = frappe.db.get_values(
+		PI, dict(return_against=original.name, docstatus=1, is_return=1), pluck=True, for_update=lock
+	)
+	if exclude and exclude.name in bills:
+		bills.remove(exclude.name)
+	returned = defaultdict(float)
+	if bills:
+		for row in frappe.db.get_values(
+			PI + " Item",
+			{"parent": ("in", bills)},
+			["purchase_invoice_item", "qty", "conversion_factor"],
+			as_dict=True,
+			for_update=lock,
+		):
+			returned[row.purchase_invoice_item] += abs(row.qty) * row.conversion_factor
+	return returned
 
 
 def billed_qty(invoice, item):

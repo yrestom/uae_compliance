@@ -5,6 +5,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "document_type",
   "invoice_number",
   "seller_name",
   "supplier",
@@ -20,14 +21,19 @@
   "history",
   "review_reason",
   "purchasing_section",
+  "credit_note_type_code",
+  "credit_note_reason_code",
   "purchase_order",
   "purchase_order_reference",
   "order_column",
+  "credit_note_reason",
   "warehouse",
   "existing_invoice",
   "warehouse_column",
   "einvoice_log",
   "environment",
+  "references_section",
+  "preceding_invoices",
   "items_section",
   "items",
   "totals_section",
@@ -47,6 +53,18 @@
   "source_issue"
  ],
  "fields": [
+  {
+   "default": "Invoice",
+   "fieldname": "document_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Document Type",
+   "options": "Invoice\nCredit Note",
+   "read_only": 1,
+   "set_only_once": 1,
+   "width": "108"
+  },
   {
    "fieldname": "invoice_number",
    "fieldtype": "Data",
@@ -69,7 +87,7 @@
    "in_standard_filter": 1,
    "label": "Supplier",
    "options": "Supplier",
-   "width": "178"
+   "width": "156"
   },
   {
    "fieldname": "header_column",
@@ -82,7 +100,7 @@
    "label": "Invoice Date",
    "read_only": 1,
    "set_only_once": 1,
-   "width": "112"
+   "width": "96"
   },
   {
    "fieldname": "company",
@@ -97,12 +115,10 @@
   {
    "fieldname": "currency",
    "fieldtype": "Link",
-   "in_list_view": 1,
    "label": "Currency",
    "options": "Currency",
    "read_only": 1,
-   "set_only_once": 1,
-   "width": "82"
+   "set_only_once": 1
   },
   {
    "fieldname": "source_column",
@@ -156,6 +172,23 @@
    "label": "Purchasing"
   },
   {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "credit_note_type_code",
+   "fieldtype": "Data",
+   "label": "Credit Note Type Code",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "credit_note_reason_code",
+   "fieldtype": "Data",
+   "label": "Credit Note Reason Code",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type!='Credit Note'",
    "fieldname": "purchase_order",
    "fieldtype": "Link",
    "label": "Purchase Order",
@@ -173,12 +206,22 @@
    "fieldtype": "Column Break"
   },
   {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "credit_note_reason",
+   "fieldtype": "Small Text",
+   "label": "Credit Note Reason",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type!='Credit Note'",
    "fieldname": "warehouse",
    "fieldtype": "Link",
    "label": "Warehouse",
    "options": "Warehouse"
   },
   {
+   "depends_on": "eval:doc.document_type!='Credit Note'",
    "fieldname": "existing_invoice",
    "fieldtype": "Link",
    "label": "Existing Purchase Invoice",
@@ -204,6 +247,19 @@
    "fieldtype": "Data",
    "in_standard_filter": 1,
    "label": "Environment",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.document_type=='Credit Note'",
+   "fieldname": "references_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "preceding_invoices",
+   "fieldtype": "Table",
+   "label": "Preceding Invoices",
+   "options": "UAE Preceding Invoice",
    "read_only": 1,
    "set_only_once": 1
   },
@@ -321,7 +377,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-13 16:03:16.156356",
+ "modified": "2026-12-13 16:43:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "name": "UAE Inbound Invoice",

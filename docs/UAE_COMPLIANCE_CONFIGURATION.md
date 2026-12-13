@@ -66,6 +66,8 @@ bench --site example.localhost execute uae_compliance.uae_compliance.einvoice.in
 
 Check the result against **UAE Inbound Invoice** before including more names in the list. Each name returns the work document or a reason why it was skipped. Retry unavailable details later. Investigate mismatched references with the provider. Recovery keeps the historical log and existing staff choices. It reads current detail amounts, so the amount due can differ from the old log.
 
+**UAE Purchase Reconciliation** uses the recovered document type, net amount and VAT for both invoices and credit notes. A fully paid invoice can have zero due and still match its full net amount and VAT. An older log can say **Invoice** while the recovered **Document Type** is **Credit Note**. Review any existing conflicting match before using **Unlink** and **Run Matching**.
+
 See [production setup](admin/production-setup.md) for the rights needed to receive and prepare invoices.
 
 ### Omega One

@@ -63,6 +63,37 @@ class UAEInboundInvoice(Document):
 			issues.append(_("The provider supplied no line details. Check the E-Invoice Log."))
 		self.flags.mapping_issues = issues
 
+	def original_inbound_invoice(self):
+		"""An unbooked original can still be reviewed using the sender's identifiers."""
+		if len(self.preceding_invoices) != 1:
+			return
+		ref = self.preceding_invoices[0]
+		ids = {key: self.get(key) for key in ("seller_tin", "seller_trn") if self.get(key)}
+		if not ref.invoice_number or not ids:
+			return
+		filters = {
+			"document_type": "Invoice",
+			"invoice_number": ref.invoice_number,
+			"company": self.company,
+			"currency": self.currency,
+			"environment": self.environment,
+		}
+		if ref.invoice_date:
+			filters["invoice_date"] = ref.invoice_date
+		matches = frappe.get_all(INVOICE, filters=filters, or_filters=ids, fields=["name", *ids], limit=2)
+		if len(matches) == 1 and all(
+			not matches[0][key] or matches[0][key] == value for key, value in ids.items()
+		):
+			return matches[0].name
+
+	@property
+	def purchasing(self):
+		if self.document_type == "Credit Note":
+			from uae_compliance.uae_compliance.einvoice import inbound_debit_note
+
+			return inbound_debit_note
+		return inbound_purchase
+
 	def map_items(self, auto_map):
 		"""Only exact buyer codes and this supplier's part numbers are evidence of an item."""
 		previous = self.get_doc_before_save() if auto_map else None
@@ -95,7 +126,7 @@ class UAEInboundInvoice(Document):
 				"is_purchase_item": 1,
 				"has_variants": 0,
 			},
-			fields=["name", "stock_uom", "variant_of", "is_stock_item", "is_fixed_asset"],
+			fields=["name", "stock_uom", "variant_of", "is_stock_item", "is_fixed_asset", "uae_item_type"],
 		)
 		units = get_allowed_uoms(items) if items else {}
 		uom_names = {uom for allowed in units.values() for uom in allowed}
@@ -154,13 +185,13 @@ class UAEInboundInvoice(Document):
 def recalculate(doc, *, auto_map=False):
 	"""Make suggestions only on save. Checking a purchase always uses the saved choices."""
 	doc.set_mapping_issues(auto_map=auto_map)
-	if auto_map:
+	if auto_map and doc.document_type == "Invoice":
 		before = [(row.item_code, row.uom) for row in doc.items]
 		inbound_purchase.map_order(doc)
 		if before != [(row.item_code, row.uom) for row in doc.items]:
 			doc.set_mapping_issues()
 	transactions = get_transactions(doc)
-	plan = inbound_purchase.purchase_plan(doc, transactions)
+	plan = doc.purchasing.purchase_plan(doc, transactions)
 	doc.status = plan.status
 	doc.invoice_status = plan.invoice_status
 	doc.receipt_status = plan.receipt_status
@@ -192,13 +223,17 @@ def purchase_status(name: str):
 				"status": target.status,
 				"update_stock": target.get("update_stock"),
 			}
-	return {
+	result = {
 		"status": doc.status,
 		"invoice_status": doc.invoice_status,
 		"receipt_status": doc.receipt_status,
 		"review_reason": doc.review_reason,
 		"purchases": list(history.values()),
 	}
+	if doc.document_type == "Credit Note":
+		result["original_inbound_invoice"] = doc.original_inbound_invoice()
+		result["original_purchase_invoice"] = plan.original.name if plan.original else None
+	return result
 
 
 @frappe.whitelist()
@@ -211,7 +246,7 @@ def check_readiness(name: str):
 		issues = plan[path + "_issues"]
 		if status in ("Ready", "Partial") and not issues:
 			try:
-				inbound_purchase.make_draft(doc, transactions, doctype, plan=plan)
+				doc.purchasing.make_draft(doc, transactions, doctype, plan=plan)
 			except frappe.ValidationError as exc:
 				frappe.clear_last_message()
 				status = "Needs Review"
@@ -232,10 +267,17 @@ def make_purchase_receipt(source_name: str):
 	return _purchase_draft(source_name, "Purchase Receipt")
 
 
-def _purchase_draft(source_name, doctype):
+@frappe.whitelist()
+def make_debit_note(source_name: str):
+	return _purchase_draft(source_name, "Purchase Invoice", debit_note=True)
+
+
+def _purchase_draft(source_name, doctype, *, debit_note=False):
 	doc = frappe.get_doc(INVOICE, source_name)
+	if debit_note != (doc.document_type == "Credit Note"):
+		frappe.throw(_("Choose the action for this document type."))
 	transactions, plan = recalculate(doc)
-	draft = inbound_purchase.make_draft(doc, transactions, doctype, plan=plan)
+	draft = doc.purchasing.make_draft(doc, transactions, doctype, plan=plan)
 	if plan.warnings:
 		frappe.msgprint(
 			list(dict.fromkeys(plan.warnings)),
@@ -298,7 +340,8 @@ def _same_lines(left, right, *, check_names=False):
 	for original, candidate in zip(left, right, strict=True):
 		if check_names and original.name != candidate.name:
 			return False
-		before, after = original.get_valid_dict(), candidate.get_valid_dict()
+		before = original.get_valid_dict(convert_dates_to_str=True)
+		after = candidate.get_valid_dict(convert_dates_to_str=True)
 		for field in original.meta.fields:
 			if field.read_only and field.fieldname != "mapping_status":
 				if (before[field.fieldname] or "") != (after[field.fieldname] or ""):
@@ -343,18 +386,19 @@ def _source_issues(details, preparation):
 
 def prepare_invoice(log, details, preparation):
 	"""Called under the company receipt lock for both new and explicitly recovered logs."""
-	if details["kind"] == "CreditNote":
-		return _("Credit note. Review the original invoice in the E-Invoice Log.")
-	if details["kind"] != "Invoice" or str(details.get("type_code")).lower() not in (
-		"380",
-		"480",
-		"tax invoice",
+	credit = details["kind"] == "CreditNote"
+	type_code = str(details.get("type_code")).lower()
+	if not (
+		(credit and type_code in ("381", "81"))
+		or (details["kind"] == "Invoice" and type_code in ("380", "480", "tax invoice"))
 	):
 		return _("Review the invoice type in the E-Invoice Log before purchasing.")
 
 	invoice = frappe.get_doc(
 		{
 			"doctype": INVOICE,
+			"document_type": "Credit Note" if credit else "Invoice",
+			"credit_note_type_code": type_code if credit else None,
 			"einvoice_log": log.name,
 			"company": log.company,
 			"environment": log.environment,
@@ -389,9 +433,13 @@ def prepare_invoice(log, details, preparation):
 			same_header = all(
 				(other.get(f.fieldname) or "") == (invoice.get(f.fieldname) or "")
 				for f in invoice.meta.fields
-				if f.set_only_once and f.fieldname != "einvoice_log"
+				if f.set_only_once and f.fieldname not in ("einvoice_log", "preceding_invoices")
 			)
-			if same_header and _same_lines(other.items, invoice.items):
+			if (
+				same_header
+				and _same_lines(other.items, invoice.items)
+				and _same_lines(other.preceding_invoices, invoice.preceding_invoices)
+			):
 				return _("Already received as {0}.").format(name)
 			reason = _(
 				"Another receipt with this UUID has different details. Check E-Invoice Log {0}."

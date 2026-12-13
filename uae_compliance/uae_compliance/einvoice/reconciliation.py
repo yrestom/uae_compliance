@@ -183,20 +183,23 @@ def get_received(company: str, from_date, to_date, matched: bool | None = False)
 		],
 		order_by="document_date, name",
 	)
-	# The saved selection fills a missing local link. It never changes the sender or a stored match.
-	unassigned = [row.name for row in rows if not row.supplier and not row.link_name]
-	if unassigned:
-		suppliers = dict(
-			frappe.get_all(
-				"UAE Inbound Invoice",
-				filters={"einvoice_log": ("in", unassigned)},
-				fields=["einvoice_log", "supplier"],
-				as_list=True,
-			)
-		)
-		for row in rows:
-			if row.name in suppliers:
-				row.supplier = suppliers[row.name]
+	if not rows:
+		return []
+	# Recovery can correct the document type or amounts on either kind of receipt.
+	# Use the verified details without rewriting the log or changing a stored match.
+	by_log = {row.name: row for row in rows}
+	for source in frappe.get_all(
+		"UAE Inbound Invoice",
+		filters={"einvoice_log": ("in", list(by_log))},
+		fields=["einvoice_log", "supplier", "document_type", "net_total", "tax_amount", "amount_due"],
+	):
+		row = by_log[source.einvoice_log]
+		if not row.supplier and not row.link_name:
+			row.supplier = source.supplier
+		row.document_type = source.document_type
+		row.taxable_amount = source.net_total
+		row.tax_amount = source.tax_amount
+		row.total_amount = source.amount_due
 
 	return [_received(row) for row in rows]
 
@@ -332,8 +335,8 @@ def link_documents(log: str, invoice: str) -> None:
 	released first."""
 	frappe.has_permission(LOG, "write", throw=True)
 	frappe.has_permission(INVOICE, "write", throw=True)
-	received = frappe.db.get_value(LOG, log, ["company", "direction"], as_dict=True)
-	book = frappe.db.get_value(INVOICE, invoice, ["company", "docstatus"], as_dict=True)
+	received = frappe.db.get_value(LOG, log, ["company", "direction", "document_type"], as_dict=True)
+	book = frappe.db.get_value(INVOICE, invoice, ["company", "docstatus", "is_return"], as_dict=True)
 	if not received or received.direction != DIRECTION_INBOUND:
 		frappe.throw(_("{0} is not a received e-invoice.").format(log))
 
@@ -341,6 +344,14 @@ def link_documents(log: str, invoice: str) -> None:
 		frappe.throw(_("{0} must be a submitted Purchase Invoice of {1}.").format(invoice, received.company))
 
 	_check_company(received.company)
+	kind = (
+		frappe.db.get_value("UAE Inbound Invoice", {"einvoice_log": log}, "document_type")
+		or received.document_type
+	)
+	if (kind in ("Credit Note", _("Credit Note"))) != bool(book.is_return):
+		frappe.throw(
+			_("Match a supplier credit note with a submitted Debit Note and an invoice with a purchase bill.")
+		)
 
 	unlink_documents([log])
 	for other in frappe.get_all(LOG, filters={"link_name": invoice}, pluck="name"):
@@ -432,6 +443,8 @@ def get_unreconciled_input_vat(company: str, from_date, to_date) -> tuple[int, f
 def get_differences(received: dict, book: dict) -> str:
 	"""What differs between a received e-invoice and a Purchase Invoice, for the report."""
 	notes = []
+	if received["is_return"] != book["is_return"]:
+		notes.append(_("Document Type"))
 	if not bill_numbers_match(received["number"], book["bill_no"]):
 		notes.append(_("Number"))
 

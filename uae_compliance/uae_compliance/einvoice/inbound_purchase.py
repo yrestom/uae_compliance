@@ -12,7 +12,11 @@ from erpnext.stock.get_item_details import get_item_warehouse_
 from frappe import _
 from frappe.utils import flt, getdate
 
-from uae_compliance.uae_compliance.einvoice.inbound_transactions import billed_qty, matching_bills
+from uae_compliance.uae_compliance.einvoice.inbound_transactions import (
+	billed_qty,
+	matching_bills,
+	returned_stock,
+)
 from uae_compliance.uae_compliance.einvoice.reconciliation import bill_numbers_match
 from uae_compliance.uae_compliance.overrides.purchase_invoice import set_vat_category_defaults
 from uae_compliance.uae_compliance.utils.company import is_uae_company
@@ -360,6 +364,9 @@ def _find_receipts(doc, plan, receipts, current, issues):
 				):
 					continue
 				possible[key].append((pr, item, qty if plan.invoice or name in linked else available))
+	returned = {}
+	if plan.invoice and plan.invoice.docstatus == 1 and not plan.invoice.update_stock:
+		returned = returned_stock(plan.invoice, lock=current is not None)
 	used = set()
 	found = {}
 	for key, line in plan.lines.items():
@@ -417,10 +424,11 @@ def _find_receipts(doc, plan, receipts, current, issues):
 				line.receipt_items.append(item)
 				line.receipt_qty[item.name] = min(qty, line.remaining)
 				line.remaining = max(0, flt(line.remaining - qty, 9))
-		if line.invoice_item:
-			line.remaining = min(
-				line.remaining, max(0, line.invoice_item.qty - flt(line.invoice_item.received_qty))
-			)
+		if item := line.invoice_item:
+			# Receipts against the order may not be included in the bill's received quantity.
+			pending = min(line.remaining, item.qty - flt(item.received_qty))
+			credited = returned.get(item.name, 0) / line.factor
+			line.remaining = max(0, flt(pending - credited, item.precision("qty")))
 	plan.receipts = list(found.values())
 
 
@@ -567,7 +575,7 @@ def purchase_plan(doc, transactions, current=None):
 	elif not stock and not issues:
 		plan.receipt_status = "Not Required"
 	elif stock and not any(line.remaining for line in stock):
-		plan.receipt_status = "Submitted"
+		plan.receipt_status = "Submitted" if plan.receipts else "Not Required"
 	elif plan.receipts:
 		plan.receipt_status = "Partial"
 	if plan.receipt_status in ("Submitted", "Not Required"):
@@ -754,4 +762,15 @@ def purchase_warnings(doc, target, plan=None):
 		actual = flt(actual, target.precision("grand_total"))
 		if flt(actual - source, target.precision("grand_total")):
 			warnings.append(_("{0}: supplier total {1}, calculated total {2}.").format(label, source, actual))
+	if target.doctype == PI:
+		precision = target.precision("rounding_adjustment")
+		supplier_rounding = flt(doc.rounding_amount, precision)
+		adjustment = flt(target.rounding_adjustment, precision)
+		if supplier_rounding != adjustment:
+			message = _(
+				"The supplier's Rounding Amount is {0}. The Purchase Invoice Rounding Adjustment is {1}."
+			).format(supplier_rounding, adjustment)
+			if not supplier_rounding:
+				message += " " + _("Select Disable Rounded Total to keep the unrounded amount.")
+			warnings.append(message)
 	return warnings

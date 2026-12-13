@@ -47,16 +47,42 @@ frappe.ui.form.on("UAE Inbound Invoice", {
 		const name = frm.doc.name;
 		const result = await frappe.xcall(inbound + ".purchase_status", { name });
 		if (frm.doc.name !== name) return;
-		const { purchases, ...status } = result;
+		const { purchases, original_inbound_invoice, original_purchase_invoice, ...status } = result;
 		frm.purchases = purchases;
 		for (const [field, value] of Object.entries(status)) {
 			frm.doc[field] = value;
 			frm.refresh_field(field);
 		}
-		frm.set_df_property("history", "options", purchases.map(purchase_link).join(""));
-		frm.toggle_display("history", Boolean(purchases.length));
+		const credit = frm.doc.document_type === "Credit Note";
+		const links = [];
+		if (original_inbound_invoice) {
+			const link = frappe.utils.get_form_link("UAE Inbound Invoice", original_inbound_invoice, true);
+			links.push(`<div>${__("Original Inbound Invoice")} · ${link}</div>`);
+		}
+		if (original_purchase_invoice) {
+			const link = frappe.utils.get_form_link("Purchase Invoice", original_purchase_invoice, true);
+			links.push(`<div>${__("Original Purchase Invoice")} · ${link}</div>`);
+		}
+		for (const purchase of purchases) links.push(purchase_link(purchase, credit));
+		frm.set_df_property("history", "options", links.join(""));
+		frm.toggle_display("history", Boolean(links.length));
 
 		frm.add_custom_button(__("Check Readiness"), () => check_readiness(frm));
+		if (credit) {
+			if (["Ready", "Draft"].includes(status.invoice_status)) {
+				frm.add_custom_button(__("Create Debit Note"), () =>
+					open_purchase(frm, "Purchase Invoice", "make_debit_note")
+				);
+			}
+			frm.add_custom_button(__("UAE Purchase Reconciliation"), () =>
+				frappe.set_route("query-report", "UAE Purchase Reconciliation", {
+					company: frm.doc.company,
+					from_date: frm.doc.invoice_date,
+					to_date: frm.doc.invoice_date,
+				})
+			);
+			return;
+		}
 		if (status.invoice_status !== "Submitted") {
 			frm.add_custom_button(__("Create Purchase Invoice"), () =>
 				open_purchase(frm, "Purchase Invoice", "make_purchase_invoice")
@@ -80,10 +106,11 @@ function submitted_filters(doc) {
 	};
 }
 
-function purchase_link(doc) {
+function purchase_link(doc, credit) {
 	const link = frappe.utils.get_form_link(doc.doctype, doc.name, true);
 	const stock = doc.docstatus === 1 && doc.update_stock ? " · " + __("Update Stock") : "";
-	return `<div>${__(doc.doctype)} · ${link} · ${frappe.utils.escape_html(__(doc.status))}${stock}</div>`;
+	const label = credit ? __("Debit Note") : __(doc.doctype);
+	return `<div>${label} · ${link} · ${frappe.utils.escape_html(__(doc.status))}${stock}</div>`;
 }
 
 async function open_purchase(frm, doctype, method) {
@@ -102,8 +129,12 @@ async function check_readiness(frm) {
 		const items = messages.map((message) => `<li>${frappe.utils.escape_html(message)}</li>`);
 		return `<p><strong>${title}</strong></p>` + (items.length ? `<ul>${items.join("")}</ul>` : "");
 	};
-	let message = section(__("Purchase Invoice · {0}", [__(result.invoice.status)]), result.invoice.issues);
-	message += section(__("Purchase Receipt · {0}", [__(result.receipt.status)]), result.receipt.issues);
+	const credit = frm.doc.document_type === "Credit Note";
+	const label = credit ? __("Debit Note") : __("Purchase Invoice");
+	let message = section(__("{0} · {1}", [label, __(result.invoice.status)]), result.invoice.issues);
+	if (!credit) {
+		message += section(__("Purchase Receipt · {0}", [__(result.receipt.status)]), result.receipt.issues);
+	}
 	if (result.warnings.length) message += section(__("Review Differences"), result.warnings);
 	frappe.msgprint({ title: __("Check Readiness"), message });
 }

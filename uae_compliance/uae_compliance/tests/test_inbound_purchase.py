@@ -165,6 +165,7 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assertEqual((pi.bill_no, getdate(pi.bill_date)), ("INV-42", getdate(DATE)))
 		self.assertEqual((pi.net_total, pi.total_taxes_and_charges, pi.grand_total), (900, 45, 945))
 		self.assertEqual(sum(term.payment_amount for term in pi.payment_schedule), 945)
+		self.assertFalse(any("Rounding Adjustment" in warning for warning in purchase_warnings(source, pi)))
 		pi.insert().submit().reload()
 		self.assertEqual((pi.is_paid, pi.outstanding_amount), (0, 945))
 		self.assertEqual(pi.items[0].uae_vat_category, "Standard Rated")
@@ -468,6 +469,36 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assertEqual(
 			(pi.net_total, pi.total_taxes_and_charges, pi.grand_total), (9090.91, 454.55, 9545.46)
 		)
+
+	def test_invoice_rounding_difference_on_save(self):
+		frappe.db.set_value("Currency", "AED", "smallest_currency_fraction_value", 1)
+		source = make_source(qty=1)
+		pi = draft(source, PI)
+		pi.set_posting_time = 1
+		pi.posting_date = DATE
+		pi.disable_rounded_total = 0
+		frappe.clear_messages()
+		pi.insert().reload()
+		self.assertEqual(pi.grand_total, 472.5)
+		self.assertIn(pi.outstanding_amount, (472, 473))
+		warnings = [m["message"] for m in frappe.get_message_log() if "Rounding Adjustment" in m["message"]]
+		self.assertEqual(len(warnings), 1)
+		self.assertIn("Disable Rounded Total", warnings[0])
+
+		def rounding_warnings():
+			return [w for w in purchase_warnings(source, pi) if "Rounding Adjustment" in w]
+
+		source.rounding_amount = pi.rounding_adjustment
+		self.assertEqual(rounding_warnings(), [])
+		pi.disable_rounded_total = 1
+		pi.save().reload()
+		warnings = rounding_warnings()
+		self.assertEqual(len(warnings), 1)
+		self.assertNotIn("Disable Rounded Total", warnings[0])
+		source.reload()
+		self.assertEqual(rounding_warnings(), [])
+		pi.submit().reload()
+		self.assertEqual((pi.rounding_adjustment, pi.paid_amount, pi.outstanding_amount), (0, 0, 472.5))
 
 	def test_small_tax_difference_and_line_adjustments_are_visible(self):
 		source = make_source(order=False)

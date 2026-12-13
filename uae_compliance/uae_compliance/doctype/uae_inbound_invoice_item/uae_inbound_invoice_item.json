@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "description",
+  "item_type",
   "seller_item_code",
   "buyer_item_code",
   "item_column",
@@ -44,6 +45,12 @@
    "label": "Description",
    "read_only": 1,
    "width": "118"
+  },
+  {
+   "fieldname": "item_type",
+   "fieldtype": "Data",
+   "label": "Supplier Item Type",
+   "read_only": 1
   },
   {
    "fieldname": "seller_item_code",
@@ -87,6 +94,7 @@
    "width": "118"
   },
   {
+   "depends_on": "eval:parent.document_type!='Credit Note'",
    "fieldname": "purchasing_section",
    "fieldtype": "Section Break",
    "label": "Purchasing"
@@ -235,7 +243,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-13 16:02:59.370200",
+ "modified": "2026-12-13 16:48:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "name": "UAE Inbound Invoice Item",
