@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 import frappe
 from frappe import _
 from frappe.utils import flt
@@ -7,10 +9,15 @@ from uae_compliance.uae_compliance.constants.vat_return import (
 	REPORTABLE_VAT_CATEGORIES,
 	REVERSE_CHARGE_SUPPLY_CATEGORY,
 )
+from uae_compliance.uae_compliance.utils.margin import (
+	get_margin_weights,
+	get_original_margin_ratios,
+	share_in_cents,
+)
 from uae_compliance.uae_compliance.utils.tax_account import (
-	get_item_wise_vat_amounts,
-	is_input_vat_account,
-	is_output_vat_account,
+	get_input_vat_account,
+	get_output_vat_account,
+	legacy_item_tax_details,
 )
 from uae_compliance.uae_compliance.utils.vat_return.cash_payments import get_invoices_paid_in_cash_over_limit
 
@@ -90,27 +97,10 @@ def get_invoice_rows(doctype: str, company: str, from_date, to_date) -> list:
 		f"{doctype} Item",
 		filters={"parent": ["in", list(invoices_by_name)]},
 		fields=[*item_fields, *legacy_flags],
+		order_by="idx asc",  # Resolve equal margin remainders in the same order as the invoice.
 	)
 	if not items:
 		return []
-
-	tax_doctype = "Sales Taxes and Charges" if doctype == "Sales Invoice" else "Purchase Taxes and Charges"
-	tax_rows_by_parent: dict[str, list] = {}
-	for tax in frappe.get_all(
-		tax_doctype,
-		filters={"parent": ["in", list(invoices_by_name)]},
-		fields=["parent", "account_head", "item_wise_tax_detail"],
-	):
-		tax_rows_by_parent.setdefault(tax.parent, []).append(tax)
-
-	output_vat_by_parent = {
-		parent: get_item_wise_vat_amounts(rows, company, is_output_vat_account)
-		for parent, rows in tax_rows_by_parent.items()
-	}
-	input_vat_by_parent = {
-		parent: get_item_wise_vat_amounts(rows, company, is_input_vat_account)
-		for parent, rows in tax_rows_by_parent.items()
-	}
 
 	# Input VAT on a large payment in cash is not recoverable (ER Art 54(3)); empty while the Minister's
 	# amount is not configured.
@@ -132,34 +122,9 @@ def get_invoice_rows(doctype: str, company: str, from_date, to_date) -> list:
 
 	_validate_unambiguous_item_codes(items)
 
-	# item_wise_tax_detail is keyed by item code, not row. Rows sharing an item code (which share a
-	# VAT treatment, checked above) split the combined amount by their share of the net amount.
-	#
-	# On a profit margin invoice the VAT is due on each row's margin, not on its sales value, so
-	# rows sharing an item code split it by margin; a row sold at a loss takes none.
-	margin_invoices = {
-		name for name, invoice in invoices_by_name.items() if invoice.get("uae_is_margin_scheme")
-	}
-	margin_ratios = _get_original_margin_ratios(items, margin_invoices, invoices_by_name, doctype)
-
-	def split_weight(item) -> float:
-		net = flt(item.base_net_amount)
-		if doctype != "Sales Invoice" or item.parent not in margin_invoices:
-			return net
-
-		if invoices_by_name[item.parent].is_return:
-			# A credit note keeps the original purchase prices, so each row takes the margin share of
-			# the row it credits. Without that link it falls back to its value.
-			ratio = margin_ratios.get(item.name)
-			return abs(net) * ratio if ratio is not None else abs(net)
-
-		rate = flt(invoices_by_name[item.parent].conversion_rate) or 1
-		return max(0.0, abs(net) - abs(flt(item.uae_margin_purchase_price)) * rate)
-
-	net_by_key: dict[tuple[str, str], float] = {}
-	for item in items:
-		key = (item.parent, item.item_code)
-		net_by_key[key] = net_by_key.get(key, 0) + split_weight(item)
+	output = get_output_vat_account(company)
+	input_account = get_input_vat_account(company)
+	vat = _get_item_vat_amounts(doctype, invoices_by_name, items, output, input_account)
 
 	rows = []
 	for item in items:
@@ -169,14 +134,11 @@ def get_invoice_rows(doctype: str, company: str, from_date, to_date) -> list:
 			continue
 
 		invoice = invoices_by_name[item.parent]
-		total_net = net_by_key[(item.parent, item.item_code)]
-		share = split_weight(item) / total_net if total_net else 0
-
 		row = frappe._dict(item)
 		row.invoice = item.parent
 		row.is_return = bool(invoice.is_return)
-		row.output_vat_amount = output_vat_by_parent.get(item.parent, {}).get(item.item_code, 0) * share
-		row.input_vat_amount = input_vat_by_parent.get(item.parent, {}).get(item.item_code, 0) * share
+		row.output_vat_amount = vat.get((item.parent, item.name, output), 0)
+		row.input_vat_amount = vat.get((item.parent, item.name, input_account), 0)
 		for field in _PARENT_FIELDS[doctype]:
 			row[field] = invoice.get(field)
 
@@ -199,51 +161,83 @@ def get_invoice_rows(doctype: str, company: str, from_date, to_date) -> list:
 	return rows
 
 
-def _get_original_margin_ratios(items, margin_invoices, invoices_by_name, doctype) -> dict:
-	"""For the rows of margin scheme credit notes, the share of the credited row's value that was
-	margin (zero for a row sold at a loss), keyed by the credit note row."""
-	if doctype != "Sales Invoice":
-		return {}
+def _get_item_vat_amounts(doctype, invoices, items, output, input_account):
+	"""Signed company-currency VAT per invoice item row and account, across the selected invoices."""
+	amounts = defaultdict(float)
+	accounts = [account for account in (output, input_account) if account]
+	if not accounts:
+		return amounts
 
-	credited = {
-		item.name: item.sales_invoice_item
-		for item in items
-		if item.parent in margin_invoices
-		and invoices_by_name[item.parent].is_return
-		and item.get("sales_invoice_item")
-	}
-	if not credited:
-		return {}
+	margin_invoices = {name for name, doc in invoices.items() if doc.get("uae_is_margin_scheme")}
+	if margin_invoices and output:
+		_set_margin_vat(amounts, invoices, margin_invoices, items, output)
 
-	originals = {
-		row.name: row
-		for row in frappe.get_all(
-			"Sales Invoice Item",
-			filters={"name": ["in", list(set(credited.values()))]},
-			fields=["name", "parent", "base_net_amount", "uae_margin_purchase_price"],
-		)
-	}
-	conversion = {
-		name: flt(rate) or 1
-		for name, rate in frappe.get_all(
-			"Sales Invoice",
-			filters={"name": ["in", list({row.parent for row in originals.values()})]},
-			fields=["name", "conversion_rate"],
-			as_list=True,
-		)
-	}
+	parents = list(invoices.keys() - margin_invoices)
+	if not parents:
+		return amounts
 
-	ratios = {}
-	for name, original_name in credited.items():
-		original = originals.get(original_name)
-		net = flt(original.base_net_amount) if original else 0
-		if not original or net <= 0:
-			continue
+	tax_doctype = "Sales Taxes and Charges" if doctype == "Sales Invoice" else "Purchase Taxes and Charges"
+	if not frappe.get_meta(doctype).has_field("item_wise_tax_details"):
+		by_parent = defaultdict(list)
+		for item in items:
+			by_parent[item.parent].append(item)
+		for tax in frappe.get_all(
+			tax_doctype,
+			filters={"parenttype": doctype, "parent": ["in", parents], "account_head": ["in", accounts]},
+			fields=["parent", "account_head", "item_wise_tax_detail"],
+		):
+			for item, _, _, amount in legacy_item_tax_details(by_parent[tax.parent], [tax]):
+				amounts[item.parent, item.name, tax.account_head] += amount
+		return amounts
 
-		cost = abs(flt(original.uae_margin_purchase_price)) * conversion.get(original.parent, 1)
-		ratios[name] = max(0.0, net - cost) / net
+	from erpnext.accounts.report.item_wise_sales_register.item_wise_sales_register import (
+		get_tax_details_query,
+	)
 
-	return ratios
+	detail = frappe.qb.DocType("Item Wise Tax Detail")
+	tax = frappe.qb.DocType(tax_doctype)
+	query = (
+		get_tax_details_query(doctype, tax_doctype)
+		.where(detail.parent.isin(parents))
+		.where(tax.account_head.isin(accounts))
+	)
+	if doctype == "Purchase Invoice":
+		query = query.select(tax.add_deduct_tax)
+
+	for row in query.run(as_dict=True):
+		# ERPNext 16 signs Deduct against the supplier total. Report the corresponding
+		# output liability as VAT due, keeping the opposite sign for returns.
+		deduct = row.account_head == output and row.get("add_deduct_tax") == "Deduct"
+		amounts[row.parent, row.item_row, row.account_head] += -row.amount if deduct else row.amount
+
+	return amounts
+
+
+def _set_margin_vat(amounts, invoices, margin_invoices, items, output):
+	by_parent = defaultdict(list)
+	for item in items:
+		if item.parent in margin_invoices:
+			by_parent[item.parent].append(item)
+
+	ratios = get_original_margin_ratios(
+		item for parent, rows in by_parent.items() if invoices[parent].is_return for item in rows
+	)
+	totals = defaultdict(float)
+	for tax in frappe.get_all(
+		"Sales Taxes and Charges",
+		filters={
+			"parenttype": "Sales Invoice",
+			"parent": ["in", list(margin_invoices)],
+			"account_head": output,
+		},
+		fields=["parent", "base_tax_amount_after_discount_amount"],
+	):
+		totals[tax.parent] += flt(tax.base_tax_amount_after_discount_amount)
+
+	for parent, rows in by_parent.items():
+		weights = get_margin_weights(rows, invoices[parent], ratios)
+		for item, amount in zip(rows, share_in_cents(totals[parent], weights), strict=True):
+			amounts[parent, item.name, output] = amount
 
 
 class CategoryResolver:

@@ -391,9 +391,7 @@ class TestCreditNote(EInvoiceTestCase):
 
 
 class TestForeignCurrency(EInvoiceTestCase):
-	def test_aed_figures_and_exchange_rate(self):
-		from uae_compliance.tests import make_customer
-
+	def _usd_account(self):
 		abbr = frappe.get_cached_value("Company", self.company, "abbr")
 		account = f"Debtors USD - {abbr}"
 		if not frappe.db.exists("Account", account):
@@ -408,8 +406,54 @@ class TestForeignCurrency(EInvoiceTestCase):
 				}
 			).insert()
 
+		return account
+
+	def test_actual_vat_in_invoice_and_company_currency(self):
+		from uae_compliance.uae_compliance.utils.print_data import get_tax_invoice_data
+
+		usd = {"currency": "USD", "conversion_rate": 3.6725, "debit_to": self._usd_account()}
+		for options, base_vat, base_total in (({}, 5, 105), (usd, 18.36, 385.61)):
+			# ERPNext requires a single receivable currency per customer.
+			frappe.db.savepoint("actual_vat")
+			with self.subTest(currency=options.get("currency", "AED")):
+				doc = self.invoice(
+					[{"item_code": "_Test EInv Service", "rate": 100}],
+					taxes=[
+						{
+							"charge_type": "Actual",
+							"account_head": self.output,
+							"description": "VAT",
+							"tax_amount": 4,
+						}
+					],
+					**options,
+				)
+				doc.reload()
+				self.assertEqual(get_tax_invoice_data(doc)["lines"][0]["vat_amount"], 4)
+				with self.assertRaisesRegex(EInvoiceNotSupportedError, "differs from its item rows"):
+					build_xml(doc)
+				doc.taxes[0].tax_amount = 5
+				doc.save()
+				doc.submit()
+				doc.reload()
+
+				xml, xml_bytes, summary = self.build(doc)
+				self.assertEqual(
+					_text(xml, "cac:InvoiceLine/cac:Item/cac:ClassifiedTaxCategory/cbc:Percent"), "5"
+				)
+				self.assertEqual((summary["tax_total"], summary["payable"]), (5, 105))
+				self.assertEqual(validate_xml(xml_bytes), [])
+				line = get_tax_invoice_data(doc)["lines"][0]
+				self.assertIsNone(line["vat_rate"])
+				self.assertEqual((line["vat_amount"], line["total"]), (5, 105))
+				self.assertEqual((line["base_vat_amount"], line["base_total"]), (base_vat, base_total))
+			frappe.db.rollback(save_point="actual_vat")
+
+	def test_aed_figures_and_exchange_rate(self):
+		from uae_compliance.tests import make_customer
+
 		make_customer("_Test UAE Customer", "100987654321003")
-		doc = self.invoice(currency="USD", conversion_rate=3.6725, debit_to=account)
+		doc = self.invoice(currency="USD", conversion_rate=3.6725, debit_to=self._usd_account())
 		xml, _bytes, summary = self.build(doc)
 
 		self.assertEqual(_text(xml, "cbc:DocumentCurrencyCode"), "USD")

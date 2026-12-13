@@ -1,28 +1,41 @@
-import json
-
 import frappe
+from erpnext import get_company_currency
+from erpnext.stock.get_item_details import NOT_APPLICABLE_TAX
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import fmt_money
 
-from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES
+from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES, STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.utils.tax_account import (
-	get_item_wise_vat_rates,
-	is_input_vat_account,
-	is_output_vat_account,
+	get_input_vat_account,
+	get_item_tax_details,
+	get_item_wise_vat,
+	get_output_vat_account,
 )
 from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_template_category
 
 
-def validate_vat_category_tax_consistency(doc) -> None:
+def validate_vat_category_tax_consistency(doc) -> dict:
 	"""A Zero Rated / Exempt / Out of Scope row must not carry VAT, and a row's category must agree
-	with its Item Tax Template. Reads rates from item_wise_tax_detail (percentages, so currency
-	agnostic). Only that direction is checked: Standard Rated at a net 0% is a valid outcome of many
-	ordinary tax templates."""
-	# Sales charge VAT on the Output account; purchases bear it on the Input account.
-	is_vat_account = is_input_vat_account if doc.doctype == "Purchase Invoice" else is_output_vat_account
-	validate_zero_rate_template_not_overridden(doc, is_vat_account)
-	charged_rates = get_item_wise_vat_rates(doc.get("taxes") or [], doc.get("company"), is_vat_account)
-	categories_by_item = _categories_by_item_code(doc.get("items") or [])
+	with its Item Tax Template. Standard Rated at a net 0% can be valid outside e-invoicing."""
+	vat = get_item_wise_vat(doc)
+	purchase = doc.doctype == "Purchase Invoice"
+	reverse_charge = purchase and doc.get("uae_is_reverse_charge")
+	if doc.items and (reverse_charge or not vat):
+		accounts = [get_input_vat_account(doc.company) if purchase else get_output_vat_account(doc.company)]
+		if reverse_charge:
+			accounts.append(get_output_vat_account(doc.company))
+			_validate_reverse_charge_actual_vat(doc, accounts)
+		_validate_actual_vat_without_applicable_items(doc, accounts)
+
+	overridden = {row.item_code for row in doc.items if row.idx in vat and vat[row.idx].overrides_zero_rate}
+	if overridden:
+		frappe.throw(
+			_(
+				"The tax template charges 0% VAT, but the Item Tax Template of {0} raises it. Use a tax"
+				" template that charges VAT, or remove the Item Tax Template from the item."
+			).format(", ".join([frappe.bold(item_code) for item_code in sorted(overridden)])),
+			title=_("VAT Charged Under a Zero Rate Template"),
+		)
 
 	for row in doc.get("items", []):
 		category = row.get("uae_vat_category")
@@ -38,54 +51,92 @@ def validate_vat_category_tax_consistency(doc) -> None:
 				title=_("VAT Category Mismatch"),
 			)
 
-		if category not in NO_TAX_VAT_CATEGORIES:
+		detail = vat.get(row.idx)
+		if category not in NO_TAX_VAT_CATEGORIES or not detail:
 			continue
 
-		# item_wise_tax_detail is keyed by item code, so rows sharing a code with different
-		# categories can't be told apart here (they are rejected separately below).
-		if len(categories_by_item[row.item_code]) > 1:
-			continue
+		if detail.actual_amount:
+			frappe.throw(
+				_(
+					"Row #{0}: item {1} is {2} but the Actual VAT row allocated {3} to it."
+					" Use On Net Total at {4}% with a 0% Item Tax Template for this item."
+					" To keep Actual, tick Not Applicable for the {5} in the item's Item Tax Template."
+				).format(
+					row.idx,
+					frappe.bold(row.item_code),
+					_(category),
+					fmt_money(detail.actual_amount, currency=get_company_currency(doc.company)),
+					STANDARD_VAT_RATE,
+					_("Input VAT Account") if purchase else _("Output VAT Account"),
+				),
+				title=_("VAT Category Mismatch"),
+			)
 
-		rate = charged_rates.get(row.item_code, 0)
-		if rate:
+		if detail.rate:
 			frappe.throw(
 				_("Row #{0}: item {1} is marked {2} but a {3}% VAT rate was applied to it.").format(
-					row.idx, frappe.bold(row.item_code), category, rate
+					row.idx, frappe.bold(row.item_code), category, detail.rate
+				),
+				title=_("VAT Category Mismatch"),
+			)
+
+	return vat
+
+
+def _validate_reverse_charge_actual_vat(doc, accounts) -> None:
+	# Add and Deduct can cancel on an untaxed item even though each allocation is wrong.
+	for item, tax, _rate, amount in get_item_tax_details(doc, accounts):
+		if tax.charge_type != "Actual" or not amount or item.uae_vat_category not in NO_TAX_VAT_CATEGORIES:
+			continue
+
+		frappe.throw(
+			_(
+				"Row #{0}: item {1} is {2} but the Actual VAT row for {3} allocated {4} to it."
+				" In the item's Item Tax Template, under Tax Rates, tick Not Applicable for both"
+				" the Input VAT Account and the Output VAT Account. Save the template and select it again."
+			).format(
+				item.idx,
+				frappe.bold(item.item_code),
+				_(item.uae_vat_category),
+				frappe.bold(tax.account_head),
+				fmt_money(amount, currency=get_company_currency(doc.company)),
+			),
+			title=_("VAT Category Mismatch"),
+		)
+
+
+def _validate_actual_vat_without_applicable_items(doc, accounts) -> None:
+	# When every item excludes the account, ERPNext puts the entire Actual charge on the
+	# last item without creating an item-wise tax detail, e.g. on a partial return.
+	row = doc.items[-1]
+	if row.uae_vat_category not in NO_TAX_VAT_CATEGORIES:
+		return
+
+	for tax in doc.taxes:
+		if tax.charge_type != "Actual" or not tax.tax_amount or tax.account_head not in accounts:
+			continue
+		if all(
+			frappe.parse_json(item.item_tax_rate or "{}").get(tax.account_head) == NOT_APPLICABLE_TAX
+			for item in doc.items
+		):
+			frappe.throw(
+				_(
+					"Row #{0}: item {1} is {2} but receives the full Actual VAT of {3} because {4}"
+					" is Not Applicable on every item. Remove tax row #{5} or set its Amount to zero."
+				).format(
+					row.idx,
+					frappe.bold(row.item_code),
+					_(row.uae_vat_category),
+					fmt_money(tax.tax_amount, currency=doc.currency),
+					frappe.bold(tax.account_head),
+					tax.idx,
 				),
 				title=_("VAT Category Mismatch"),
 			)
 
 
-def validate_zero_rate_template_not_overridden(doc, is_vat_account) -> None:
-	"""A Sales Taxes and Charges Template that charges 0% VAT (a Zero Rated or Exempt supply) must stay
-	at 0%. ERPNext lets an item's own Item Tax Template replace the rate of the row, which is how VAT
-	was charged on items sold under such a template."""
-	overridden = set()
-	for tax in doc.get("taxes") or []:
-		if tax.get("charge_type") != "On Net Total" or flt(tax.get("rate")):
-			continue
-
-		if not is_vat_account(tax.get("account_head"), doc.get("company")):
-			continue
-
-		detail = tax.get("item_wise_tax_detail") or {}
-		detail = json.loads(detail) if isinstance(detail, str) else detail
-		overridden.update(item_code for item_code, (rate, _amount) in detail.items() if flt(rate))
-
-	if overridden:
-		frappe.throw(
-			_(
-				"The tax template charges 0% VAT, but the Item Tax Template of {0} raises it. Use a tax"
-				" template that charges VAT, or remove the Item Tax Template from the item."
-			).format(", ".join([frappe.bold(item_code) for item_code in sorted(overridden)])),
-			title=_("VAT Charged Under a Zero Rate Template"),
-		)
-
-
 def validate_no_mixed_vat_category_per_item_code(doc) -> None:
-	"""item_wise_tax_detail is keyed by item code, not row, so VAT can't later be split per row if
-	one item code appears with different VAT Category or Item Tax Template. Block it at the source
-	rather than misattribute VAT between VAT 201 boxes."""
+	"""Keep a single VAT treatment per item code, including on ERPNext 15 where VAT is by code."""
 	configs: dict[str, set] = {}
 	for row in doc.get("items") or []:
 		configs.setdefault(row.item_code, set()).add(
@@ -103,11 +154,3 @@ def validate_no_mixed_vat_category_per_item_code(doc) -> None:
 				).format(frappe.bold(item_code), ", ".join(categories)),
 				title=_("VAT Category Mismatch"),
 			)
-
-
-def _categories_by_item_code(item_rows) -> dict[str, set]:
-	categories: dict[str, set] = {}
-	for row in item_rows:
-		categories.setdefault(row.item_code, set()).add(row.get("uae_vat_category"))
-
-	return categories

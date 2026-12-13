@@ -50,10 +50,14 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceNotSupportedError
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.overrides.transaction import get_default_exemption_reason
+from uae_compliance.uae_compliance.utils.margin import (
+	get_margin_weights,
+	get_original_margin_ratios,
+	share_in_cents,
+)
 from uae_compliance.uae_compliance.utils.print_data import get_output_vat_amount
 from uae_compliance.uae_compliance.utils.tax_account import (
-	get_item_wise_vat_rates,
-	is_output_vat_account,
+	get_item_wise_vat,
 )
 from uae_compliance.uae_compliance.utils.vat_return import CategoryResolver
 
@@ -198,7 +202,7 @@ class PintAEBuilder:
 
 	def _compute_lines(self):
 		resolver = CategoryResolver()
-		rates = get_item_wise_vat_rates(self.doc.get("taxes") or [], self.doc.company, is_output_vat_account)
+		item_vat = get_item_wise_vat(self.doc)
 
 		for row in self.doc.items:
 			category = resolver.resolve(row)
@@ -226,14 +230,14 @@ class PintAEBuilder:
 			if code == "S":
 				# A missing rate means the invoice does not say, so the standard rate applies; an explicit
 				# 0% on a standard rated row has no PINT AE category to be reported under.
-				if row.item_code in rates and not flt(rates[row.item_code]):
+				detail = item_vat.get(row.idx)
+				vat_rate = detail.rate if detail and detail.rate is not None else STANDARD_VAT_RATE
+				if not vat_rate:
 					raise EInvoiceNotSupportedError(
 						_(
 							"Row #{0}: a standard rated row with a 0% VAT rate cannot be sent as an e-invoice. Mark it Zero Rated or Exempt."
 						).format(row.idx)
 					)
-
-				vat_rate = flt(rates.get(row.item_code)) or STANDARD_VAT_RATE
 			elif code in (REVERSE_CHARGE_CODE, MARGIN_SCHEME_CODE):
 				vat_rate = STANDARD_VAT_RATE
 			else:
@@ -664,18 +668,18 @@ class PintAEBuilder:
 	def _margin_vat_of(self, row) -> float:
 		"""The VAT on the margin that is part of a row's price. The VAT charged on the invoice is shared
 		among its rows in proportion to their margin (net amount less purchase price, never below zero),
-		so a row sold at a loss takes none and the shares add up to exactly what was charged. A credit
-		note shares its VAT in proportion to its rows' amounts."""
+		so a row sold at a loss takes none and the shares add up to exactly what was charged. A linked
+		credit uses the original row's margin ratio, even for a partial return."""
 		if "_margin_vat" not in self.__dict__:
 			doc = self.doc
 			if doc.get("is_return"):
-				weights = [abs(flt(r.net_amount)) for r in doc.items]
+				weights = get_margin_weights(doc.items, doc, get_original_margin_ratios(doc.items))
 			else:
 				weights = [
 					max(0.0, flt(r.net_amount) - flt(r.get("uae_margin_purchase_price"))) for r in doc.items
 				]
 
-			shares = _share_in_cents(flt(get_output_vat_amount(doc)), weights)
+			shares = share_in_cents(flt(get_output_vat_amount(doc)), weights)
 			self._margin_vat = {r.name: share for r, share in zip(doc.items, shares, strict=True)}
 
 		return self._margin_vat[row.name]
@@ -916,24 +920,6 @@ class PintAEBuilder:
 			return explicit
 
 		return "Goods" if frappe.db.get_value("Item", row.item_code, "is_stock_item") else "Services"
-
-
-def _share_in_cents(total: float, weights: list[float]) -> list[float]:
-	"""`total` divided among the weights in whole cents, so that the shares add up to it exactly. The
-	cents that rounding leaves over go to the largest remainders; a zero weight takes nothing."""
-	cents = round(abs(total) * 100)
-	weight_sum = sum(weights)
-	if not cents or weight_sum <= 0:
-		return [0.0] * len(weights)
-
-	raw = [weight * cents / weight_sum for weight in weights]
-	whole = [int(value) for value in raw]
-	leftover = cents - sum(whole)
-	for index in sorted(range(len(raw)), key=lambda i: raw[i] - whole[i], reverse=True)[:leftover]:
-		whole[index] += 1
-
-	sign = 1 if total >= 0 else -1
-	return [sign * value / 100 for value in whole]
 
 
 def is_valid_gtin(value: str) -> bool:

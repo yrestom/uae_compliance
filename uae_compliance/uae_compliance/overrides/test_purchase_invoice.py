@@ -1,13 +1,19 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from frappe.tests.utils import FrappeTestCase, change_settings
 
 from uae_compliance.tests import (
 	configure_vat_settings,
+	get_category_template,
+	get_rate_template,
 	get_uae_test_company,
+	get_unique_test_date,
 	get_vat_accounts,
 	make_address,
 	make_item,
 )
+from uae_compliance.uae_compliance.utils.vat_return import get_invoice_rows
+from uae_compliance.uae_compliance.utils.vat_return.sections.purchase_boxes import get_purchase_boxes
 
 
 class TestPurchaseInvoice(FrappeTestCase):
@@ -180,6 +186,186 @@ class TestPurchaseInvoice(FrappeTestCase):
 		doc = self._invoice(rc_rows=[(self.input, 5, "Add")])
 		doc.items[0].item_code = item.name
 		self.assertRaises(frappe.ValidationError, doc.insert)
+
+	def test_fixed_input_vat_excludes_the_exempt_item(self):
+		frappe.db.savepoint("fixed_input_vat")
+		self.addCleanup(frappe.db.rollback, save_point="fixed_input_vat")
+		configure_vat_settings(self.company)
+		template = frappe.get_doc("Item Tax Template", get_category_template("Exempt"))
+		self.addCleanup(frappe.clear_document_cache, template.doctype, template.name)
+		template.taxes[0].tax_type = self.input
+		template.save()
+		date = get_unique_test_date()
+		doc = self._invoice(rc_rows=[(self.input, 5, "Add")], bill_no="FIXED-VAT", posting_date=date)
+		doc.append(
+			"items",
+			{
+				"item_code": make_item("_Test Exempt Service").name,
+				"qty": 1,
+				"rate": 100,
+				"item_tax_template": template.name,
+			},
+		)
+		doc.insert()
+		doc.reload()
+		self.assertEqual(doc.grand_total, 205)
+		fixed_vat = {"charge_type": "Actual", "rate": 0, "tax_amount": 5}
+		doc.taxes[0].update(fixed_vat)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, r"Row #2.*Exempt.*Actual.*2\.50.*Not Applicable.*Input VAT Account"
+		):
+			doc.save()
+
+		template.taxes[0].not_applicable = 1
+		template.save()
+		doc.reload()
+		doc.taxes[0].update(fixed_vat)
+		doc.save()
+		doc.submit()
+		doc.reload()
+		self.assertEqual((doc.taxes[0].charge_type, doc.grand_total), ("Actual", 205))
+		rows = get_invoice_rows("Purchase Invoice", self.company, date, date)
+		self.assertEqual(
+			[(r.category, r.input_vat_amount) for r in rows], [("Standard Rated", 5), ("Exempt", 0)]
+		)
+
+		exempt = self._invoice(rc_rows=[(self.input, 0, "Add")], bill_no="EXEMPT", posting_date=date)
+		exempt.items[0].item_tax_template = template.name
+		exempt.taxes[0].update(fixed_vat)
+		with self.assertRaisesRegex(
+			frappe.ValidationError, r"Row #1.*Exempt.*Actual.*5\.00.*Remove.*Amount.*zero"
+		):
+			exempt.insert()
+
+		exempt.taxes[0].tax_amount = 0
+		exempt.insert().submit()
+		exempt.reload()
+		self.assertEqual((exempt.grand_total, exempt.total_taxes_and_charges), (100, 0))
+		self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": exempt.name, "account": self.input}))
+
+	def _fixed_reverse_charge_invoice(self):
+		frappe.db.savepoint("fixed_reverse_charge")
+		self.addCleanup(frappe.db.rollback, save_point="fixed_reverse_charge")
+		configure_vat_settings(self.company)
+		doc = self._invoice(
+			rc_rows=[(self.input, 5, "Add"), (self.output, 5, "Deduct")],
+			bill_no="RC-ACTUAL",
+			posting_date=get_unique_test_date(),
+			uae_is_reverse_charge=1,
+			uae_reverse_charge_type="Import of Services",
+		)
+		doc.insert()
+		doc.reload()
+		doc.append("items", {"item_code": make_item("_Test Untaxed Service").name, "qty": 1, "rate": 100})
+		for tax in doc.taxes:
+			tax.update({"charge_type": "Actual", "rate": 0, "tax_amount": 5})
+		return doc.save()
+
+	def test_fixed_reverse_charge_checks_each_allocation_even_when_they_cancel(self):
+		doc = self._fixed_reverse_charge_invoice()
+		for category in ("Exempt", "Out of Scope", "Zero Rated"):
+			template = frappe.get_doc("Item Tax Template", get_category_template(category))
+			self.addCleanup(frappe.clear_document_cache, template.doctype, template.name)
+			template.append("taxes", {"tax_type": self.input, "tax_rate": 0})
+			for excluded, charged in (
+				(self.input, self.output),
+				(self.output, self.input),
+				(None, self.input),
+			):
+				with self.subTest(category=category, excluded=excluded):
+					for tax in template.taxes:
+						tax.not_applicable = int(tax.tax_type == excluded)
+					template.save()
+					doc.reload()
+					doc.items[1].item_tax_template = template.name
+					with self.assertRaisesRegex(
+						frappe.ValidationError,
+						rf"Row #2.*{category}.*Actual.*2\.50.*Not Applicable.*Input VAT Account.*Output VAT Account",
+					) as error:
+						doc.save()
+					self.assertIn(charged, str(error.exception))
+
+	def test_fixed_reverse_charge_on_a_mixed_purchase_and_its_return(self):
+		doc = self._fixed_reverse_charge_invoice()
+		date = doc.posting_date
+		template = frappe.get_doc("Item Tax Template", get_category_template("Zero Rated"))
+		self.addCleanup(frappe.clear_document_cache, template.doctype, template.name)
+		template.taxes[0].not_applicable = 1
+		template.append("taxes", {"tax_type": self.input, "tax_rate": 0, "not_applicable": 1})
+		template.save()
+
+		# The input account has item details, but excluding output everywhere leaves none for output.
+		standard = frappe.get_doc("Item Tax Template", get_rate_template(self.company, self.output, 0))
+		self.addCleanup(frappe.clear_document_cache, standard.doctype, standard.name)
+		standard.taxes[0].not_applicable = 1
+		standard.save()
+		doc.reload()
+		doc.items[0].item_tax_template = standard.name
+		doc.items[1].item_tax_template = template.name
+		with self.assertRaisesRegex(frappe.ValidationError, r"Row #2.*Actual.*5\.00.*Remove tax row #2"):
+			doc.save()
+
+		doc.reload()
+		doc.items[1].item_tax_template = template.name
+		doc.save().submit()
+		doc.reload()
+		self.assertEqual(doc.grand_total, 200)
+
+		credit = make_return_doc("Purchase Invoice", doc.name)
+		credit.posting_date = date
+		credit.set_posting_time = 1
+		credit.bill_no = "RC-ACTUAL-RETURN"
+		credit.insert()
+		template.taxes[0].not_applicable = 0
+		template.save()
+		with self.assertRaisesRegex(frappe.ValidationError, r"Row #2.*Zero Rated.*Actual.*2\.50"):
+			credit.submit()
+		template.taxes[0].not_applicable = 1
+		template.save()
+		credit.reload()
+		credit.submit()
+		credit.reload()
+		self.assertEqual((credit.return_against, credit.grand_total), (doc.name, -200))
+
+		rows = get_invoice_rows("Purchase Invoice", self.company, date, date)
+		for invoice, expected in ((doc, 5), (credit, -5)):
+			items = [r for r in rows if r.invoice == invoice.name]
+			boxes = get_purchase_boxes(self.company, date, date, rows=items)
+			self.assertEqual(boxes["reverse_charge_supplies"]["vat_amount"], expected)
+			self.assertEqual(boxes["reverse_charge_expenses"]["vat_amount"], expected)
+
+	def test_item_template_can_supply_the_input_vat_row(self):
+		frappe.db.savepoint("item_input_vat")
+		self.addCleanup(frappe.db.rollback, save_point="item_input_vat")
+		configure_vat_settings(self.company)
+		doc = self._invoice(bill_no="ITEM-VAT")
+		doc.items[0].item_tax_template = get_rate_template(self.company, self.input, 5)
+		doc.items[0].qty = 2
+		with change_settings("Accounts Settings", {"add_taxes_from_item_tax_template": 1}):
+			doc.insert()
+		doc.reload()
+		self.assertEqual(doc.grand_total, 210)
+		doc.items[0].qty = 1
+		doc.save()
+		doc.submit()
+		doc.reload()
+		tax = doc.taxes[0]
+		self.assertEqual((tax.account_head, tax.set_by_item_tax_template, tax.rate), (self.input, 1, 0))
+		self.assertEqual((tax.tax_amount, doc.grand_total), (5, 105))
+
+	def test_item_cannot_raise_zero_input_vat(self):
+		configure_vat_settings(self.company)
+		doc = self._invoice(rc_rows=[(self.input, 0, "Add")])
+		doc.items[0].item_tax_template = get_rate_template(self.company, self.input, 5)
+		with self.assertRaisesRegex(frappe.ValidationError, "charges 0% VAT"):
+			doc.insert()
+
+	def test_zero_rated_row_cannot_carry_input_vat(self):
+		configure_vat_settings(self.company)
+		doc = self._invoice(rc_rows=[(self.input, 5, "Add")])
+		doc.items[0].uae_vat_category = "Zero Rated"
+		with self.assertRaisesRegex(frappe.ValidationError, "Zero Rated.*5.*% VAT"):
+			doc.insert()
 
 	def test_postponed_import_vat_requires_import_of_goods(self):
 		doc = self._invoice(uae_is_postponed_import_vat=1)

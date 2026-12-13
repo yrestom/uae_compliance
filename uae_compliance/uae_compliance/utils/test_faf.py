@@ -78,7 +78,8 @@ class TestFAF(VATReturnTestCase):
 
 		self.assertEqual(row["TaxCode"], "RC")
 		self.assertEqual(row["PermitNo"], "PERMIT1")
-		self.assertEqual(totals[2], "1")
+		self.assertEqual(row["VATValueAED"], "5.00")
+		self.assertEqual(totals, ["100.00", "5.00", "1"])
 
 	def test_general_ledger_totals_balance(self):
 		self.sale(rate=1000)

@@ -1,6 +1,7 @@
-import json
+from collections import defaultdict
 
 import frappe
+from frappe.utils import flt
 
 
 def get_output_vat_account(company: str | None) -> str | None:
@@ -40,48 +41,76 @@ def is_input_vat_account(account_head: str | None, company: str | None) -> bool:
 	return bool(account_head) and account_head == get_input_vat_account(company)
 
 
-def get_item_wise_vat_rates(tax_rows, company: str | None, is_matching_account=None) -> dict[str, float]:
-	"""Sum of item_wise_tax_detail VAT rates for rows posted to the VAT account that
-	`is_matching_account` identifies (default: the company's Output VAT account, right for sales;
-	pass `is_input_vat_account` for purchases), keyed by item_code. Unrelated charges (freight,
-	discount, ...) with their own item-wise rate are never read as VAT. Returns nothing if that
-	account is not configured."""
-	is_matching_account = is_matching_account or is_output_vat_account
-	rates: dict[str, float] = {}
+def get_item_wise_vat(doc) -> dict:
+	"""Effective VAT by invoice item index, including explicit zero rates. Amounts are in
+	company currency. Keep each rate tied to its tax row until overrides have been checked."""
+	account = (
+		get_input_vat_account(doc.company)
+		if doc.doctype == "Purchase Invoice"
+		else get_output_vat_account(doc.company)
+	)
+	if not account:
+		return {}
 
-	for tax in tax_rows:
-		if not is_matching_account(tax.get("account_head"), company):
+	vat = {}
+	for item, tax, rate, amount in get_item_tax_details(doc, (account,)):
+		line = vat.setdefault(
+			item.idx, frappe._dict(rate=None, amount=0.0, actual_amount=0.0, overrides_zero_rate=False)
+		)
+		line.amount += flt(amount)
+		# Actual allocates a fixed amount without specifying a percentage.
+		if tax.charge_type == "Actual":
+			line.actual_amount += flt(amount)
 			continue
 
-		detail = tax.get("item_wise_tax_detail")
-		if not detail:
-			continue
+		line.rate = flt(line.rate) + flt(rate)
+		# ERPNext inserts a zero placeholder when the item template supplies the tax row.
+		if (
+			tax.charge_type == "On Net Total"
+			and not tax.get("set_by_item_tax_template")
+			and not flt(tax.rate)
+			and flt(rate)
+		):
+			line.overrides_zero_rate = True
 
-		parsed = json.loads(detail) if isinstance(detail, str) else detail
-		for item_code, detail_row in parsed.items():
-			rates[item_code] = rates.get(item_code, 0) + detail_row[0]
-
-	return rates
+	return vat
 
 
-def get_item_wise_vat_amounts(tax_rows, company: str | None, is_matching_account) -> dict[str, float]:
-	"""Sum of item_wise_tax_detail VAT amounts (company currency) for rows posted to whichever
-	account `is_matching_account` identifies, keyed by item_code. Shared by the VAT return."""
-	amounts: dict[str, float] = {}
+def get_item_tax_details(doc, accounts):
+	"""Yield each tax allocation to the selected accounts before summing rates and amounts."""
+	if not doc.meta.has_field("item_wise_tax_details"):
+		yield from legacy_item_tax_details(
+			doc.items, [tax for tax in doc.taxes if tax.account_head in accounts]
+		)
+		return
 
-	for tax in tax_rows:
-		if not is_matching_account(tax.get("account_head"), company):
-			continue
+	# During validation ERPNext has calculated the taxes but has yet to assign child row names.
+	if doc.get("update_item_wise_tax_details"):
+		for detail in doc.get("_item_wise_tax_details") or []:
+			if detail.tax.account_head in accounts:
+				yield detail.item, detail.tax, detail.rate, detail.amount
+		return
 
-		detail = tax.get("item_wise_tax_detail")
-		if not detail:
-			continue
+	items = {item.name: item for item in doc.items}
+	taxes = {tax.name: tax for tax in doc.taxes if tax.account_head in accounts}
+	for detail in doc.item_wise_tax_details:
+		if detail.tax_row in taxes and detail.item_row in items:
+			yield items[detail.item_row], taxes[detail.tax_row], detail.rate, detail.amount
 
-		parsed = json.loads(detail) if isinstance(detail, str) else detail
-		for item_code, detail_row in parsed.items():
-			amounts[item_code] = amounts.get(item_code, 0) + detail_row[1]
 
-	return amounts
+def legacy_item_tax_details(items, taxes):
+	"""ERPNext 15 combines repeated item codes on a tax row. Split their VAT by net value."""
+	by_code = defaultdict(list)
+	for item in items:
+		by_code[item.item_code or item.item_name].append(item)
+
+	for tax in taxes:
+		for code, (rate, amount) in frappe.parse_json(tax.item_wise_tax_detail or "{}").items():
+			rows = by_code.get(code, [])
+			net = sum(flt(item.base_net_amount) for item in rows)
+			for item in rows:
+				share = flt(item.base_net_amount) / net if net else 0
+				yield item, tax, rate, flt(amount) * share
 
 
 def is_einvoicing_company(company: str | None) -> bool:
