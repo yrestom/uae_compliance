@@ -85,6 +85,8 @@ Received invoices appear as **inbound** logs, matched to your suppliers by TIN o
 
 For either background action, wait for the result in Desk. To review the documents, open **UAE E-Invoice Log** and filter by **Company**, **Provider**, **Environment** and **Direction**.
 
+**Fetch Purchase Invoices** shows how many new documents were logged, including those marked **Invalid**. A green result with zero new documents means there was nothing new to log. If some invoice details could not be fetched, the result shows the failure count in orange, or in red if no new documents were logged. Check **Error Log** and run **Fetch Purchase Invoices** again. Documents already logged are kept and skipped on the next run.
+
 ### What cannot be sent yet
 
 A charge in the taxes table that is not VAT, such as freight, cannot be sent: it has no VAT category. Enter it as an item row instead. A discount on the whole invoice is sent, spread into the item rows.

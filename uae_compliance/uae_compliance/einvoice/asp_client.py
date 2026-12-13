@@ -73,6 +73,7 @@ class ASPClient(ABC):
 
 	def __init__(self, config: ProviderConfig):
 		self.config = config
+		self.inbound_failures = 0
 
 	@abstractmethod
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
@@ -86,7 +87,8 @@ class ASPClient(ABC):
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""Documents received for the company. `known_references` are the provider references already
 		logged, which an adapter can skip instead of fetching their details again. Not every provider
-		supports receiving."""
+		supports receiving. Adapters that skip failed detail requests count them in
+		`inbound_failures` for this fetch."""
 		return []
 
 	def validate_credentials(self) -> None:

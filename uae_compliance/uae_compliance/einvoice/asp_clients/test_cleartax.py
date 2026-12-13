@@ -484,6 +484,12 @@ class TestClearTax(EInvoiceTestCase):
 			documents = self.provider.fetch_inbound()
 
 		self.assertEqual([d.provider_reference for d in documents], ["b"])
+		self.assertEqual(self.provider.inbound_failures, 1)
+
+		with patch(REQUEST, side_effect=[reply(listing), reply(self.received("INV-1"))]):
+			retried = self.provider.fetch_inbound({"b"})
+		self.assertEqual([d.provider_reference for d in retried], ["a"])
+		self.assertEqual(self.provider.inbound_failures, 0)
 
 	# ---------------------------------------------------------------- payload
 

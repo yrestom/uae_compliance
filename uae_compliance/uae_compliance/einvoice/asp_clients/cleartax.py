@@ -351,6 +351,7 @@ class ClearTaxASP(ASPClient):
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched by
 		its number for the lines and the seller's details. Only a validated document is received."""
+		self.inbound_failures = 0
 		known = known_references or set()
 		today = date.today()
 		start = today - timedelta(days=cint(self.config.extra.get("inbound_days")) or 30)
@@ -365,7 +366,7 @@ class ClearTaxASP(ASPClient):
 			except ServiceProviderLimitExceededError:
 				raise
 			except ServiceProviderError:
-				# Left unlogged, so the next fetch tries it again; the others are still received.
+				self.inbound_failures += 1
 				frappe.log_error(title=f"ClearTax inbound invoice failed: {reference}")
 				continue
 

@@ -283,6 +283,12 @@ class TestMicrovista(EInvoiceTestCase):
 			documents = self.provider.fetch_inbound(set())
 
 		self.assertEqual([d.provider_reference for d in documents], ["ok"])
+		self.assertEqual(self.provider.inbound_failures, 1)
+
+		with patch(POST, side_effect=[reply(listing), reply(detail)]):
+			retried = self.provider.fetch_inbound({"ok"})
+		self.assertEqual([d.provider_reference for d in retried], ["bad"])
+		self.assertEqual(self.provider.inbound_failures, 0)
 
 	def test_a_bare_scheme_is_not_taken_for_a_tin(self):
 		from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import _tin

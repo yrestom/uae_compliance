@@ -326,6 +326,7 @@ class MicrovistaASP(ASPClient):
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched
 		by id for its currency and number of lines."""
+		self.inbound_failures = 0
 		known = known_references or set()
 		today = date.today()
 		start_date = today - timedelta(days=cint(self.config.extra.get("inbound_days")) or 30)
@@ -343,7 +344,7 @@ class MicrovistaASP(ASPClient):
 				except ServiceProviderLimitExceededError:
 					raise
 				except ServiceProviderError:
-					# Left unlogged, so the next fetch tries it again; the others are still received.
+					self.inbound_failures += 1
 					frappe.log_error(title=f"Microvista inbound invoice failed: {reference}")
 					continue
 

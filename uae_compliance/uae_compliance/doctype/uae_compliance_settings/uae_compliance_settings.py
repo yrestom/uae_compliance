@@ -210,8 +210,13 @@ def _run_action(action, setting, company, provider, environment):
 		if action == "fetch":
 			with receive_lock(company):
 				row = _saved_company(setting, company, provider, environment)
-				count = receive_for_row(row)
+				count, failed = receive_for_row(row)
 			message = _("New inbound documents logged for {0}: {1}.").format(label, count)
+			if failed:
+				message += " " + _("Documents that could not be fetched: {0}. Check Error Log.").format(
+					failed
+				)
+				indicator = "orange" if count else "red"
 		else:
 			row = _saved_company(setting, company, provider, environment)
 			checked, failed = poll_company(row.company, row.provider, row.environment)

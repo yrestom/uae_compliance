@@ -195,7 +195,9 @@ class TestCompanyActions(IntegrationTestCase):
 		document = InboundDocument(provider_reference="new", xml=b"<malformed>")
 		with patch.object(MockASP, "fetch_inbound", autospec=True, return_value=[document]) as fetch:
 			job()
+			self.assert_fetch_result("green", 1)
 			job()
+			self.assert_fetch_result("green", 0)
 		self.assertEqual(fetch.call_args.args[0].config.company, self.company)
 		self.assertEqual(fetch.call_args.args[1], {"received", "new"})
 		logs = frappe.get_all(
@@ -203,6 +205,56 @@ class TestCompanyActions(IntegrationTestCase):
 		)
 		self.assertEqual(logs, [{"company": self.company, "direction": "Inbound", "status": "Invalid"}])
 		self.assertFalse(frappe.db.exists("Purchase Invoice", {"company": self.company}))
+
+	def assert_fetch_result(self, indicator, logged, failed=0):
+		result = frappe.publish_realtime.call_args.kwargs
+		self.assertEqual(result["user"], self.manager)
+		self.assertTrue(result["after_commit"])
+		self.assertEqual(result["message"]["indicator"], indicator)
+		message = f"New inbound documents logged for {self.company}: {logged}."
+		if failed:
+			message += f" Documents that could not be fetched: {failed}. Check Error Log."
+		self.assertEqual(result["message"]["message"], message)
+
+	def test_partial_fetch_keeps_successes_and_retries_only_failed_details(self):
+		self.microvista("C123")
+		job = self.queue(actions.fetch_purchase_invoices)
+		references = [f"R{i}" for i in range(10)]
+		rows = [{"invoiceMasterId": ref, "invoiceDate": "05-10-2026"} for ref in references]
+		listing = {"data": {"paginationData": rows}}
+		detail = {"success": True, "data": {"Invoice": {"invoiceCurrencyCode": "AED"}}}
+		answers = [listing, *[{"success": False}] * 3, *[detail] * 7]
+		filters = {"company": self.company, "provider": "Microvista", "direction": "Inbound"}
+		errors = frappe.db.count("Error Log")
+		with patch.object(microvista.MicrovistaASP, "_call", side_effect=answers):
+			job()
+		self.assert_fetch_result("orange", 7, 3)
+		self.assertEqual(frappe.db.count("Error Log"), errors + 3)
+		self.assertCountEqual(
+			frappe.get_all(LOG, filters=filters, pluck="provider_reference"), references[3:]
+		)
+
+		with patch.object(
+			microvista.MicrovistaASP, "_call", side_effect=[listing, detail, detail, detail]
+		) as call:
+			job()
+		self.assert_fetch_result("green", 3)
+		self.assertEqual([c.kwargs["params"]["invoiceId"] for c in call.call_args_list[1:]], references[:3])
+		self.assertCountEqual(frappe.get_all(LOG, filters=filters, pluck="provider_reference"), references)
+
+	def test_failed_details_are_red_and_an_empty_listing_is_green(self):
+		self.microvista("C123")
+		job = self.queue(actions.fetch_purchase_invoices)
+		listing = {"data": {"paginationData": [{"invoiceMasterId": "R1"}]}}
+		empty = {"data": {"paginationData": []}}
+		with patch.object(
+			microvista.MicrovistaASP, "_call", side_effect=[listing, {"success": False}, empty]
+		):
+			job()
+			self.assert_fetch_result("red", 0, 1)
+			job()
+			self.assert_fetch_result("green", 0)
+		self.assertFalse(frappe.db.exists(LOG, {"company": self.company, "provider_reference": "R1"}))
 
 	def test_sync_only_polls_sent_documents_in_the_selected_account(self):
 		job = self.queue(actions.sync_invoice_status)

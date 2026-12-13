@@ -85,10 +85,15 @@ def receive(company: str) -> int:
 	were new. A document already logged under the same provider reference is skipped; references are
 	only compared within the provider and environment in use, as another one may reuse them."""
 	row = get_company_setting(company, cached=False)
-	return receive_for_row(row) if row else 0
+	if not row:
+		return 0
+
+	received, _failed = receive_for_row(row)
+	return received
 
 
-def receive_for_row(row) -> int:
+def receive_for_row(row) -> tuple[int, int]:
+	"""Return the number of new logs and the number of failed detail requests."""
 	known = set(
 		frappe.get_all(
 			LOG,
@@ -102,7 +107,8 @@ def receive_for_row(row) -> int:
 		)
 	)
 	received = 0
-	for document in build_client(row).fetch_inbound(known):
+	client = build_client(row)
+	for document in client.fetch_inbound(known):
 		if document.provider_reference in known:
 			continue
 
@@ -110,7 +116,7 @@ def receive_for_row(row) -> int:
 		known.add(document.provider_reference)
 		received += 1
 
-	return received
+	return received, client.inbound_failures
 
 
 @contextmanager
