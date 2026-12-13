@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_to_date, add_years, getdate, now_datetime
+from lxml import etree
 
 from uae_compliance.tests import (
 	delete_tax_groups,
@@ -15,7 +16,7 @@ from uae_compliance.tests import (
 from uae_compliance.uae_compliance.einvoice import pipeline, scope
 from uae_compliance.uae_compliance.einvoice.asp_client import SubmitResult
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError, ProviderRejectedError
-from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase
+from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase, _text
 
 
 class PipelineTestCase(EInvoiceTestCase):
@@ -32,6 +33,16 @@ class PipelineTestCase(EInvoiceTestCase):
 
 	def log_of(self, doc):
 		return pipeline.get_log(doc.name)
+
+	def cancel_and_amend(self, doc):
+		doc.reload()
+		doc.cancel()
+		doc.reload()
+		amended = frappe.copy_doc(doc)
+		amended.amended_from = doc.name
+		amended.docstatus = 0
+		amended.insert()
+		return amended.reload()
 
 	def settle(self, log, polls=2):
 		pipeline.submit_log(log.name)
@@ -124,6 +135,11 @@ class TestScope(PipelineTestCase):
 
 		self.assertIsNone(self.log_of(doc))
 		enqueue.assert_not_called()
+		self.assertTrue(doc.uae_einvoice_exclusion_reason)
+
+		amended = self.cancel_and_amend(doc)
+		self.assertEqual(amended.uae_einvoice_exclusion, "Sovereign Activity")
+		self.assertFalse(amended.uae_einvoice_exclusion_reason)
 
 	def test_an_exclusion_copied_from_items_follows_the_rows(self):
 		item = make_einvoice_item("_Test EInv Ticket 3")
@@ -510,35 +526,57 @@ class TestSendingAndPolling(PipelineTestCase):
 		):
 			pipeline.submit_log(log.name)
 
-		doc.reload()
-		doc.cancel()
-		amended = frappe.copy_doc(doc)
-		amended.amended_from = doc.name
-		amended.docstatus = 0
-		amended.insert()
-
+		amended = self.cancel_and_amend(doc)
 		self.assertNotEqual(amended.name, doc.name)
+		self.assertFalse(amended.uae_einvoice_uuid)
+		self.assertFalse(amended.uae_einvoice_status)
+		self.assertFalse(amended.uae_einvoice_log)
+		self.assertEqual(amended.uae_einvoice_applicable, 0)
+		self.assertIsNone(self.log_of(amended))
 		log.reload()
 		self.assertEqual(log.status, "Invalid")
 		self.assertIn("cancelled", log.errors)
 
-		# The amendment is a new document: its own log sends its own number, and the old log stays closed.
+		amended.remarks = "Corrected buyer details"
+		amended.save()
+		amended.reload()
+		self.assertFalse(amended.uae_einvoice_uuid)
 		with patch("frappe.enqueue"):
 			amended.submit()
 
+		amended.reload()
 		new_log = self.log_of(amended)
 		self.assertNotEqual(new_log.name, log.name)
+		self.assertEqual(amended.amended_from, doc.name)
+		self.assertEqual(amended.uae_einvoice_log, new_log.name)
+		self.assertEqual(amended.uae_einvoice_applicable, 1)
+		uuid = amended.uae_einvoice_uuid
+		self.assertTrue(uuid)
+		self.assertNotEqual(uuid, log.uuid)
+		self.assertEqual(new_log.uuid, uuid)
+
+		enable_einvoicing(self.company, behavior="timeout")
+		for _ in range(3):
+			pipeline.submit_log(new_log.name)
+		new_log.reload()
+		self.assertEqual(new_log.status, "Failed")
 		with patch(
 			"uae_compliance.uae_compliance.einvoice.asp_clients.mock.MockASP.submit",
 			return_value=SubmitResult(provider_reference="R2", status="Submitted", detail=""),
 		) as submit:
-			pipeline.submit_log(new_log.name)
+			pipeline.retry_log(new_log.name)
 
-		self.assertEqual(submit.call_args.args[0].number, amended.name)
+		outgoing = submit.call_args.args[0]
+		self.assertEqual((outgoing.number, outgoing.uuid), (amended.name, uuid))
+		self.assertEqual(outgoing.model["uuid"], uuid)
+		self.assertEqual(_text(etree.fromstring(outgoing.xml), "cbc:UUID"), uuid)
 		new_log.reload()
 		self.assertEqual(new_log.status, "Submitted")
+		doc.reload()
 		log.reload()
 		self.assertEqual(log.status, "Invalid")
+		self.assertEqual(doc.uae_einvoice_log, log.name)
+		self.assertEqual(doc.uae_einvoice_uuid, log.uuid)
 
 	def test_the_setting_blocks_cancelling_a_rejected_invoice(self):
 		self.addCleanup(self.set_block_cancellation, 0)
@@ -844,6 +882,18 @@ class TestCreditNote(PipelineTestCase):
 		log = self.log_of(credit)
 		self.assertEqual(log.status, "Generated")
 		self.assertIn("CreditNote", log.xml)
+
+		amended = self.cancel_and_amend(credit)
+		with patch("frappe.enqueue"):
+			amended.submit()
+		amended.reload()
+		self.assertEqual(amended.amended_from, credit.name)
+		self.assertEqual(amended.return_against, original.name)
+		self.assertNotEqual(amended.uae_einvoice_uuid, log.uuid)
+		xml = etree.fromstring(self.log_of(amended).xml.encode())
+		self.assertEqual(
+			_text(xml, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"), original.name
+		)
 
 	def test_a_credit_note_without_a_reason_code_is_not_issued(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
