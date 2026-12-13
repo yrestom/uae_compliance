@@ -57,7 +57,13 @@ def get_item_wise_vat(doc) -> dict:
 		line = vat.setdefault(item.idx, frappe._dict(rate=0.0, amount=0.0, overrides_zero_rate=False))
 		line.rate += flt(rate)
 		line.amount += flt(amount)
-		if tax.charge_type == "On Net Total" and not flt(tax.rate) and flt(rate):
+		# ERPNext inserts a zero placeholder when the item template supplies the tax row.
+		if (
+			tax.charge_type == "On Net Total"
+			and not tax.get("set_by_item_tax_template")
+			and not flt(tax.rate)
+			and flt(rate)
+		):
 			line.overrides_zero_rate = True
 
 	return vat

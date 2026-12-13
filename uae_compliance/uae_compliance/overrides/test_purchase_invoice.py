@@ -1,5 +1,5 @@
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 
 from uae_compliance.tests import (
 	configure_vat_settings,
@@ -181,6 +181,25 @@ class TestPurchaseInvoice(FrappeTestCase):
 		doc = self._invoice(rc_rows=[(self.input, 5, "Add")])
 		doc.items[0].item_code = item.name
 		self.assertRaises(frappe.ValidationError, doc.insert)
+
+	def test_item_template_can_supply_the_input_vat_row(self):
+		frappe.db.savepoint("item_input_vat")
+		self.addCleanup(frappe.db.rollback, save_point="item_input_vat")
+		configure_vat_settings(self.company)
+		doc = self._invoice(bill_no="ITEM-VAT")
+		doc.items[0].item_tax_template = get_rate_template(self.company, self.input, 5)
+		doc.items[0].qty = 2
+		with change_settings("Accounts Settings", {"add_taxes_from_item_tax_template": 1}):
+			doc.insert()
+		doc.reload()
+		self.assertEqual(doc.grand_total, 210)
+		doc.items[0].qty = 1
+		doc.save()
+		doc.submit()
+		doc.reload()
+		tax = doc.taxes[0]
+		self.assertEqual((tax.account_head, tax.set_by_item_tax_template, tax.rate), (self.input, 1, 0))
+		self.assertEqual((tax.tax_amount, doc.grand_total), (5, 105))
 
 	def test_item_cannot_raise_zero_input_vat(self):
 		configure_vat_settings(self.company)

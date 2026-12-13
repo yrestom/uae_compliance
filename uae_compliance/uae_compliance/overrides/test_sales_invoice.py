@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 
 from uae_compliance.tests import (
 	configure_vat_settings,
@@ -12,8 +12,10 @@ from uae_compliance.tests import (
 	get_uae_test_company,
 	make_address,
 	make_customer,
+	make_einvoice_item,
 	make_item,
 	make_sales_invoice,
+	setup_einvoice_masters,
 )
 
 
@@ -75,6 +77,28 @@ class TestSalesInvoice(FrappeTestCase):
 		doc.items[0].uae_vat_category = "Out of Scope"
 		with self.assertRaisesRegex(frappe.ValidationError, "Out of Scope.*5.*% VAT"):
 			doc.save()
+
+	def test_item_template_can_supply_the_output_vat_row(self):
+		frappe.db.savepoint("item_output_vat")
+		self.addCleanup(frappe.db.rollback, save_point="item_output_vat")
+		make_einvoice_item(self.standard.name)
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "vat_rate": 5, "qty": 2}],
+			taxes=[],
+			uae_emirate="Dubai",
+			**setup_einvoice_masters(self.company),
+		)
+		with change_settings("Accounts Settings", {"add_taxes_from_item_tax_template": 1}):
+			doc.insert()
+		doc.reload()
+		self.assertEqual(doc.grand_total, 210)
+		doc.items[0].qty = 1
+		doc.save()
+		doc.submit()
+		doc.reload()
+		tax = doc.taxes[0]
+		self.assertEqual((tax.account_head, tax.set_by_item_tax_template, tax.rate), (self.output, 1, 0))
+		self.assertEqual((tax.tax_amount, doc.grand_total), (5, 105))
 
 	def test_a_zero_rate_template_overridden_by_the_item_is_rejected(self):
 		doc = make_sales_invoice([{"item_code": "_Test Std Item", "vat_rate": 5}], rate=0)
