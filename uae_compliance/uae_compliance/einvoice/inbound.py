@@ -26,6 +26,8 @@ from uae_compliance.uae_compliance.einvoice.validators import validate_xml
 
 LOG = "UAE E-Invoice Log"
 _NS = {"cac": NAMESPACES["cac"], "cbc": NAMESPACES["cbc"]}
+# The header may also carry an AED total, and ItemPriceExtension carries AED line VAT.
+_DOCUMENT_VAT = "cac:TaxTotal/cbc:TaxAmount[@currencyID=/*/cbc:DocumentCurrencyCode]"
 
 
 def _text(node, path: str) -> str:
@@ -60,8 +62,7 @@ def _invoice_line(line):
 		"net_amount": _text(line, "cbc:LineExtensionAmount"),
 		"tax_category": _text(line, f"{tax}/cbc:ID"),
 		"tax_rate": _text(line, f"{tax}/cbc:Percent"),
-		"tax_amount": _text(line, "cac:TaxTotal/cbc:TaxAmount")
-		or _text(line, "cac:ItemPriceExtension/cac:TaxTotal/cbc:TaxAmount"),
+		"tax_amount": _text(line, _DOCUMENT_VAT) or _text(line, f"cac:ItemPriceExtension/{_DOCUMENT_VAT}"),
 		"purchase_order_reference": _text(line, "cac:OrderLineReference/cac:OrderReference/cbc:ID"),
 		"purchase_order_line_reference": _text(line, "cac:OrderLineReference/cbc:LineID"),
 	}
@@ -99,7 +100,7 @@ def parse_document(xml: bytes) -> dict:
 		"seller_name": _text(root, f"{seller}/cac:PartyLegalEntity/cbc:RegistrationName"),
 		"buyer_tin": _text(root, f"{buyer}/cbc:EndpointID"),
 		"buyer_trn": _text(root, f"{buyer}/cac:PartyTaxScheme/cbc:CompanyID"),
-		"tax_total": flt(_text(root, "cac:TaxTotal/cbc:TaxAmount")),
+		"tax_total": flt(_text(root, _DOCUMENT_VAT)),
 		"taxable": flt(_text(root, "cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount")),
 		"payable": flt(_text(root, "cac:LegalMonetaryTotal/cbc:PayableAmount")),
 		"lines": len(lines),
