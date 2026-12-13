@@ -15,11 +15,16 @@ from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoi
 	LOG,
 	_source_issues,
 	check_readiness,
+	make_purchase_receipt,
 	purchase_status,
+)
+from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import (
+	make_purchase_invoice as create_invoice,
 )
 from uae_compliance.uae_compliance.einvoice import inbound, reconciliation
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import MicrovistaASP
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import read_purchase
+from uae_compliance.uae_compliance.tests.test_inbound_purchase import make_source
 
 IGNORE_TEST_RECORD_DEPENDENCIES = [
 	"Company",
@@ -97,6 +102,29 @@ class TestSourceVAT(UnitTestCase):
 				document = read_purchase({"invoiceMasterId": "ref-42"}, detail)
 				issues = list(_source_issues(document.model, document.preparation))
 				self.assertEqual(bool(issues), needs_review)
+
+
+class TestInboundUnits(IntegrationTestCase):
+	def test_group_price_basis_reaches_both_purchase_drafts(self):
+		frappe.db.savepoint("group_price")
+		self.addCleanup(frappe.db.rollback, save_point="group_price")
+
+		def group_price(order, document):
+			frappe.db.set_value("UOM", order.items[0].uom, "uae_uncefact_code", "10")
+			document.preparation["items"][0].update(source_uom="group", price_base_uom="10")
+
+		source = make_source(qty=1, rate=100000, base_qty=11, before_fetch=group_price)
+		line = source.items[0]
+		self.assertEqual((line.mapping_status, line.uom), ("Mapped", "Nos"))
+		self.assertEqual((source.invoice_status, source.receipt_status), ("Ready", "Ready"))
+		for create in (make_purchase_receipt, create_invoice):
+			draft = create(source.name)
+			self.assertTrue(draft.is_new())
+			self.assertEqual((draft.items[0].qty, draft.items[0].uom), (1, line.uom))
+			self.assertEqual(
+				(draft.net_total, draft.total_taxes_and_charges, draft.grand_total),
+				(9090.91, 454.55, 9545.46),
+			)
 
 
 class TestInboundInvoice(IntegrationTestCase):
@@ -226,6 +254,32 @@ class TestInboundInvoice(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, doc.save)
 		doc.reload().items.clear()
 		self.assertRaises(frappe.ValidationError, doc.save)
+
+	def test_kilogram_maps_but_a_different_price_unit_still_needs_review(self):
+		self.make_supplier()
+		frappe.db.set_value("UOM", "Kg", "uae_uncefact_code", "KGM")
+		self.item.append("uoms", {"uom": "Kg", "conversion_factor": 1})
+		self.item.save()
+		detail = purchase_detail()
+		line = detail["Items"][0]
+		line.update(
+			InvoicedQuantity=1,
+			InvoicedQuantityUnitOfMeasureCode="kilogram",
+			ItemPriceBaseQuantityUnitOfMeasureCode="KGM",
+			InvoiceLineNetAmount=450,
+			VatLineAmount=22.5,
+		)
+		detail["Items"].append(
+			dict(line, InvoiceLineIdentifier="11", ItemPriceBaseQuantityUnitOfMeasureCode="10")
+		)
+		log = self.receive(detail)
+		doc = frappe.get_doc(INVOICE, {"einvoice_log": log.name})
+		self.assertEqual(
+			[(row.uom, row.mapping_status) for row in doc.items], [("Kg", "Mapped"), ("Kg", "Needs Review")]
+		)
+		self.assertIn("Row 2: check the different Source UOM and Price Base UOM.", doc.review_reason)
+		for create in (make_purchase_receipt, create_invoice):
+			self.assertRaisesRegex(frappe.ValidationError, "Source UOM and Price Base UOM", create, doc.name)
 
 	def test_ambiguous_units_and_supplier_change(self):
 		self.make_supplier()

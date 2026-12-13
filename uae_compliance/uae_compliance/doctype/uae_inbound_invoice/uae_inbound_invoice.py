@@ -16,7 +16,7 @@ from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_tran
 INVOICE = "UAE Inbound Invoice"
 LOG = "UAE E-Invoice Log"
 # Some Microvista quantities use unit names while their price bases use UN/ECE codes.
-UNIT_LABELS = {"one": "C62", "accounting unit": "E50"}
+UNIT_LABELS = {"one": "C62", "accounting unit": "E50", "group": "10", "kilogram": "KGM"}
 TAX_CATEGORY_LABELS = {
 	"Exempt": "E",
 	"Exempt from tax": "E",
