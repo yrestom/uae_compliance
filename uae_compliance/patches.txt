@@ -8,6 +8,7 @@ execute:from uae_compliance.uae_compliance.setup import create_designated_zones;
 execute:from uae_compliance.uae_compliance.setup import create_excise_rates; create_excise_rates() #1
 execute:from uae_compliance.uae_compliance.setup import create_exemption_reasons; create_exemption_reasons() #1
 execute:from uae_compliance.uae_compliance.setup import fill_unit_codes; fill_unit_codes() #1
+execute:from uae_compliance.uae_compliance.setup import fill_unit_codes; fill_unit_codes() #2
 execute:from uae_compliance.uae_compliance.setup import set_default_settings; set_default_settings() #1
 execute:from uae_compliance.uae_compliance.setup import hide_erpnext_uae_fields; hide_erpnext_uae_fields() #1
 uae_compliance.patches.v1.migrate_item_vat_flags

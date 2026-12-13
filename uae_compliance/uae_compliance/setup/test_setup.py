@@ -3,10 +3,25 @@ from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS
 from uae_compliance.uae_compliance.constants.erpnext_uae_fields import ERPNEXT_UAE_FIELDS
-from uae_compliance.uae_compliance.setup import create_custom_fields, hide_erpnext_uae_fields
+from uae_compliance.uae_compliance.setup import create_custom_fields, fill_unit_codes, hide_erpnext_uae_fields
 
 
 class TestSetup(FrappeTestCase):
+	def test_setup_wizard_fills_only_blank_known_unit_codes(self):
+		frappe.db.savepoint("before_unit_codes")
+		self.addCleanup(frappe.db.rollback, save_point="before_unit_codes")
+		frappe.db.set_value("UOM", "Nos", "uae_uncefact_code", "")
+		frappe.db.set_value("UOM", "Unit", "uae_uncefact_code", "XPA")
+		frappe.db.set_value("UOM", "Inch", "uae_uncefact_code", "")
+
+		for method in frappe.get_hooks("setup_wizard_complete", app_name="uae_compliance"):
+			frappe.get_attr(method)({"country": "United Arab Emirates"})
+
+		self.assertEqual(frappe.db.get_value("UOM", "Nos", "uae_uncefact_code"), "H87")
+		fill_unit_codes()
+		self.assertEqual(frappe.db.get_value("UOM", "Unit", "uae_uncefact_code"), "XPA")
+		self.assertEqual(frappe.db.get_value("UOM", "Inch", "uae_uncefact_code"), "")
+
 	def test_custom_fields_exist_and_are_uae_prefixed(self):
 		create_custom_fields()
 		for doctypes, fields in CUSTOM_FIELDS.items():

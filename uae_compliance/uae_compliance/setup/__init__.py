@@ -40,7 +40,8 @@ def create_exemption_reasons() -> None:
 		).insert(ignore_permissions=True)
 
 
-def fill_unit_codes() -> None:
+def fill_unit_codes(_args=None) -> None:
+	# ERPNext may create the units in the setup wizard after this app is installed.
 	# Fills blanks only: finance maintains the codes, so one it set is never overwritten.
 	for uom, code in UNIT_CODES.items():
 		if frappe.db.exists("UOM", uom) and not frappe.db.get_value("UOM", uom, "uae_uncefact_code"):
