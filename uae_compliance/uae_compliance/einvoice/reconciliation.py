@@ -242,14 +242,18 @@ def get_books(company: str, from_date, to_date, status: str | None = "") -> list
 
 	taxes = frappe.get_all(
 		"Purchase Taxes and Charges",
-		filters={"parent": ("in", [i.name for i in invoices]), "parenttype": INVOICE},
-		fields=["parent", "account_head", "tax_amount", "add_deduct_tax"],
+		filters={
+			"parent": ("in", [i.name for i in invoices]),
+			"parenttype": INVOICE,
+			"category": ("in", ["Total", "Valuation and Total"]),
+		},
+		fields=["parent", "account_head", "tax_amount_after_discount_amount", "add_deduct_tax"],
 	)
 	vat = {}
 	for row in taxes:
 		if is_input_vat_account(row.account_head, company):
 			sign = -1 if row.add_deduct_tax == "Deduct" else 1
-			vat[row.parent] = vat.get(row.parent, 0) + sign * flt(row.tax_amount)
+			vat[row.parent] = vat.get(row.parent, 0) + sign * flt(row.tax_amount_after_discount_amount)
 
 	return [
 		{

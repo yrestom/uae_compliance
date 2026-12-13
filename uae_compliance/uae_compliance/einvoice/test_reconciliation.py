@@ -10,6 +10,9 @@ from uae_compliance.tests import (
 	enable_einvoicing,
 	get_uae_test_company,
 	get_unique_test_date,
+	make_item,
+	make_purchase_invoice,
+	make_usd_party_account,
 )
 from uae_compliance.uae_compliance.einvoice import reconciliation as recon
 from uae_compliance.uae_compliance.report.uae_purchase_reconciliation import (
@@ -96,6 +99,120 @@ class ReconciliationTestCase(FrappeTestCase):
 
 	def log_of(self, log):
 		return frappe.get_doc(recon.LOG, log.name)
+
+
+class TestDiscountedVAT(ReconciliationTestCase):
+	def setUp(self):
+		frappe.db.savepoint("discounted_purchase")
+		self.addCleanup(frappe.clear_document_cache, "UAE Compliance Settings", "UAE Compliance Settings")
+		self.addCleanup(frappe.db.rollback, save_point="discounted_purchase")
+		super().setUp()
+		self.today = frappe.utils.get_year_start(self.today, as_str=True)
+
+	def test_match_uses_vat_after_discount(self):
+		from frappe.client import get
+		from frappe.desk.query_report import run
+
+		from uae_compliance.uae_compliance.einvoice import inbound
+		from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
+		from uae_compliance.uae_compliance.einvoice.registry import get_company_setting
+
+		enable_einvoicing(self.company)
+		frappe.get_doc(doctype="Supplier", supplier_name=self.supplier, uae_tin="1555555555").insert()
+		doc = make_purchase_invoice(
+			[{"rate": 1000}],
+			taxes=[(self.input, 5, "Add")],
+			supplier=self.supplier,
+			bill_no="DISC-1",
+			bill_date=self.today,
+			posting_date=self.today,
+		).insert()
+		self.assertEqual(doc.taxes[0].tax_amount_after_discount_amount, 50)
+		doc.apply_discount_on = "Grand Total"
+		doc.discount_amount = 105
+		doc.save()
+		doc.submit()
+		doc.reload()
+		self.assertEqual((doc.net_total, doc.grand_total), (900, 945))
+		tax = doc.taxes[0]
+		self.assertEqual((tax.tax_amount, tax.tax_amount_after_discount_amount), (50, 45))
+
+		model = {
+			"kind": "Invoice",
+			"number": "DISC-1",
+			"uuid": "discount",
+			"issue_date": self.today,
+			"currency": "AED",
+			"seller_name": self.supplier,
+			"seller_tin": "1555555555",
+			"seller_trn": "",
+			"buyer_tin": "",
+			"buyer_trn": "",
+			"payable": 945,
+			"tax_total": 45,
+		}
+		inbound._log_document(get_company_setting(self.company), InboundDocument("DISC-1", model=model))
+		period = (self.company, self.today, self.today)
+		self.assertEqual(recon.get_unreconciled_input_vat(*period), (1, 45))
+		recon.run_matching(*period)
+		self.assertEqual(recon.get_unreconciled_input_vat(*period), (0, 0))
+
+		filters = {"company": self.company, "from_date": self.today, "to_date": self.today}
+		(row,) = run("UAE Purchase Reconciliation", filters)["result"]
+		self.assertEqual((row["book_taxable"], row["book_tax"], row["differences"]), (900, 45, ""))
+		log = get(recon.LOG, row["received"])
+		self.assertEqual((log["match_status"], log["link_name"]), ("Exact Match", doc.name))
+		self.assertEqual(get(recon.INVOICE, row["invoice"])["uae_reconciliation_status"], "Match Found")
+
+	def test_foreign_purchase_and_return_keep_signed_invoice_currency_vat(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		enable_einvoicing(self.company)
+		doc = self.invoice(
+			currency="USD",
+			conversion_rate=3.6725,
+			credit_to=make_usd_party_account(self.company, "Payable"),
+			apply_discount_on="Grand Total",
+			discount_amount=105,
+		)
+		period = (self.company, self.today, self.today)
+		count, amount = recon.get_unreconciled_input_vat(*period)
+		self.assertEqual(count, 1)
+		self.assertAlmostEqual(amount, 45 * 3.6725)
+
+		credit = make_return_doc("Purchase Invoice", doc.name)
+		credit.posting_date = self.today
+		credit.set_posting_time = 1
+		credit.insert()
+		credit.submit()
+		books = {b["name"]: b["tax"] for b in recon.get_books(*period)}
+		self.assertEqual((books[doc.name], books[credit.name]), (45, -45))
+
+	def test_only_tax_in_the_total_counts_with_its_sign(self):
+		item = make_item("_Test Discount Stock Item")
+		item.is_stock_item = 1
+		item.save()
+		for category, direction, discount, expected in (
+			("Total", "Deduct", 95, -45),
+			("Valuation", "Add", 100, 0),
+			("Valuation and Total", "Add", 105, 45),
+		):
+			with self.subTest(category=category):
+				doc = make_purchase_invoice(
+					[{"item_code": item.name, "rate": 1000}],
+					taxes=[(self.input, 5, direction)],
+					supplier=self.supplier,
+					posting_date=self.today,
+					apply_discount_on="Grand Total",
+					discount_amount=discount,
+				)
+				doc.taxes[0].category = category
+				doc.insert()
+				doc.submit()
+				doc.reload()
+				self.assertEqual(doc.taxes[0].category, category)
+				books = recon.get_books(self.company, self.today, self.today)
+				self.assertEqual(next(b["tax"] for b in books if b["name"] == doc.name), expected)
 
 
 class TestMatching(ReconciliationTestCase):
