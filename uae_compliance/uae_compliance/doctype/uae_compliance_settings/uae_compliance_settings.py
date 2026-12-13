@@ -252,9 +252,13 @@ def _run_action(
 				return
 			message = _("New inbound documents logged for {0}: {1}.").format(label, count)
 			if failed:
-				message += " " + _("Documents that could not be fetched: {0}. Check Error Log.").format(
-					failed
-				)
+				message += " " + _("Documents that could not be fetched: {0}.").format(failed)
+				if provider == "Tronstride":
+					message += " " + _(
+						"Tronstride did not return the XML. Run Fetch Purchase Invoices again later."
+					)
+				else:
+					message += " " + _("Check Error Log.")
 				indicator = "orange" if count else "red"
 		else:
 			row = _saved_company(setting, company, provider, environment)

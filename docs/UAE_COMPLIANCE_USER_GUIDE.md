@@ -87,7 +87,9 @@ For either background action, wait for the result in Desk. To review the documen
 
 For **Microvista**, large fetches save documents in batches and continue automatically. You can review saved documents while the fetch runs. Wait for one result covering all batches. If the fetch stops, run **Fetch Purchase Invoices** again to pick up the remaining documents.
 
-**Fetch Purchase Invoices** shows how many new documents were logged, including those marked **Invalid**. A green result with zero new documents means there was nothing new to log. If some invoice details could not be fetched, the result shows the failure count in orange, or in red if no new documents were logged. Check **Error Log** and run **Fetch Purchase Invoices** again. Documents already logged are kept and skipped on the next run.
+**Fetch Purchase Invoices** shows how many new documents were logged, including those marked **Invalid**. A green result with zero new documents means there was nothing new to log. If some invoice details could not be fetched, the result shows the failure count in orange, or in red if no new documents were logged. Documents already logged are kept and skipped on the next run.
+
+If **Tronstride** lists a document but its XML file is unavailable, run **Fetch Purchase Invoices** again later to retry the download. For other providers, check **Error Log** before retrying.
 
 ### What cannot be sent yet
 
