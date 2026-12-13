@@ -11,6 +11,9 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	SubmitResult,
 )
 
+# The tests create their own companies and accounts. Frappe seeds the currencies.
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Company", "Account", "Currency"]
+
 
 class TestUAEComplianceSettings(FrappeTestCase):
 	def setUp(self):

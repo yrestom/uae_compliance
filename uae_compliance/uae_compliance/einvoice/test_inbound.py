@@ -6,8 +6,14 @@ from frappe.utils import add_years, getdate
 from lxml import etree
 
 from uae_compliance.tests import enable_einvoicing
+from uae_compliance.uae_compliance.doctype.uae_compliance_settings import (
+	test_company_actions,
+	uae_compliance_settings,
+)
 from uae_compliance.uae_compliance.einvoice import inbound, pipeline
+from uae_compliance.uae_compliance.einvoice.asp_clients import test_tronstride as tronstride
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, build_xml
+from uae_compliance.uae_compliance.einvoice.registry import get_company_setting
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
 
 NS = {"cac": NAMESPACES["cac"], "cbc": NAMESPACES["cbc"]}
@@ -131,6 +137,64 @@ class TestInbound(PipelineTestCase):
 		self.assertEqual(log.errors, "")
 		self.assertIn("<Invoice", log.xml)
 
+	def test_tronstride_fetch_reports_unavailable_xml_and_retries_only_missing_documents(self):
+		frappe.db.savepoint("before_tronstride_fetch")
+		self.addCleanup(frappe.clear_document_cache, "UAE Compliance Settings", "UAE Compliance Settings")
+		self.addCleanup(frappe.db.rollback, save_point="before_tronstride_fetch")
+		first, second = self._received_xml().encode(), self._received_xml().encode()
+		manager = test_company_actions.make_manager()
+		self.enterContext(self.set_user(manager))
+		enable_einvoicing(
+			self.company,
+			provider="Tronstride",
+			client_id="20",
+			client_secret="test-secret",
+			endpoint_url="https://tronstride.example/v1",
+		)
+		row = get_company_setting(self.company)
+		both = tronstride.listing([{"id": 1}, {"id": 2}])
+		missing = tronstride.reply({"errorKey": "Document not found"}, status=404)
+		fake = tronstride.FakeTronstride(
+			{
+				("GET", "/eInvoiceEntry"): [both, both, both, tronstride.listing([])],
+				("GET", "/print/orgxml/1"): [missing, missing, tronstride.reply(content=first)],
+				("GET", "/print/orgxml/2"): [tronstride.reply(content=second)],
+			}
+		)
+		self.enterContext(patch(tronstride.REQUEST, fake))
+		self.enterContext(patch.object(frappe.local.db, "commit"))
+		self.enterContext(patch.object(frappe, "publish_realtime"))
+		filters = {"company": self.company, "provider": "Tronstride", "direction": "Inbound"}
+		purchases = frappe.db.count("Purchase Invoice", {"company": self.company})
+
+		def check_fetch(indicator, logged):
+			uae_compliance_settings._run_action(
+				"fetch", row.name, self.company, row.provider, row.environment
+			)
+			result = test_company_actions.action_messages()[-1]
+			self.assertEqual(result["user"], manager)
+			self.assertTrue(result["after_commit"])
+			self.assertEqual(result["message"]["indicator"], indicator)
+			message = result["message"]["message"]
+			self.assertIn(f"{self.company}: {logged}.", message)
+			if indicator != "green":
+				self.assertIn("could not be fetched: 1.", message)
+				self.assertIn("Fetch Purchase Invoices again", message)
+				self.assertNotIn("Error Log", message)
+
+		check_fetch("orange", 1)
+		self.assertEqual(
+			frappe.get_all("UAE E-Invoice Log", filters=filters, fields=["provider_reference", "status"]),
+			[{"provider_reference": "2", "status": "Delivered"}],
+		)
+		check_fetch("red", 0)
+		check_fetch("green", 1)
+		check_fetch("green", 0)
+		self.assertCountEqual(
+			frappe.get_all("UAE E-Invoice Log", filters=filters, pluck="provider_reference"), ["1", "2"]
+		)
+		self.assertEqual(frappe.db.count("Purchase Invoice", {"company": self.company}), purchases)
+
 	def test_a_document_that_breaks_the_specification_is_flagged(self):
 		xml = self._received_xml().replace("<cbc:DocumentCurrencyCode>AED<", "<cbc:DocumentCurrencyCode>x<")
 		self._enable(**{"REF-SPEC": xml, "REF-SPEC-NEXT": self._received_xml()})
@@ -148,10 +212,13 @@ class TestInbound(PipelineTestCase):
 
 	def test_the_same_document_is_not_logged_twice(self):
 		self._enable(**{"REF-2": self._received_xml()})
+		frappe.db.savepoint("before_receive")
 
 		self.assertEqual(inbound.receive(self.company), 1)
 		self.assertEqual(inbound.receive(self.company), 0)
 		self.assertEqual(frappe.db.count("UAE E-Invoice Log", {"provider_reference": "REF-2"}), 1)
+		frappe.db.rollback(save_point="before_receive")
+		self.assertFalse(frappe.db.exists("UAE E-Invoice Log", {"provider_reference": "REF-2"}))
 
 	def test_the_sender_is_matched_to_a_supplier_by_tin(self):
 		frappe.get_doc(
@@ -308,9 +375,10 @@ class TestInboundOneAtATime(PipelineTestCase):
 			patch.object(frappe.db, "commit", side_effect=lambda: order.append("commit")),
 			patch.object(inbound, "filelock") as lock,
 		):
+			lock.return_value.__enter__.side_effect = lambda: order.append("acquire")
 			lock.return_value.__exit__.side_effect = lambda *args: order.append("release")
 			received = inbound.receive_one_at_a_time(self.company)
 
 		self.assertEqual(received, 2)
-		self.assertEqual(order, ["fetch", "commit", "release"])
+		self.assertEqual(order, ["acquire", "commit", "fetch", "commit", "release"])
 		self.assertIn(self.company.lower().replace(" ", "_"), lock.call_args.args[0])

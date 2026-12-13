@@ -95,6 +95,7 @@ class TronstrideASP(ASPClient):
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The entries received in the last `inbound_days` days that are not logged yet, each with the
 		document as received."""
+		self.inbound_failures = 0
 		known = known_references or set()
 		days = cint(self.config.extra.get("inbound_days")) or 30
 		# The listing filters on the invoice date, which is not later than the day it arrives.
@@ -108,6 +109,8 @@ class TronstrideASP(ASPClient):
 			xml = self._inbound_xml(row["id"])
 			if xml:
 				documents.append(InboundDocument(provider_reference=reference, xml=xml))
+			else:
+				self.inbound_failures += 1
 
 		return documents
 

@@ -20,6 +20,7 @@ taxpayer."""
 
 import hashlib
 from datetime import date, datetime, timedelta
+from time import monotonic
 
 import frappe
 import requests
@@ -51,6 +52,7 @@ from uae_compliance.uae_compliance.einvoice.registry import register_provider
 # The token lasts 360 seconds; it is renewed a minute early.
 TOKEN_TTL = 300
 PAGE_SIZE = 100
+MAX_PURCHASE_PAGE_SIZE = 2000
 # Statuses of an invoice that failed, by code. The text also starts with "Failed".
 FAILED_CODES = (3, 5)
 DELIVERED_CODE = 200
@@ -152,7 +154,7 @@ class MicrovistaASP(ASPClient):
 
 		return response
 
-	def _call(self, path: str, **kwargs) -> dict:
+	def _call(self, path: str, *, check_status: bool = False, **kwargs) -> dict:
 		"""An authenticated call that returns the parsed body. A rejected token is renewed once."""
 		path = f"/api/einvoice/{self.version}/{path}"
 		response = self._send(path, token=self._token(), **kwargs)
@@ -163,6 +165,8 @@ class MicrovistaASP(ASPClient):
 			raise ServiceProviderError(
 				_("Microvista refused the credentials (HTTP {0})").format(response.status_code)
 			)
+		if check_status and not 200 <= response.status_code < 300:
+			raise ServiceProviderError(_("Microvista failed with HTTP {0}").format(response.status_code))
 
 		return self._json(response)
 
@@ -206,7 +210,12 @@ class MicrovistaASP(ASPClient):
 	# ------------------------------------------------------------------ the interface
 
 	def validate_credentials(self) -> None:
+		# Token issuance does not check x-clientCode. Read one page without fetching or logging invoices.
+		if self.config.extra.get("client_code") == "CLIENT_CODE":
+			raise ServiceProviderError(_("Replace CLIENT_CODE in Extra Configuration."))
 		self._token(refresh=True)
+		today = date.today()
+		self._purchase_rows(today, today, 0, 1)
 
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Send the invoice. Microvista identifies an invoice by its number and has no idempotency key,
@@ -305,46 +314,88 @@ class MicrovistaASP(ASPClient):
 			if isinstance(error, dict)
 		]
 
-	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
-		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched
-		by id for its currency and number of lines."""
-		known = known_references or set()
+	def _purchase_rows(self, start_date: date, end_date: date, start: int, size: int) -> list[dict]:
+		body = self._call(
+			"get-purchase-invoice-details",
+			check_status=True,
+			json={
+				"fromDate": f"{start_date.isoformat()}T00:00:00.000Z",
+				"toDate": f"{end_date.isoformat()}T23:59:59.000Z",
+				"pageSize": size,
+				"pageStart": start,
+				"tin": self.taxpayer_tin,
+			},
+		)
+		data = body.get("data")
+		rows = data.get("paginationData") if isinstance(data, dict) else None
+		if body.get("success") is False or not isinstance(rows, list):
+			raise ServiceProviderError(_("Microvista did not return a purchase invoice list."))
+		if any(not isinstance(row, dict) or not row.get("invoiceMasterId") for row in rows):
+			raise ServiceProviderError(_("Microvista returned a purchase invoice without an ID."))
+		return rows
+
+	def purchase_period(self) -> tuple[date, date]:
 		today = date.today()
-		start_date = today - timedelta(days=cint(self.config.extra.get("inbound_days")) or 30)
-		documents = []
-		start = 0
+		return today - timedelta(days=cint(self.config.extra.get("inbound_days")) or 30), today
+
+	def can_fetch(self, deadline: float) -> bool:
+		# Allow for token issuance, a rejected request, renewal and one retry, then save the batch.
+		return monotonic() + 4 * self.timeout + 30 < deadline
+
+	def purchase_headers(self, period: tuple[date, date], deadline: float | None = None) -> dict[str, dict]:
+		"""Page numbers start at zero. Microvista can overlap pages, so count distinct IDs,
+		including those already logged, and request one complete page when practical."""
+		headers = {}
+		page, size = 0, PAGE_SIZE
+		total = None
 		while True:
-			body = self._call(
-				"get-purchase-invoice-details",
-				json={
-					"fromDate": f"{start_date.isoformat()}T00:00:00.000Z",
-					"toDate": f"{today.isoformat()}T23:59:59.000Z",
-					"pageSize": PAGE_SIZE,
-					"pageStart": start,
-					"tin": self.taxpayer_tin,
-				},
-			)
-			rows = self._rows(body)
+			if deadline is not None and not self.can_fetch(deadline):
+				raise GatewayTimeoutError(_("Microvista took too long to list the purchase invoices."))
+			rows = self._purchase_rows(*period, page, size)
+			if rows and rows[0].get("totalCount") is not None:
+				reported = cint(rows[0]["totalCount"])
+				if total is not None and reported != total:
+					raise ServiceProviderError(_("The Microvista purchase invoice count changed. Try again."))
+				total = reported
+				if page == 0 and size < min(total, MAX_PURCHASE_PAGE_SIZE):
+					size = min(total, MAX_PURCHASE_PAGE_SIZE)
+					continue
+
+			before = len(headers)
 			for row in rows:
-				reference = row.get("invoiceMasterId")
-				if not reference or reference in known:
-					continue
+				headers[row["invoiceMasterId"]] = row
 
-				try:
-					model = self._inbound_model(row)
-				except ServiceProviderLimitExceededError:
-					raise
-				except ServiceProviderError:
-					# Left unlogged, so the next fetch tries it again; the others are still received.
-					frappe.log_error(title=f"Microvista inbound invoice failed: {reference}")
-					continue
+			if (total is None and len(rows) < size) or len(headers) == total:
+				return headers
+			if len(headers) == before or (total is not None and len(headers) > total):
+				raise ServiceProviderError(
+					_("Microvista returned an incomplete purchase invoice list. Try again.")
+				)
+			page += 1
 
-				documents.append(InboundDocument(provider_reference=reference, model=model))
+	def fetch_purchase(self, row: dict) -> InboundDocument | None:
+		reference = row["invoiceMasterId"]
+		try:
+			model = self._inbound_model(row)
+		except ServiceProviderLimitExceededError:
+			raise
+		except ServiceProviderError:
+			self.inbound_failures += 1
+			frappe.log_error(title=f"Microvista inbound invoice failed: {reference}")
+			return None
 
-			if len(rows) < PAGE_SIZE:
-				return documents
+		return InboundDocument(provider_reference=reference, model=model)
 
-			start += PAGE_SIZE
+	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
+		"""Fetch each new purchase once, leaving the caller's known references unchanged."""
+		self.inbound_failures = 0
+		known = known_references or set()
+		documents = []
+		for reference, row in self.purchase_headers(self.purchase_period()).items():
+			if reference not in known and (document := self.fetch_purchase(row)):
+				documents.append(document)
+
+		return documents
 
 	def _inbound_model(self, row: dict) -> dict:
 		"""A received invoice in the shape `inbound.parse_document` gives. The list carries the

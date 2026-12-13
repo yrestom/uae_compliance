@@ -489,12 +489,15 @@ class TestTronstride(EInvoiceTestCase):
 	def test_an_entry_whose_document_is_not_ready_is_left_for_the_next_poll(self):
 		fake = FakeTronstride(
 			{
-				("GET", "/eInvoiceEntry"): listing([{"id": 3}]),
+				("GET", "/eInvoiceEntry"): [listing([{"id": 3}]), listing([])],
 				("GET", "/print/orgxml/3"): reply({"errorKey": "Document not found"}, status=404),
 			}
 		)
 		with patch(REQUEST, fake):
 			self.assertEqual(self.provider.fetch_inbound(), [])
+			self.assertEqual(self.provider.inbound_failures, 1)
+			self.assertEqual(self.provider.fetch_inbound(), [])
+			self.assertEqual(self.provider.inbound_failures, 0)
 
 	def test_listings_are_read_page_by_page(self):
 		pages = [

@@ -374,7 +374,7 @@ def _handle_transient_failure(log, error: Exception) -> None:
 	_set_status(log, STATUS_GENERATED, _("Will retry in {0} minutes").format(delay))
 
 
-def poll_log(log: str) -> None:
+def poll_log(log: str) -> bool | None:
 	"""Ask the provider where a sent document stands."""
 	name = log
 	frappe.db.get_value(LOG, name, "name", for_update=True)
@@ -388,7 +388,7 @@ def poll_log(log: str) -> None:
 		# A failed check is not a failed invoice: try again at the next poll, after the others.
 		frappe.log_error(title=f"E-invoice status check failed: {log.name}")
 		frappe.db.set_value(LOG, name, "last_attempt_on", now_datetime())
-		return
+		return False
 
 	log.response = result.raw_response or log.response
 	_apply_result(log, result.status, result.detail)
@@ -396,6 +396,7 @@ def poll_log(log: str) -> None:
 	log.flags.ignore_permissions = True
 	log.save()
 	_mirror_status(log)
+	return True
 
 
 def retry_log(log: str) -> None:
@@ -456,18 +457,59 @@ def process_pending() -> None:
 	):
 		_run(poll_log, name)
 
+	settings = frappe.get_cached_doc("UAE Compliance Settings")
+	for row in settings.companies:
+		if row.enabled:
+			_run(_receive_pending, row.company)
+
+
+def _receive_pending(company: str):
+	from uae_compliance.uae_compliance.doctype.uae_compliance_settings.uae_compliance_settings import (
+		enqueue_action,
+	)
 	from uae_compliance.uae_compliance.einvoice.inbound import receive_one_at_a_time
 
-	settings = frappe.get_cached_doc("UAE Compliance Settings")
-	for company in [row.company for row in settings.companies if row.enabled]:
-		_run(receive_one_at_a_time, company)
+	row = get_company_setting(company)
+	if row and row.provider == "Microvista":
+		# Fetching a large backlog can exceed the scheduler's five-minute timeout.
+		return enqueue_action("fetch", row, scheduled=True)
+
+	return receive_one_at_a_time(company)
 
 
-def _run(function, name: str) -> None:
+def poll_company(company: str, provider: str, environment: str) -> tuple[int, int]:
+	"""Check sent invoices for the selected account, without running the scheduler's submission step."""
+	logs = frappe.get_list(
+		LOG,
+		filters={
+			"company": company,
+			"provider": provider,
+			"environment": environment,
+			"direction": DIRECTION_OUTBOUND,
+			"status": ("in", POLL_STATUSES),
+			"provider_reference": ("is", "set"),
+		},
+		pluck="name",
+		limit=0,
+	)
+	checked = failed = 0
+	for name in logs:
+		result = _run(poll_log, name)
+		if result is True:
+			checked += 1
+		elif result is False:
+			failed += 1
+
+	return checked, failed
+
+
+def _run(function, name: str):
 	"""One document's failure must not stop the others."""
 	try:
-		function(name)
+		result = function(name)
 		frappe.db.commit()  # nosemgrep
+		return result
 	except Exception:
 		frappe.db.rollback()
 		frappe.log_error(title=f"E-invoice job failed: {name}")
+		return False

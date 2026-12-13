@@ -14,7 +14,15 @@ const WEBHOOK_MODULES = {
 	Tronstride: "uae_compliance.uae_compliance.einvoice.asp_clients.tronstride_webhook",
 };
 
+const COMPANY_ACTIONS = ["test_connection", "fetch_purchase_invoices", "sync_invoice_status"];
+
 frappe.ui.form.on("UAE Compliance Settings", {
+	refresh(frm) {
+		if (!frm.has_perm("write")) {
+			frm.fields_dict.companies.grid.set_column_disp(COMPANY_ACTIONS, false);
+		}
+	},
+
 	setup(frm) {
 		["output_vat_account", "input_vat_account", "excise_tax_account"].forEach((fieldname) => {
 			frm.set_query(fieldname, "vat_accounts", (doc, cdt, cdn) => {
@@ -24,6 +32,31 @@ frappe.ui.form.on("UAE Compliance Settings", {
 		});
 	},
 });
+
+for (const action of COMPANY_ACTIONS) {
+	frappe.ui.form.on("UAE E-Invoice Company Setting", action, (frm, cdt, cdn) => {
+		const row = locals[cdt][cdn];
+		if (frm.is_dirty() || row.__islocal) {
+			frappe.msgprint(__("Save UAE Compliance Settings before running this action."));
+			return;
+		}
+		if (!row.enabled) return;
+
+		return frappe.call({
+			method: `uae_compliance.uae_compliance.doctype.uae_compliance_settings.uae_compliance_settings.${action}`,
+			args: {
+				setting: cdn,
+				company: row.company,
+				provider: row.provider,
+				environment: row.environment,
+			},
+			freeze: true,
+			callback({ message }) {
+				frappe.msgprint(frappe.utils.escape_html(message));
+			},
+		});
+	});
+}
 
 frappe.ui.form.on("UAE E-Invoice Company Setting", {
 	form_render(frm, cdt, cdn) {

@@ -71,6 +71,26 @@ Only companies enabled in **UAE Compliance Settings** send e-invoices (see the c
 
 Received invoices appear as **inbound** logs, matched to your suppliers by TIN or TRN. One that cannot be read or is addressed to someone else is marked Invalid with the reason. Entering them as Purchase Invoices is still done by hand.
 
+### Check one company's connection and invoices
+
+1. Open **UAE Compliance Settings** and save any changes.
+2. In **E-Invoice Companies**, expand the enabled row for your company. Check **Provider** and **Environment** before you continue.
+3. Choose an action below **E-Invoice From**. Each button uses only that row's saved settings.
+
+| Button | What happens |
+|---|---|
+| **Test Connection** | Shows the result of the provider's connection check immediately. It sends no invoice and creates no invoice log. **Mock** runs locally. |
+| **Fetch Purchase Invoices** | Queues a check for received invoices. New documents appear in **UAE E-Invoice Log** with **Direction** set to **Inbound**. This leaves your Purchase Invoices unchanged. |
+| **Sync Invoice Status** | Queues a status check for **Outbound** logs marked **Submitted** or **Delivered** with a provider reference. It updates the corresponding Sales Invoices without sending or retrying them. |
+
+For either background action, wait for the result in Desk. To review the documents, open **UAE E-Invoice Log** and filter by **Company**, **Provider**, **Environment** and **Direction**.
+
+For **Microvista**, large fetches save documents in batches and continue automatically. You can review saved documents while the fetch runs. Wait for one result covering all batches. If the fetch stops, run **Fetch Purchase Invoices** again to pick up the remaining documents.
+
+**Fetch Purchase Invoices** shows how many new documents were logged, including those marked **Invalid**. A green result with zero new documents means there was nothing new to log. If some invoice details could not be fetched, the result shows the failure count in orange, or in red if no new documents were logged. Documents already logged are kept and skipped on the next run.
+
+If **Tronstride** lists a document but its XML file is unavailable, run **Fetch Purchase Invoices** again later to retry the download. For other providers, check **Error Log** before retrying.
+
 ### What cannot be sent yet
 
 A charge in the taxes table that is not VAT, such as freight, cannot be sent: it has no VAT category. Enter it as an item row instead. A discount on the whole invoice is sent, spread into the item rows.
