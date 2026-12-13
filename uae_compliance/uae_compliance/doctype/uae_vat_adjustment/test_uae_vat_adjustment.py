@@ -1,4 +1,5 @@
 import frappe
+from frappe.core.doctype.user.test_user import test_user
 from frappe.utils import add_months
 
 from uae_compliance.tests import (
@@ -117,6 +118,35 @@ class TestUAEVATAdjustment(VATReturnTestCase):
 		self.assertRaises(frappe.ValidationError, second.insert)
 
 		self._relief(invoice, vat_amount=-20).insert()
+
+	def test_only_submitted_reliefs_use_the_invoice_vat_limit(self):
+		frappe.db.savepoint("before_bad_debt_relief")
+		self.addCleanup(frappe.db.rollback, save_point="before_bad_debt_relief")
+		invoice = self.sale(rate=1000)
+		self.assertEqual(invoice.base_total_taxes_and_charges, 50)
+
+		with self.set_user("Administrator"):
+			manager = self.enterContext(test_user(roles=["Accounts Manager"]))
+		self.enterContext(self.set_user(manager.name))
+
+		first = self._relief(invoice, vat_amount=-20).insert()
+		first.submit()
+		cancelled = self._relief(invoice, vat_amount=-10).insert()
+		cancelled.submit()
+		cancelled.cancel()
+		draft = self._relief(invoice, vat_amount=-1).insert()
+		last = self._relief(invoice, vat_amount=-30).insert()
+		last.submit()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "already relieved exceeds"):
+			draft.submit()
+		with self.assertRaisesRegex(frappe.ValidationError, "already relieved exceeds"):
+			self._relief(invoice, vat_amount=-1).insert()
+
+		for relief, status, amount in ((first, 1, -20), (cancelled, 2, -10), (draft, 0, -1), (last, 1, -30)):
+			relief.reload()
+			self.assertEqual(relief.sales_invoice, invoice.name)
+			self.assertEqual((relief.docstatus, relief.vat_amount), (status, amount))
 
 	def test_relief_must_be_for_a_submitted_invoice_of_the_company(self):
 		make_item("_Test Print Item")
