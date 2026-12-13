@@ -318,9 +318,10 @@ class TestMicrovista(EInvoiceTestCase):
 		page = [{"invoiceMasterId": str(i)} for i in range(100)]
 		capped = [{"invoiceMasterId": "a", "totalCount": 3}]
 		for pages in ([page, page], [capped, capped], [capped, []], [[{"totalCount": 1}]]):
+			listings = [{"data": {"paginationData": rows}} for rows in pages]
 			with (
 				self.subTest(pages=len(pages)),
-				patch.object(self.provider, "_purchase_rows", side_effect=pages),
+				patch.object(self.provider, "_call", side_effect=listings),
 				patch.object(self.provider, "_inbound_model") as details,
 			):
 				self.assertRaises(ServiceProviderError, self.provider.fetch_inbound)

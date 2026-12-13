@@ -154,7 +154,7 @@ class MicrovistaASP(ASPClient):
 
 		return response
 
-	def _call(self, path: str, **kwargs) -> dict:
+	def _call(self, path: str, *, check_status: bool = False, **kwargs) -> dict:
 		"""An authenticated call that returns the parsed body. A rejected token is renewed once."""
 		path = f"/api/einvoice/{self.version}/{path}"
 		response = self._send(path, token=self._token(), **kwargs)
@@ -165,6 +165,8 @@ class MicrovistaASP(ASPClient):
 			raise ServiceProviderError(
 				_("Microvista refused the credentials (HTTP {0})").format(response.status_code)
 			)
+		if check_status and not 200 <= response.status_code < 300:
+			raise ServiceProviderError(_("Microvista failed with HTTP {0}").format(response.status_code))
 
 		return self._json(response)
 
@@ -315,6 +317,7 @@ class MicrovistaASP(ASPClient):
 	def _purchase_rows(self, start_date: date, end_date: date, start: int, size: int) -> list[dict]:
 		body = self._call(
 			"get-purchase-invoice-details",
+			check_status=True,
 			json={
 				"fromDate": f"{start_date.isoformat()}T00:00:00.000Z",
 				"toDate": f"{end_date.isoformat()}T23:59:59.000Z",
@@ -323,7 +326,13 @@ class MicrovistaASP(ASPClient):
 				"tin": self.taxpayer_tin,
 			},
 		)
-		return self._rows(body)
+		data = body.get("data")
+		rows = data.get("paginationData") if isinstance(data, dict) else None
+		if body.get("success") is False or not isinstance(rows, list):
+			raise ServiceProviderError(_("Microvista did not return a purchase invoice list."))
+		if any(not isinstance(row, dict) or not row.get("invoiceMasterId") for row in rows):
+			raise ServiceProviderError(_("Microvista returned a purchase invoice without an ID."))
+		return rows
 
 	def purchase_period(self) -> tuple[date, date]:
 		today = date.today()
@@ -354,10 +363,7 @@ class MicrovistaASP(ASPClient):
 
 			before = len(headers)
 			for row in rows:
-				reference = row.get("invoiceMasterId")
-				if not reference:
-					raise ServiceProviderError(_("Microvista returned a purchase invoice without an ID."))
-				headers[reference] = row
+				headers[row["invoiceMasterId"]] = row
 
 			if (total is None and len(rows) < size) or len(headers) == total:
 				return headers

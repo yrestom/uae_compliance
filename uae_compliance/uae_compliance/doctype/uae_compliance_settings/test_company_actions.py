@@ -13,6 +13,8 @@ from uae_compliance.uae_compliance.einvoice import inbound, pipeline
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument, StatusResult
 from uae_compliance.uae_compliance.einvoice.asp_clients import microvista
 from uae_compliance.uae_compliance.einvoice.asp_clients.mock import MockASP
+from uae_compliance.uae_compliance.einvoice.asp_clients.test_microvista import TOKEN
+from uae_compliance.uae_compliance.einvoice.asp_clients.test_microvista import reply as microvista_reply
 from uae_compliance.uae_compliance.einvoice.registry import get_client
 
 SETTINGS = "UAE Compliance Settings"
@@ -118,9 +120,8 @@ class TestCompanyActions(IntegrationTestCase):
 
 	def test_connection_checks_the_saved_microvista_account_without_importing(self):
 		self.microvista("C123")
-		token = {"success": True, "data": {"access_token": "example"}}
 		empty = {"success": True, "data": {"paginationData": []}}
-		replies = [Mock(status_code=200, json=Mock(return_value=body)) for body in (token, empty)]
+		replies = [microvista_reply(TOKEN), microvista_reply(empty)]
 		with patch.object(microvista.requests, "post", side_effect=replies) as post:
 			result = actions.test_connection(**self.args)
 		self.assertIn(self.company, result)
@@ -136,6 +137,40 @@ class TestCompanyActions(IntegrationTestCase):
 		self.assertFalse(
 			frappe.db.exists(LOG, {"company": self.company, "provider": "Microvista", "direction": "Inbound"})
 		)
+
+	def test_connection_rejects_http_errors_and_malformed_microvista_lists(self):
+		self.microvista("C123")
+		for status, body in (
+			(400, {"message": "Bad request", "data": {}}),
+			(400, {"data": {"paginationData": []}}),
+			(200, {"data": {}}),
+			(200, {"data": {"paginationData": {}}}),
+			(200, {"data": {"paginationData": [{}]}}),
+		):
+			replies = [microvista_reply(TOKEN), microvista_reply(body, status)]
+			with (
+				self.subTest(status=status, body=body),
+				patch.object(microvista.requests, "post", side_effect=replies) as post,
+				self.assertRaisesRegex(frappe.ValidationError, "Could not connect to Microvista"),
+			):
+				actions.test_connection(**self.args)
+			self.assertEqual(post.call_count, 2)
+		self.assertFalse(
+			frappe.db.exists(LOG, {"company": self.company, "provider": "Microvista", "direction": "Inbound"})
+		)
+
+	def test_connection_accepts_a_populated_microvista_list_after_token_renewal(self):
+		self.microvista("C123")
+		replies = [
+			microvista_reply(TOKEN),
+			microvista_reply({}, 401),
+			microvista_reply({"success": True, "data": {"access_token": "new"}}),
+			microvista_reply({"data": {"paginationData": [{"invoiceMasterId": "R1"}]}}),
+		]
+		with patch.object(microvista.requests, "post", side_effect=replies) as post:
+			self.assertIn("Connected to Microvista", actions.test_connection(**self.args))
+		self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer new")
+		self.assertFalse(frappe.db.exists(LOG, {"company": self.company, "provider_reference": "R1"}))
 
 	def test_connection_does_not_accept_a_failed_authenticated_read_or_echo_credentials(self):
 		self.microvista("wrong")

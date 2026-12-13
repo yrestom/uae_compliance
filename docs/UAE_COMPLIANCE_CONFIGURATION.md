@@ -51,7 +51,9 @@ Save **UAE Compliance Settings**, then expand an enabled row in **E-Invoice Comp
 | Client Secret | the secret key (`x-secretKey`) |
 | Extra Configuration | JSON: `{"client_code": "<code>"}`; optional `version` (default `v1`), `inbound_days` (how far back received invoices are listed, default 30) and `timeout` in seconds (default 60) |
 
-The **TIN (Peppol)** on the company's **UAE Compliance** tab must match the Microvista account. Use a test company for sandbox credentials. Replace the `CLIENT_CODE` placeholder in **Extra Configuration** with the provider's **Client Code**. **Test Connection** requests a fresh token and checks access to the purchase invoice list without importing any records. Use the sandbox until a document has been sent, polled to Cleared and checked in Microvista's portal.
+The **TIN (Peppol)** on the company's **UAE Compliance** tab must match the Microvista account. Use a test company for sandbox credentials. Replace the `CLIENT_CODE` placeholder in **Extra Configuration** with the provider's **Client Code**.
+
+**Test Connection** requests a fresh token and reads the purchase invoice list without importing any records. An empty list confirms access. If Microvista rejects the request or returns an invalid list, the check fails even if it issued a token. Check the **Client Code** and company TIN before trying again. Use the sandbox until a document has been sent, polled to Cleared and checked in Microvista's portal.
 
 ### Omega One
 | Field | Value |
