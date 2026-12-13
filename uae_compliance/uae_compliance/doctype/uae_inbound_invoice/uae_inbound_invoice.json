@@ -5,20 +5,30 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "supplier",
-  "seller_name",
   "invoice_number",
+  "seller_name",
+  "supplier",
   "header_column",
   "invoice_date",
   "company",
   "currency",
   "source_column",
   "status",
+  "invoice_status",
+  "receipt_status",
+  "links_section",
+  "history",
+  "review_reason",
+  "purchasing_section",
+  "purchase_order",
+  "purchase_order_reference",
+  "order_column",
+  "warehouse",
+  "existing_invoice",
+  "warehouse_column",
   "einvoice_log",
   "environment",
   "items_section",
-  "review_reason",
-  "purchase_order_reference",
   "items",
   "totals_section",
   "net_total",
@@ -38,12 +48,12 @@
  ],
  "fields": [
   {
-   "fieldname": "supplier",
-   "fieldtype": "Link",
-   "in_list_view": 1,
+   "fieldname": "invoice_number",
+   "fieldtype": "Data",
    "in_standard_filter": 1,
-   "label": "Supplier",
-   "options": "Supplier"
+   "label": "Invoice No",
+   "read_only": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "seller_name",
@@ -53,12 +63,13 @@
    "set_only_once": 1
   },
   {
-   "fieldname": "invoice_number",
-   "fieldtype": "Data",
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Invoice Number",
-   "read_only": 1,
-   "set_only_once": 1
+   "label": "Supplier",
+   "options": "Supplier",
+   "width": "178"
   },
   {
    "fieldname": "header_column",
@@ -70,7 +81,8 @@
    "in_list_view": 1,
    "label": "Invoice Date",
    "read_only": 1,
-   "set_only_once": 1
+   "set_only_once": 1,
+   "width": "112"
   },
   {
    "fieldname": "company",
@@ -89,7 +101,8 @@
    "label": "Currency",
    "options": "Currency",
    "read_only": 1,
-   "set_only_once": 1
+   "set_only_once": 1,
+   "width": "82"
   },
   {
    "fieldname": "source_column",
@@ -101,8 +114,79 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Needs Review\nMapped",
+   "options": "Needs Review\nPartially Ready\nReady\nIn Progress\nCompleted",
    "read_only": 1
+  },
+  {
+   "fieldname": "invoice_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Invoicing",
+   "options": "Needs Review\nReady\nDraft\nPartial\nSubmitted\nNot Required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receipt_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Receiving",
+   "options": "Needs Review\nReady\nDraft\nPartial\nSubmitted\nNot Required",
+   "read_only": 1
+  },
+  {
+   "fieldname": "links_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "history",
+   "fieldtype": "HTML"
+  },
+  {
+   "depends_on": "review_reason",
+   "fieldname": "review_reason",
+   "fieldtype": "Small Text",
+   "label": "Review Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchasing_section",
+   "fieldtype": "Section Break",
+   "label": "Purchasing"
+  },
+  {
+   "fieldname": "purchase_order",
+   "fieldtype": "Link",
+   "label": "Purchase Order",
+   "options": "Purchase Order"
+  },
+  {
+   "fieldname": "purchase_order_reference",
+   "fieldtype": "Data",
+   "label": "Purchase Order Reference",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "order_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "existing_invoice",
+   "fieldtype": "Link",
+   "label": "Existing Purchase Invoice",
+   "options": "Purchase Invoice"
+  },
+  {
+   "fieldname": "warehouse_column",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "einvoice_log",
@@ -126,20 +210,6 @@
   {
    "fieldname": "items_section",
    "fieldtype": "Section Break"
-  },
-  {
-   "depends_on": "review_reason",
-   "fieldname": "review_reason",
-   "fieldtype": "Small Text",
-   "label": "Review Reason",
-   "read_only": 1
-  },
-  {
-   "fieldname": "purchase_order_reference",
-   "fieldtype": "Data",
-   "label": "Purchase Order Reference",
-   "read_only": 1,
-   "set_only_once": 1
   },
   {
    "fieldname": "items",
@@ -176,7 +246,7 @@
    "fieldname": "grand_total",
    "fieldtype": "Currency",
    "in_list_view": 1,
-   "label": "Total Including VAT",
+   "label": "Total incl. VAT",
    "options": "currency",
    "read_only": 1,
    "set_only_once": 1
@@ -251,7 +321,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-13 15:29:00.000000",
+ "modified": "2026-12-13 16:03:16.156356",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "name": "UAE Inbound Invoice",

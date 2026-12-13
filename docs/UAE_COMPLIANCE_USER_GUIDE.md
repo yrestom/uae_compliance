@@ -110,13 +110,28 @@ If **Tronstride** lists a document but its XML file is unavailable, run **Fetch 
 
 ### Prepare a received invoice
 
-1. After a scheduled fetch or **Fetch Purchase Invoices**, open **UAE Inbound Invoice** in the **UAE Compliance** workspace. Filter by **Company**, **Environment**, **Supplier** or **Status**. Open the invoice number and check the seller and date against the **E-Invoice Log**.
-2. Check **Supplier**. A unique TIN or TRN match fills it in. If the identifiers are missing, ambiguous or disagree, select the supplier yourself. Save to match its part numbers.
-3. Check the **Items**. Each row shows the seller's description alongside your **Item Code**, quantity, **UOM**, net amount and **Mapping Status**. A buyer code or this supplier's **Supplier Part Number** can identify an item. Conflicting matches and ambiguous units need your choice. Expand a row to check the original identifiers, unit, price basis, allowance, charge, VAT and order references. A **Net Price** of 100000 for a **Price Base Qty** of 11 means one unit has a net amount of 9090.91 before line adjustments.
-4. Check **Net Total**, **VAT**, **Total Including VAT** and **Amount Due** separately. For example, two units at AED 450 with AED 45 VAT total AED 945. An advance of AED 945 leaves zero due.
-5. Choose **Save**. **Mapped** means the supplier and lines are mapped. For **Needs Review**, read **Review Reason** and check each indicated row. Missing provider details need checking against the original invoice. Saving records your choices for this invoice only. It creates no suppliers, items, Purchase Invoices or Purchase Receipts.
+1. After a scheduled fetch or **Fetch Purchase Invoices**, open **UAE Inbound Invoice** in the **UAE Compliance** workspace. Filter by **Company**, **Environment**, **Supplier** or **Status**. Open the invoice and check **Invoice No**, **Invoice Date** and **Seller Name** against the **E-Invoice Log**.
+2. Check **Supplier**. A unique TIN or TRN match fills it in. If the identifiers are missing, ambiguous or disagree, select the supplier and save to match its part numbers. This changes only the current invoice.
+3. Check **Purchase Order**. A clear supplier reference can select it for you. If needed, choose one submitted order for this company, supplier and currency with goods still to receive or amounts still to bill. You can work without an order where Buying Settings allow it. Select a **Warehouse** if the order and item defaults do not supply the correct one. Ordinary services need no warehouse.
+4. Review **Items**. Compare the seller's description, quantity, **Net Price**, **Net Amount** and **VAT** with your **Item Code** and **UOM**. A buyer code, **Supplier Part Number** or order line can identify the item. For **Mapping Status** of **Needs Review**, expand the row and check **Seller Item Code**, **Source UOM** and the price basis before choosing. A **Net Price** of 100000 for a **Price Base Qty** of 11 gives 9090.91 per unit before adjustments. For repeated items choose **Purchase Order Line** by row number, unit, rate and remaining balances.
+5. Check **Net Total**, **VAT**, **Total incl. VAT** and **Amount Due** separately. A supplier advance of AED 945 on a total of AED 945 leaves zero due on the source. Record or allocate payments separately in ERPNext.
+6. If the purchase is already recorded, check the links shown above **Purchasing**. To resolve an ambiguous match, select the submitted **Existing Purchase Invoice** or expand the item and choose **Existing Purchase Receipt** and **Purchase Receipt Line**. You can select a receipt even without an order.
+7. Choose **Save** to keep these selections. Saving creates no suppliers, items or purchase transactions. Read **Review Reason** for any missing details, differences or remaining quantities.
 
 The same provider reference is skipped on later fetches. A second reference for the same seller and UUID in the same company and environment stays in the log. Different details for that UUID require review. **Invalid** documents, credit notes and uncertain document types stay in the log for investigation. Check **Errors** or **Status Detail**.
+
+### Create and track purchases
+
+**Invoicing** and **Receiving** show progress separately. **Ready** means each required path is available. **Partially Ready** means one can proceed. **Needs Review** flags missing information or a conflict. **In Progress** means work has started. **Completed** means the invoice is submitted and all required goods have been received. Check payment and reconciliation separately.
+
+Use **Check Readiness** for an optional preview of both paths. Each action saves any edits and checks the current balances. Review differences in price, tax and totals before posting. Even a small discrepancy needs review here. The AED 1 tolerance applies only to reconciliation.
+
+- **Create Purchase Receipt** opens a receipt for the remaining goods. Check the warehouse and enter only the quantity delivered. Choose **Save**, then **Submit** when correct. For a **Partial** receipt, return to the inbound invoice when the rest arrives. After submitting the remaining receipts, choose **Create Purchase Invoice** to bill them together.
+- **Create Purchase Invoice** opens a bill with the supplier number and date. Review quantities, rates, taxes, totals and payment terms. Choose **Save**, then **Submit** when correct. If billing first, return to **Create Purchase Receipt** when the goods arrive. With **Update Stock** on the submitted invoice, a separate receipt is **Not Required**.
+
+Opening a form alone records nothing. After saving, follow its link on **UAE Inbound Invoice** or repeat the same action to reopen the draft. Linked cancelled documents remain visible. Review the recalculated balances before creating a replacement.
+
+For example, INV-42 covers two of three ordered chairs at AED 450 each. Receive one now and one later, then bill both together. The invoice records AED 900 net and AED 45 VAT, with AED 945 payable before payments. Stock rises by two chairs and the order has one left to receive and bill. Use **Run Matching** in **UAE Purchase Reconciliation** once the invoice is submitted.
 
 ### What cannot be sent yet
 
