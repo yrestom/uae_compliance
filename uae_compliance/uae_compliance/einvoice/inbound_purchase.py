@@ -310,6 +310,7 @@ def _find_receipts(doc, plan, receipts, current, issues):
 		for item, qty, available, indirect in _receipt_balance(pr):
 			for key, line in plan.lines.items():
 				row = line.row
+				open_qty = qty if plan.invoice or name in linked else available
 				if name in linked:
 					if item.uae_inbound_invoice_item != key:
 						continue
@@ -328,9 +329,16 @@ def _find_receipts(doc, plan, receipts, current, issues):
 						)
 				elif not _compatible(line, item) or not _same_party(doc, pr):
 					continue
+				elif plan.invoice and not line.po_item:
+					# Without an order, only the bill's own rows and the selected balance count.
+					if item.purchase_invoice_item == line.invoice_item.name:
+						line.receipt_refs.add(item.name)
+					elif item.name not in line.receipt_refs:
+						if item.name != row.existing_receipt_item:
+							continue
+						open_qty = available
 				elif (
 					plan.invoice
-					and line.po_item
 					and item.name not in line.receipt_refs
 					and item.purchase_invoice_item != line.invoice_item.name
 				):
@@ -363,7 +371,7 @@ def _find_receipts(doc, plan, receipts, current, issues):
 					and (not line.po_item or available == 0)
 				):
 					continue
-				possible[key].append((pr, item, qty if plan.invoice or name in linked else available))
+				possible[key].append((pr, item, open_qty))
 	returned = {}
 	if plan.invoice and plan.invoice.docstatus == 1 and not plan.invoice.update_stock:
 		returned = returned_stock(plan.invoice, lock=current is not None)

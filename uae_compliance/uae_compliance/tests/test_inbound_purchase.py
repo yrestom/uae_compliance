@@ -1,10 +1,16 @@
 import frappe
+from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_purchase_receipt
 from erpnext.buying.doctype.purchase_order import purchase_order
 from erpnext.stock.doctype.purchase_receipt import purchase_receipt
 from frappe.tests import IntegrationTestCase
 from frappe.utils import flt, getdate
 
-from uae_compliance.tests import get_uae_test_company, get_vat_accounts, make_item
+from uae_compliance.tests import (
+	create_submitted_purchase_invoice,
+	get_uae_test_company,
+	get_vat_accounts,
+	make_item,
+)
 from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import open_orders
 from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
 from uae_compliance.uae_compliance.einvoice.inbound import _log_document
@@ -294,18 +300,132 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assertEqual(pi.net_total, 0)
 		self.assertEqual(source.reload().status, "Completed")
 
-	def test_standalone_receipt_then_invoice(self):
+	def standalone_source(self):
 		source = make_source(order=False)
 		source.warehouse = frappe.db.get_value(
 			"Warehouse", {"company": source.company, "is_group": 0, "disabled": 0}
 		)
 		source.save()
+		return source
+
+	def standalone_bill(self, source, number):
+		bill = create_submitted_purchase_invoice(
+			[dict(item_code=source.items[0].item_code, qty=2, rate=450, warehouse=source.warehouse)],
+			taxes=[(get_vat_accounts(source.company)[1], 5, "Add")],
+			supplier=source.supplier,
+			company=source.company,
+			bill_no=number,
+			bill_date=DATE,
+			posting_date=DATE,
+		).reload()
+		self.assertEqual((bill.update_stock, bill.outstanding_amount), (0, 945))
+		return bill
+
+	def standalone_receipt(self, source, qty=2):
 		pr = draft(source, PR)
 		pr.uae_inbound_invoice = pr.items[0].uae_inbound_invoice_item = None
-		pr.insert().submit()
-		source.items[0].existing_receipt = pr.name
-		source.items[0].existing_receipt_item = pr.items[0].name
-		source.save()
+		pr.items[0].qty = pr.items[0].received_qty = qty
+		return pr.insert().submit().reload()
+
+	def bill_receipt(self, receipt, number, qty):
+		bill = purchase_receipt.make_purchase_invoice(receipt.name)
+		bill.bill_no, bill.bill_date = number, DATE
+		bill.items[0].qty = bill.items[0].received_qty = qty
+		bill.insert().submit().reload()
+		self.assertEqual(bill.items[0].pr_detail, receipt.items[0].name)
+		return bill
+
+	def select_receipt(self, source, receipt, status, receipt_status, remaining):
+		source.items[0].existing_receipt = receipt.name
+		source.items[0].existing_receipt_item = receipt.items[0].name
+		source.save().reload()
+		self.assertEqual(
+			(source.status, source.receipt_status), (status, receipt_status), source.review_reason
+		)
+		plan = purchase_plan(source, get_transactions(source))
+		self.assertEqual(plan.lines[source.items[0].name].remaining, remaining)
+
+	def receive_and_cancel(self, source, bill, qty):
+		previous = source.receipt_status
+		receipt = draft(source, PR)
+		receipt.supplier_delivery_note = "DN-42"
+		receipt.insert().reload()
+		self.assertEqual(source.reload().receipt_status, "Draft")
+		self.assertEqual(receipt.items[0].qty, qty)
+		receipt.submit().reload()
+		self.assertEqual(
+			(receipt.items[0].purchase_invoice_item, receipt.items[0].qty), (bill.items[0].name, qty)
+		)
+		movements = frappe.get_all(
+			"Stock Ledger Entry", filters={"voucher_no": receipt.name, "is_cancelled": 0}, pluck="actual_qty"
+		)
+		self.assertEqual(movements, [qty])
+		self.assertEqual((source.reload().status, source.receipt_status), ("Completed", "Submitted"))
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		receipt.cancel().reload()
+		self.assertEqual((source.reload().status, source.receipt_status), ("In Progress", previous))
+		self.assertEqual(draft(source, PR).items[0].qty, qty)
+
+	def test_standalone_receipt_from_another_bill(self):
+		source = self.standalone_source()
+		earlier = self.standalone_bill(source, "INV-41")
+		receipt = make_purchase_receipt(earlier.name).insert().submit().reload()
+		self.assertEqual(receipt.items[0].purchase_invoice_item, earlier.items[0].name)
+		bill = self.standalone_bill(source, "INV-42")
+		self.select_receipt(source, receipt, "Needs Review", "Needs Review", 2)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		source.items[0].existing_receipt = source.items[0].existing_receipt_item = None
+		source.save().reload()
+		self.receive_and_cancel(source, bill, 2)
+		own = make_purchase_receipt(bill.name).insert().submit().reload()
+		self.select_receipt(source, own, "Completed", "Submitted", 0)
+
+	def test_standalone_receipt_billed_elsewhere(self):
+		source = self.standalone_source()
+		receipt = self.standalone_receipt(source)
+		bill = self.standalone_bill(source, "INV-42")
+		self.select_receipt(source, receipt, "Completed", "Submitted", 0)
+		earlier = self.bill_receipt(receipt, "INV-40", 1)
+		self.select_receipt(source, receipt, "In Progress", "Partial", 1)
+		self.receive_and_cancel(source, bill, 1)
+		earlier.cancel()
+		self.bill_receipt(receipt, "INV-41", 2)
+		self.select_receipt(source, receipt, "Needs Review", "Needs Review", 2)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+
+	def test_standalone_receipt_with_one_or_two_units_free(self):
+		source = self.standalone_source()
+		receipt = self.standalone_receipt(source, qty=3)
+		self.standalone_bill(source, "INV-42")
+		earlier = self.bill_receipt(receipt, "INV-40", 1)
+		self.select_receipt(source, receipt, "Completed", "Submitted", 0)
+		earlier.cancel()
+		self.bill_receipt(receipt, "INV-41", 2)
+		self.select_receipt(source, receipt, "In Progress", "Partial", 1)
+
+	def test_standalone_receipt_shared_by_two_bills(self):
+		source = self.standalone_source()
+		receipt = self.standalone_receipt(source, qty=3)
+		self.bill_receipt(receipt, "INV-41", 1)
+		self.select_receipt(source, receipt, "In Progress", "Submitted", 0)
+		bill = draft(source, PI).insert().submit().reload()
+		self.assertEqual((bill.items[0].pr_detail, bill.items[0].qty), (receipt.items[0].name, 2))
+		self.select_receipt(source, receipt, "Completed", "Submitted", 0)
+
+	def test_standalone_receipt_with_rows_from_two_bills(self):
+		source = self.standalone_source()
+		earlier = self.standalone_bill(source, "INV-41")
+		bill = self.standalone_bill(source, "INV-42")
+		receipt = make_purchase_receipt(bill.name)
+		receipt.items[0].received_qty = receipt.items[0].qty = 1
+		receipt = make_purchase_receipt(earlier.name, target_doc=receipt).insert().submit().reload()
+		self.assertEqual(source.reload().receipt_status, "Partial")
+		self.select_receipt(source, receipt, "In Progress", "Partial", 1)
+
+	def test_standalone_receipt_then_invoice(self):
+		source = self.standalone_source()
+		pr = self.standalone_receipt(source)
+		self.select_receipt(source, pr, "In Progress", "Submitted", 0)
 		pi = draft(source, PI)
 		self.assertEqual(pi.items[0].pr_detail, pr.items[0].name)
 		pi.insert().submit().reload()
