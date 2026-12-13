@@ -39,6 +39,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	OutgoingDocument,
 	StatusResult,
 	SubmitResult,
+	provider_operation,
 )
 from uae_compliance.uae_compliance.einvoice.asp_clients import omega_one_mapping as mapping
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
@@ -57,9 +58,11 @@ class OmegaOneASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
+	@provider_operation
 	def validate_credentials(self) -> None:
 		self._request("GET", "/ping")
 
+	@provider_operation
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		model = document.model
 		collection = CREDIT_NOTES if model.get("credit_note") else INVOICES
@@ -89,11 +92,13 @@ class OmegaOneASP(ASPClient):
 			raw_response=frappe.as_json(posted),
 		)
 
+	@provider_operation
 	def get_status(self, provider_reference: str) -> StatusResult:
 		body = self._request("GET", f"/{provider_reference}")
 		status, detail = mapping.map_status(body["data"])
 		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
 
+	@provider_operation
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The purchase invoices received in the last `inbound_days` days that are not logged yet. The
 		list has no lines, so each new one is fetched for their number."""
@@ -115,6 +120,7 @@ class OmegaOneASP(ASPClient):
 
 		return documents
 
+	@provider_operation
 	def register_webhook(self, url: str) -> tuple[str, str]:
 		"""Make Omega One call `url`. The signing secret is only shown when it is made, so a webhook we
 		already have for the address gets a new one instead of a second webhook being added."""
@@ -126,6 +132,7 @@ class OmegaOneASP(ASPClient):
 		else:
 			saved = self._request("POST", "/webhooks", json={"name": "UAE Compliance", **webhook})["data"]
 
+		self._credentials.add(saved["signingSecret"])
 		return saved["signingSecret"], self._test_webhook(saved["id"])
 
 	def _test_webhook(self, webhook_id: int) -> str:
@@ -133,10 +140,11 @@ class OmegaOneASP(ASPClient):
 		was already changed at Omega One, so the caller must still get it to keep it."""
 		try:
 			tested = self._request("POST", f"/webhooks/{webhook_id}/test")["data"]
-		except Exception as e:
-			return _("the test call could not be made ({0})").format(str(e)[:200])
-
-		return f"{tested.get('result')}: {tested.get('message') or ''}".strip()
+			return self._redact(f"{tested.get('result')}: {tested.get('message') or ''}".strip())
+		except (ServiceProviderError, ProviderRejectedError) as error:
+			return _("the test call could not be made ({0})").format(self._redact(str(error))[:200])
+		except Exception:
+			return _("the test call could not be made. Check the webhook address.")
 
 	# ------------------------------------------------------------------ making documents
 
@@ -262,8 +270,10 @@ class OmegaOneASP(ASPClient):
 			response = requests.request(method, url, headers=headers, timeout=self.timeout, **kwargs)
 		except requests.Timeout as e:
 			raise GatewayTimeoutError(_("Omega One did not answer in time")) from e
-		except requests.ConnectionError as e:
-			raise ServiceProviderError(_("Could not reach Omega One: {0}").format(str(e)[:200])) from e
+		except requests.RequestException as e:
+			raise ServiceProviderError(
+				_("Could not reach Omega One. Check the endpoint and connection.")
+			) from e
 
 		return self._body(response)
 

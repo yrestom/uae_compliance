@@ -19,7 +19,9 @@ from frappe import _
 from frappe.utils import cint, get_url
 from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
+from uae_compliance.exceptions import ServiceProviderError
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_FAILED, STATUS_GENERATED, STATUS_INVALID
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.registry import get_client
 
 SETTING = "UAE E-Invoice Company Setting"
@@ -179,12 +181,16 @@ def register_webhook(setting: str) -> str:
 	frappe.db.commit()  # nosemgrep
 	try:
 		tested = client.verify_webhook()
-	except Exception as e:
-		frappe.throw(
-			_(
-				"The webhook was made and its secret is kept, but Tronstride could not verify the address: {0}"
-			).format(str(e)),
-			title=_("Webhook Not Verified"),
-		)
+	except (ServiceProviderError, ProviderRejectedError) as error:
+		reason = str(error)
+	except Exception:
+		reason = _("Check the webhook address and try again.")
+	else:
+		return _("Webhook registered. Tronstride's test call got {0}").format(tested)
 
-	return _("Webhook registered. Tronstride's test call got {0}").format(tested)
+	frappe.throw(
+		_(
+			"The webhook was made and its secret is kept, but Tronstride could not verify the address: {0}"
+		).format(reason),
+		title=_("Webhook Not Verified"),
+	)

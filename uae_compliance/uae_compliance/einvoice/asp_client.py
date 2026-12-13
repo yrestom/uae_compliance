@@ -6,8 +6,16 @@ everything provider specific lives in an adapter: the app builds and validates t
 and talks to a provider only through this interface, with statuses normalized to
 uae_compliance.constants.einvoice."""
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from functools import wraps
+
+import frappe
+from frappe import _
+
+from uae_compliance.exceptions import ServiceProviderError
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 
 
 @dataclass
@@ -62,6 +70,32 @@ class InboundDocument:
 	model: dict | None = None
 
 
+def provider_operation(method):
+	"""Keep request frames out of user and worker tracebacks. A refusal can also arrive as data."""
+
+	@wraps(method)
+	def call(self, *args, **kwargs):
+		try:
+			result = method(self, *args, **kwargs)
+			if isinstance(result, SubmitResult | StatusResult):
+				result.detail = self._redact(result.detail)
+				result.raw_response = self._redact(result.raw_response, encoded=True)
+			return result
+		except (ServiceProviderError, ProviderRejectedError) as error:
+			failure = type(error)(self._redact(str(error)))
+		except Exception:
+			failure = frappe.ValidationError(
+				_("Unexpected response from {0} for {1}. Check the provider settings and try again.").format(
+					self.name, self.config.company
+				)
+			)
+
+		# Raising inside the handler would chain the original exception and its request data.
+		raise failure
+
+	return call
+
+
 class ASPClient(ABC):
 	"""Raise ServiceProviderError (or a subclass) for a failure worth retrying, such as a timeout or
 	a rate limit, and ProviderRejectedError when the provider refuses the document for good."""
@@ -72,6 +106,8 @@ class ASPClient(ABC):
 	required_settings: tuple[str, ...] = ()
 
 	def __init__(self, config: ProviderConfig):
+		# An operation can use both a cached token and its replacement.
+		self._credentials = {config.client_secret}
 		self.config = config
 
 	@abstractmethod
@@ -97,3 +133,21 @@ class ASPClient(ABC):
 		"""Have the provider call `url` when a document changes. Returns the secret its calls are signed
 		with, and the result of the provider's own test call. Not every provider has webhooks."""
 		raise NotImplementedError
+
+	def _redact(self, text: str, *, encoded: bool = False) -> str:
+		"""Mask echoed credentials in diagnostics only. Leave the invoice and its reference intact."""
+		if not text:
+			return text
+		for value in sorted(filter(None, self._credentials), key=len, reverse=True):
+			if encoded:
+				value = json.dumps(value)[1:-1]
+			text = text.replace(value, "********")
+		return text
+
+	def _log_inbound_failure(self, reference: str, error: ServiceProviderError) -> None:
+		frappe.log_error(
+			title=_("{0} inbound invoice failed: {1}").format(self.name, self._redact(str(reference))),
+			message=_("Could not fetch the invoice for {0}. The next fetch will retry it. {1}").format(
+				self.config.company, self._redact(str(error))
+			),
+		)

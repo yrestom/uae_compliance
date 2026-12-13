@@ -46,7 +46,7 @@ class TestRegistration(FrappeTestCase):
 				company="C",
 				environment="Sandbox",
 				endpoint_url="https://omega.example/api/v1",
-				client_secret="k",
+				client_secret="omega-test-key",
 			)
 		)
 		self.test_call = reply({"result": "ok", "message": "Answered 200"})
@@ -88,7 +88,9 @@ class TestRegistration(FrappeTestCase):
 			{
 				("GET", "/webhooks"): reply([]),
 				("POST", "/webhooks"): reply({"id": 5, "signingSecret": "whsec_new"}),
-				("POST", "/webhooks/5/test"): reply(status=503, error={"message": "down"}),
+				("POST", "/webhooks/5/test"): reply(
+					status=400, error={"message": "Failed with omega-test-key whsec_new"}
+				),
 			}
 		)
 		with patch(REQUEST, fake):
@@ -96,6 +98,7 @@ class TestRegistration(FrappeTestCase):
 
 		self.assertEqual(secret, "whsec_new")
 		self.assertIn("could not be made", tested)
+		self.assertNotRegex(tested, "omega-test-key|whsec_new")
 
 	def test_a_host_omega_has_not_opened_says_so(self):
 		fake = FakeOmega(

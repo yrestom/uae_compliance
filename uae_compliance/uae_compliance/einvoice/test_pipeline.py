@@ -676,14 +676,35 @@ class TestSendingAndPolling(PipelineTestCase):
 		self.assertFalse(log.provider_reference)
 		self.assertRaises(frappe.ValidationError, pipeline.retry_log, log.name)
 
+	def test_unexpected_submission_failure_is_safe_and_retried(self):
+		doc, _enqueue = self.submit()
+		log = self.log_of(doc)
+		with (
+			patch(
+				"uae_compliance.uae_compliance.einvoice.asp_clients.mock.MockASP.submit",
+				side_effect=RuntimeError("private-value"),
+			),
+			patch("frappe.log_error") as logged,
+		):
+			pipeline.submit_log(log.name)
+
+		log.reload()
+		self.assertEqual(log.status, "Generated")
+		self.assertTrue(log.next_attempt_on)
+		self.assertTrue(log.errors)
+		self.assertTrue(logged.call_args.kwargs["message"])
+		self.assertNotIn("private-value", log.errors + str(logged.call_args))
+
 	def test_changed_provider_settings_do_not_strand_a_sent_log(self):
 		doc, _enqueue = self.submit()
 		log = self.settle(self.log_of(doc), polls=0)
 		frappe.db.set_value("UAE E-Invoice Log", log.name, "environment", "Production")
 
-		with patch("frappe.log_error"):
+		with patch("frappe.log_error") as logged:
 			pipeline.poll_log(log.name)
 
+		self.assertIn(log.name, logged.call_args.kwargs["title"])
+		self.assertIn(self.company, logged.call_args.kwargs["message"])
 		self.assertEqual(frappe.db.get_value("UAE E-Invoice Log", log.name, "status"), "Submitted")
 
 	def test_a_send_refused_for_changed_settings_leaves_the_invoice_cancellable(self):
@@ -769,6 +790,8 @@ class TestScheduler(PipelineTestCase):
 
 		frappe.db.rollback.assert_called_once()
 		self.assertIn(log.name, str(log_error.call_args))
+		self.assertTrue(log_error.call_args.kwargs["message"])
+		self.assertNotIn("boom", str(log_error.call_args))
 
 
 class TestCancellation(PipelineTestCase):

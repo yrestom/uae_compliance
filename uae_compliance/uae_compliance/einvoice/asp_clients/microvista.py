@@ -44,6 +44,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	OutgoingDocument,
 	StatusResult,
 	SubmitResult,
+	provider_operation,
 )
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.registry import register_provider
@@ -114,8 +115,8 @@ class MicrovistaASP(ASPClient):
 		token = (body.get("data") or {}).get("access_token") if isinstance(body.get("data"), dict) else None
 		if not body.get("success") or not token:
 			raise ServiceProviderError(
-				_("Microvista refused the credentials: {0}").format(
-					body.get("message") or response.status_code
+				_("Microvista refused the credentials (HTTP {0}). Check UAE Compliance Settings.").format(
+					response.status_code
 				)
 			)
 
@@ -130,6 +131,7 @@ class MicrovistaASP(ASPClient):
 			"Content-Type": "application/json",
 		}
 		if token:
+			self._credentials.update((self.config.client_id, token))
 			headers["Authorization"] = f"Bearer {token}"
 
 		return headers
@@ -142,8 +144,10 @@ class MicrovistaASP(ASPClient):
 			response = requests.post(self._url(path), headers=headers, timeout=self.timeout, **kwargs)
 		except requests.Timeout as e:
 			raise GatewayTimeoutError(_("Microvista did not answer in time")) from e
-		except requests.ConnectionError as e:
-			raise ServiceProviderError(_("Could not reach Microvista: {0}").format(str(e)[:200])) from e
+		except requests.RequestException as e:
+			raise ServiceProviderError(
+				_("Could not reach Microvista. Check the endpoint and connection.")
+			) from e
 
 		if response.status_code == 429:
 			raise ServiceProviderLimitExceededError(_("Microvista is rate limiting this account"))
@@ -198,16 +202,18 @@ class MicrovistaASP(ASPClient):
 		data = body.get("data")
 		if body.get("success") is False or not isinstance(data, dict):
 			raise ServiceProviderError(
-				_("Microvista could not give the list: {0}").format(body.get("message"))
+				_("Microvista could not give the invoice list. Check the account and try again.")
 			)
 
 		return data.get("paginationData") or []
 
 	# ------------------------------------------------------------------ the interface
 
+	@provider_operation
 	def validate_credentials(self) -> None:
 		self._token(refresh=True)
 
+	@provider_operation
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Send the invoice. Microvista identifies an invoice by its number and has no idempotency key,
 		so a number that already exists is looked up instead of being treated as a failure: that is
@@ -277,12 +283,13 @@ class MicrovistaASP(ASPClient):
 			).format(document.number, issued)
 		)
 
+	@provider_operation
 	def get_status(self, provider_reference: str) -> StatusResult:
 		body = self._call("get-invoice-status", params={"invoiceId": provider_reference}, json={})
 		data = body.get("data")
 		if not body.get("success") or not isinstance(data, dict):
 			raise ServiceProviderError(
-				_("Microvista could not give the status: {0}").format(body.get("message"))
+				_("Microvista could not give the invoice status. Check the provider reference.")
 			)
 
 		status, detail = map_status(
@@ -305,6 +312,7 @@ class MicrovistaASP(ASPClient):
 			if isinstance(error, dict)
 		]
 
+	@provider_operation
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched
 		by id for its currency and number of lines."""
@@ -334,9 +342,9 @@ class MicrovistaASP(ASPClient):
 					model = self._inbound_model(row)
 				except ServiceProviderLimitExceededError:
 					raise
-				except ServiceProviderError:
+				except ServiceProviderError as error:
 					# Left unlogged, so the next fetch tries it again; the others are still received.
-					frappe.log_error(title=f"Microvista inbound invoice failed: {reference}")
+					self._log_inbound_failure(reference, error)
 					continue
 
 				documents.append(InboundDocument(provider_reference=reference, model=model))
@@ -357,9 +365,7 @@ class MicrovistaASP(ASPClient):
 		if body.get("success") is False or not invoice:
 			# Not logged, so that the next fetch tries again instead of keeping a partial record.
 			raise ServiceProviderError(
-				_("Microvista could not give invoice {0}: {1}").format(
-					row["invoiceMasterId"], body.get("message")
-				)
+				_("Microvista could not give invoice {0}.").format(row["invoiceMasterId"])
 			)
 
 		lines = detail.get("Items") or detail.get("items") or []

@@ -33,6 +33,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	OutgoingDocument,
 	StatusResult,
 	SubmitResult,
+	provider_operation,
 )
 from uae_compliance.uae_compliance.einvoice.asp_clients import tronstride_mapping as mapping
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
@@ -58,9 +59,11 @@ class TronstrideASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
+	@provider_operation
 	def validate_credentials(self) -> None:
 		self._request("GET", f"/companies/{self.company_id}")
 
+	@provider_operation
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Tronstride has no idempotency key: the document number does that job."""
 		model = document.model
@@ -87,11 +90,13 @@ class TronstrideASP(ASPClient):
 		)
 		return self._result(entry_id, submitted)
 
+	@provider_operation
 	def get_status(self, provider_reference: str) -> StatusResult:
 		entry = self._request("GET", f"/eInvoiceEntry/{provider_reference}")
 		status, detail = mapping.map_status(entry)
 		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(entry))
 
+	@provider_operation
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The entries received in the last `inbound_days` days that are not logged yet, each with the
 		document as received."""
@@ -111,6 +116,7 @@ class TronstrideASP(ASPClient):
 
 		return documents
 
+	@provider_operation
 	def register_webhook(self, url: str) -> tuple[str, str]:
 		"""Make the subscription Tronstride is to call `url` through, or, when there already is one for
 		the address, give it a new secret: the secret is only shown when it is made. Returns the secret.
@@ -143,8 +149,10 @@ class TronstrideASP(ASPClient):
 
 		self.webhook_id = made["id"]
 		self.webhook_active = made.get("status") == "ACTIVE"
+		self._credentials.add(made["secret"])
 		return made["secret"], ""
 
+	@provider_operation
 	def verify_webhook(self) -> str:
 		"""Activate the subscription made by register_webhook, once its secret is kept, and have Tronstride
 		call it as a test. Returns what the test call got, as text."""
@@ -152,7 +160,7 @@ class TronstrideASP(ASPClient):
 			self._request("POST", f"/webhookSubscriptions/{self.webhook_id}/verify")
 
 		tested = self._request("POST", f"/webhookSubscriptions/{self.webhook_id}/test")
-		return _("HTTP {0}").format(tested.get("httpStatus") or 200)
+		return self._redact(_("HTTP {0}").format(tested.get("httpStatus") or 200))
 
 	def _subscription(self) -> dict | None:
 		body = self._request("GET", "/webhookSubscriptions", params={"companyId": self.company_id})
@@ -269,8 +277,10 @@ class TronstrideASP(ASPClient):
 			return requests.request(method, url, headers=headers, timeout=self.timeout, **kwargs)
 		except requests.Timeout as e:
 			raise GatewayTimeoutError(_("Tronstride did not answer in time")) from e
-		except requests.ConnectionError as e:
-			raise ServiceProviderError(_("Could not reach Tronstride: {0}").format(str(e)[:200])) from e
+		except requests.RequestException as e:
+			raise ServiceProviderError(
+				_("Could not reach Tronstride. Check the endpoint and connection.")
+			) from e
 
 	@staticmethod
 	def _check(response) -> None:

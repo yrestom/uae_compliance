@@ -259,6 +259,16 @@ class TestRegistration(FrappeTestCase):
 		self.assertIn("HTTP 200", message)
 		self.assertIn("ROW", client.register_webhook.call_args.args[0])
 
+	def test_an_unexpected_verification_error_is_not_shown_to_the_user(self):
+		def fail():
+			raise RuntimeError("whsec_new")
+
+		with self.assertRaisesRegex(frappe.ValidationError, "secret is kept") as caught:
+			self.run_registration(verify=fail)
+
+		self.assertNotIn("whsec_new", str(caught.exception))
+		self.assertIsNone(caught.exception.__context__)
+
 	def test_a_failed_verification_says_the_secret_is_kept(self):
 		def refuse():
 			raise ProviderRejectedError("endpoint.returned.405")

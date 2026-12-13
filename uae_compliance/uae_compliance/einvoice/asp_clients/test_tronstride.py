@@ -449,11 +449,19 @@ class TestTronstride(EInvoiceTestCase):
 		self.assertEqual(fake.paths(), ["POST /webhookSubscriptions/5/test"])
 
 	def test_a_failed_verification_carries_tronstrides_reason(self):
-		self.provider.webhook_id, self.provider.webhook_active = 5, False
-		body = {"success": False, "errorKey": "endpoint.returned.405", "httpStatus": 405}
-		with patch(REQUEST, return_value=reply(body)):
-			with self.assertRaisesRegex(ProviderRejectedError, "endpoint.returned.405"):
+		body = {"success": False, "errorKey": "endpoint.returned.405", "details": "company 20 key whsec_new"}
+		answers = [
+			reply({"subscriptions": [], "success": True}),
+			reply({**self.subscription(), "secret": "whsec_new", "success": True}),
+			reply(body),
+		]
+		with patch(REQUEST, side_effect=answers):
+			self.provider.register_webhook(self.URL)
+			with self.assertRaisesRegex(ProviderRejectedError, "endpoint.returned.405") as caught:
 				self.provider.verify_webhook()
+
+		self.assertIn("company 20", str(caught.exception))
+		self.assertNotRegex(str(caught.exception), "key|whsec_new")
 
 	# ---------------------------------------------------------------- inbound
 

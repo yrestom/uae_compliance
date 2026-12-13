@@ -359,11 +359,21 @@ def _apply_result(log, status: str, detail: str | None) -> None:
 		)
 
 
-def _handle_transient_failure(log, error: Exception) -> None:
-	if not isinstance(error, ServiceProviderError):
-		frappe.log_error(title=f"E-invoice submission failed: {log.name}")
+def _failure_message(error: Exception) -> str:
+	# The adapters provide safe reasons for known failures. Other exceptions can include request data.
+	if isinstance(error, ServiceProviderError | ProviderRejectedError):
+		return str(error)
+	return _("Unexpected error. Check UAE Compliance Settings and try again.")
 
-	log.errors = str(error)
+
+def _handle_transient_failure(log, error: Exception) -> None:
+	log.errors = _failure_message(error)
+	if not isinstance(error, ServiceProviderError):
+		frappe.log_error(
+			title=_("E-invoice submission failed: {0}").format(log.name),
+			message=_("Could not submit to {0} for {1}. {2}").format(log.provider, log.company, log.errors),
+		)
+
 	if cint(log.attempts) >= _retry_limit():
 		_set_status(log, STATUS_FAILED, _("Gave up after {0} attempts").format(log.attempts))
 		log.next_attempt_on = None
@@ -384,9 +394,14 @@ def poll_log(log: str) -> None:
 
 	try:
 		result = _client_for(log).get_status(log.provider_reference)
-	except Exception:
+	except Exception as error:
 		# A failed check is not a failed invoice: try again at the next poll, after the others.
-		frappe.log_error(title=f"E-invoice status check failed: {log.name}")
+		frappe.log_error(
+			title=_("E-invoice status check failed: {0}").format(log.name),
+			message=_("The next poll will check {0} again for {1}. {2}").format(
+				log.provider, log.company, _failure_message(error)
+			),
+		)
 		frappe.db.set_value(LOG, name, "last_attempt_on", now_datetime())
 		return
 
@@ -468,6 +483,9 @@ def _run(function, name: str) -> None:
 	try:
 		function(name)
 		frappe.db.commit()  # nosemgrep
-	except Exception:
+	except Exception as error:
 		frappe.db.rollback()
-		frappe.log_error(title=f"E-invoice job failed: {name}")
+		frappe.log_error(
+			title=_("E-invoice job failed: {0}").format(name),
+			message=_("The job will run again on schedule. {0}").format(_failure_message(error)),
+		)

@@ -114,11 +114,13 @@ class TestMicrovista(EInvoiceTestCase):
 			"success": False,
 			"statusCode": 3,
 			"message": "Validation failed",
-			"data": [{"message": "Buyer TRN is invalid"}],
+			"data": [{"message": "Buyer TRN is invalid: api-secret secret-key tok-1"}],
 		}
 		with patch(POST, side_effect=[reply(TOKEN), reply(failed)]):
-			with self.assertRaisesRegex(ProviderRejectedError, "Buyer TRN is invalid"):
+			with self.assertRaisesRegex(ProviderRejectedError, "Buyer TRN is invalid") as caught:
 				self.provider.submit(self.document(), "key")
+
+		self.assertNotRegex(str(caught.exception), "api-secret|secret-key|tok-1")
 
 	def test_a_bad_request_is_a_rejection(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"status": 400, "message": "Nope"})]):
@@ -228,6 +230,21 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(result.status, STATUS_REJECTED)
 		self.assertEqual(result.detail, "ibr-001-ae: Something wrong")
 
+	def test_a_rejection_keeps_the_rule_without_exposing_either_token(self):
+		echo = "api-secret secret-key tok-1 tok-2"
+		status = {"success": True, "data": {"invoicestatuscode": 3, "invoicestatus": "Failed " + echo}}
+		errors = {"data": [{"errorId": "BR-1", "errorText": "Missing VAT " + echo}]}
+		renewed = {"success": True, "data": {"access_token": "tok-2"}}
+		with patch(
+			POST, side_effect=[reply(TOKEN), reply(status), reply({}, 401), reply(renewed), reply(errors)]
+		):
+			result = self.provider.get_status("inv-1")
+
+		self.assertEqual(result.status, STATUS_REJECTED)
+		self.assertIn("BR-1: Missing VAT", result.detail)
+		self.assertEqual(json.loads(result.raw_response)["data"]["invoicestatuscode"], 3)
+		self.assertNotRegex(result.detail + result.raw_response, "api-secret|secret-key|tok-1|tok-2")
+
 	def test_an_unusable_status_answer_is_transient(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"success": False, "message": "x"})]):
 			self.assertRaises(ServiceProviderError, self.provider.get_status, "inv-1")
@@ -278,10 +295,12 @@ class TestMicrovista(EInvoiceTestCase):
 		detail = {"success": True, "data": {"Invoice": {"invoiceCurrencyCode": "AED"}, "Items": [{}]}}
 		with (
 			patch(POST, side_effect=[reply(TOKEN), reply(listing), reply({"success": False}), reply(detail)]),
-			patch("frappe.log_error"),
+			patch("frappe.log_error") as logged,
 		):
 			documents = self.provider.fetch_inbound(set())
 
+		self.assertIn("bad", logged.call_args.kwargs["title"])
+		self.assertIn(self.company, logged.call_args.kwargs["message"])
 		self.assertEqual([d.provider_reference for d in documents], ["ok"])
 
 	def test_a_bare_scheme_is_not_taken_for_a_tin(self):
@@ -291,9 +310,27 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(_tin(None), "")
 		self.assertEqual(_tin("0235:1005018055"), "1005018055")
 
+	def test_a_rate_limit_stops_the_fetch(self):
+		listing = {"data": {"paginationData": [{"invoiceMasterId": "R1"}, {"invoiceMasterId": "R2"}]}}
+		with patch(POST, side_effect=[reply(TOKEN), reply(listing), reply({}, 429)]):
+			self.assertRaises(ServiceProviderLimitExceededError, self.provider.fetch_inbound)
+
 	def test_a_failed_listing_is_an_error_not_an_empty_page(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"success": False, "message": "busy"})]):
 			self.assertRaises(ServiceProviderError, self.provider.fetch_inbound, set())
+
+	def test_a_failed_fetch_does_not_pass_request_frames_to_the_worker(self):
+		with patch.dict(frappe.conf, developer_mode=1), patch(POST, return_value=reply({}, 503)):
+			try:
+				self.provider.fetch_inbound()
+			except ServiceProviderError as error:
+				self.assertIn("HTTP 503", str(error))
+				self.assertIsNone(error.__context__)
+				trace = frappe.get_traceback(with_context=True)
+			else:
+				self.fail("The worker must report a failed fetch")
+
+		self.assertNotRegex(trace, "api-secret|secret-key")
 
 	def test_a_failed_lookup_of_a_duplicate_is_retryable_not_a_rejection(self):
 		duplicate = {"success": False, "statusCode": 3, "data": ["Invoice number already exists"]}

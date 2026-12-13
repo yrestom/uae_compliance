@@ -50,6 +50,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	OutgoingDocument,
 	StatusResult,
 	SubmitResult,
+	provider_operation,
 )
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.registry import register_provider
@@ -120,16 +121,19 @@ class ClearTaxASP(ASPClient):
 		token = body.get("access_token") or body.get("access-token")
 		if response.status_code != 200 or not token:
 			errors = body.get("errors") or []
-			detail = "; ".join(
-				f"{e.get('error_code')}: {e.get('error_message')}" for e in errors if isinstance(e, dict)
+			codes = ", ".join(
+				str(e["error_code"]) for e in errors if isinstance(e, dict) and e.get("error_code")
 			)
 			raise ServiceProviderError(
-				_("ClearTax refused the credentials: {0}").format(detail or response.status_code)
+				_("ClearTax refused the credentials (HTTP {0}). Check UAE Compliance Settings. {1}").format(
+					response.status_code, codes
+				)
 			)
 
 		return token
 
 	def _headers(self, token: str) -> dict:
+		self._credentials.add(token)
 		headers = {
 			"x-cleartax-auth-token": token,
 			"x-clear-tin": self.taxpayer_tin,
@@ -150,8 +154,10 @@ class ClearTaxASP(ASPClient):
 			response = requests.request(method, self._url(path), timeout=self.timeout, **kwargs)
 		except requests.Timeout as e:
 			raise GatewayTimeoutError(_("ClearTax did not answer in time")) from e
-		except requests.ConnectionError as e:
-			raise ServiceProviderError(_("Could not reach ClearTax: {0}").format(str(e)[:200])) from e
+		except requests.RequestException as e:
+			raise ServiceProviderError(
+				_("Could not reach ClearTax. Check the endpoint and connection.")
+			) from e
 
 		if response.status_code == 429:
 			raise ServiceProviderLimitExceededError(_("ClearTax is rate limiting this account"))
@@ -218,10 +224,12 @@ class ClearTaxASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
+	@provider_operation
 	def validate_credentials(self) -> None:
 		with filelock(f"cleartax_token_{self._account()}", timeout=30):
 			frappe.cache().set_value(self._token_key(), self._create_token())
 
+	@provider_operation
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Send the invoice. ClearTax identifies a document by its number and has no idempotency key,
 		so a number that was sent before is looked up instead of being treated as a failure: that is
@@ -333,6 +341,7 @@ class ClearTaxASP(ASPClient):
 
 		return rows
 
+	@provider_operation
 	def get_status(self, provider_reference: str) -> StatusResult:
 		response = self._call(
 			"GET", f"/einvoice/v1/documents/{provider_reference}/status", params={"einvoice-type": "SALES"}
@@ -348,6 +357,7 @@ class ClearTaxASP(ASPClient):
 		status, detail = map_status(body["Status"], body.get("ReportingDetails"), body.get("ErrorDetails"))
 		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
 
+	@provider_operation
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched by
 		its number for the lines and the seller's details. Only a validated document is received."""
@@ -364,9 +374,9 @@ class ClearTaxASP(ASPClient):
 				model = self._inbound_model(row)
 			except ServiceProviderLimitExceededError:
 				raise
-			except ServiceProviderError:
+			except ServiceProviderError as error:
 				# Left unlogged, so the next fetch tries it again; the others are still received.
-				frappe.log_error(title=f"ClearTax inbound invoice failed: {reference}")
+				self._log_inbound_failure(reference, error)
 				continue
 
 			documents.append(InboundDocument(provider_reference=reference, model=model))

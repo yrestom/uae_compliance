@@ -214,6 +214,15 @@ class TestClearTax(EInvoiceTestCase):
 			with self.assertRaisesRegex(ProviderRejectedError, r"ibr-co-16.*LegalMonetaryTotal"):
 				self.provider.submit(self.document(), "key")
 
+	def test_a_rule_failure_does_not_expose_the_renewed_token(self):
+		frappe.cache().set_value(self.provider._token_key(), "tok-old")
+		body = failed("BR-1", "Missing VAT: secret tok-old tok-new")
+		with patch(REQUEST, side_effect=[reply({}, 401), reply({"access_token": "tok-new"}), reply(body)]):
+			with self.assertRaisesRegex(ProviderRejectedError, "BR-1: Missing VAT") as caught:
+				self.provider.submit(self.document(), "key")
+
+		self.assertNotRegex(str(caught.exception), "secret|tok-old|tok-new")
+
 	def test_a_document_that_cannot_be_read_is_a_rejection(self):
 		frappe.cache().set_value(self.provider._token_key(), "tok")
 		body = {
