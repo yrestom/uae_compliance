@@ -362,7 +362,11 @@ def _find_receipts(doc, plan, receipts, current, issues):
 							)
 						)
 						continue
-				elif not plan.invoice and not row.existing_receipt and (not line.po_item or available == 0):
+				elif (
+					not plan.invoice
+					and item.name != row.existing_receipt_item
+					and (not line.po_item or available == 0)
+				):
 					continue
 				possible[key].append((pr, item, qty if plan.invoice or name in linked else available))
 	used = set()
@@ -370,10 +374,17 @@ def _find_receipts(doc, plan, receipts, current, issues):
 	for key, line in plan.lines.items():
 		row = line.row
 		candidates = possible[key]
-		# One invoice can fully bill several order receipts. A manual selection
-		# resolves ambiguous rows only, without hiding these allocations.
-		if flt(sum(fifo[key].values()) - line.qty, 6) <= 0:
-			line.receipt_refs.update(fifo[key])
+		# Keep known allocations even when one receipt was selected manually.
+		if plan.invoice:
+			if flt(sum(fifo[key].values()) - line.qty, 6) <= 0:
+				line.receipt_refs.update(fifo[key])
+		elif (
+			line.po_item
+			and all(pr.docstatus == 1 and qty and qty > 0 for pr, _, qty in candidates)
+			and not flt(sum(qty for _, _, qty in candidates) - line.qty, 6)
+		):
+			# Every open balance is needed to invoice this order line in full.
+			line.receipt_refs.update(item.name for _, item, _ in candidates)
 		if row.existing_receipt:
 			selection = (row.existing_receipt, row.existing_receipt_item)
 			if not any((p.name, item.name) == selection for p, item, _ in candidates):

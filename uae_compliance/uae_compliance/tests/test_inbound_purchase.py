@@ -345,6 +345,40 @@ class TestInboundPurchase(IntegrationTestCase):
 		pi.insert().submit()
 		self.assert_posted(source, pi.reload())
 
+	def test_unbilled_order_receipts_before_fetch(self):
+		receipts = []
+
+		def receive_both(po, document):
+			for _ in range(2):
+				pr = purchase_order.make_purchase_receipt(po.name)
+				pr.items[0].received_qty = pr.items[0].qty = 1
+				pr.insert().submit().reload()
+				self.assertEqual(pr.items[0].billed_amt, 0)
+				receipts.append(pr)
+
+		source = make_source(before_fetch=receive_both)
+		self.assertEqual(
+			(source.receipt_status, source.invoice_status), ("Submitted", "Ready"), source.review_reason
+		)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		source.items[0].existing_receipt = receipts[0].name
+		source.items[0].existing_receipt_item = receipts[0].items[0].name
+		source.save().reload()
+		self.assertEqual(source.receipt_status, "Submitted", source.review_reason)
+		self.assertRaises(frappe.ValidationError, draft, source, PR)
+		third = purchase_order.make_purchase_receipt(source.purchase_order)
+		self.assertEqual(third.items[0].qty, 1)
+		third.uae_inbound_invoice = source.name
+		third.items[0].uae_inbound_invoice_item = source.items[0].name
+		self.assertRaisesRegex(frappe.ValidationError, "Only 0", third.insert)
+
+		pi = draft(source, PI)
+		self.assertEqual(pi.bill_no, "INV-42")
+		self.assertEqual({r.pr_detail for r in pi.items}, {pr.items[0].name for pr in receipts})
+		self.assertEqual({r.po_detail for r in pi.items}, {source.items[0].purchase_order_item})
+		pi.insert().submit().reload()
+		self.assert_posted(source, pi)
+
 	def test_order_billing_exhausted_external_receipt(self):
 		source = make_source(qty=1)
 		pr = purchase_order.make_purchase_receipt(source.purchase_order)
