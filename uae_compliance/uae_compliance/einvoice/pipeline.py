@@ -306,6 +306,8 @@ def submit_log(log: str) -> None:
 		client = _client_for(log)
 		# Only a call that can reach the provider makes the outcome uncertain; a settings problem
 		# found before it leaves the invoice as unsent as it was.
+		# Manual Retry resets attempts, but a previous send can still be awaiting its answer.
+		retrying = bool(log.last_attempt_on)
 		log.last_attempt_on = now_datetime()
 		result = client.submit(
 			OutgoingDocument(
@@ -313,7 +315,7 @@ def submit_log(log: str) -> None:
 				uuid=log.uuid,
 				xml=log.xml.encode(),
 				model=json.loads(log.payload) if log.payload else {},
-				metadata={"company": log.company},
+				metadata={"company": log.company, "retrying": retrying},
 			),
 			log.idempotency_key,
 		)
