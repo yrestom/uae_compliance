@@ -55,6 +55,8 @@ Providers are adapters of `ASPClient` registered with `@register_provider`, list
 
 **ClearTax** takes the invoice as a PINT AE JSON document (Base64, camelCase) built from the model by `asp_clients/cleartax.to_payload`; it fills in the fixed parts and checks the PINT AE rules. A rule failure is usually answered at once (the send is a rejection with the rule IDs); a failure on the Peppol network arrives later in the status. Status: delivered and accepted by the FTA -> Cleared; delivered, report not yet accepted -> Delivered; failed -> Rejected with the rule or network errors; anything else -> Submitted. The token never expires, is shared through the cache, and is renewed under a lock only after the API refuses it, because a new token revokes the old. A number can be sent once on the account tested (probably an account setting): an answer of `300118` is the look up of the document ClearTax holds (by its issue date), and a number whose document failed is still blocked. Inbound documents are listed per week and fetched by number; this has not been tried against a real received document.
 
+**ClearTax advances (draft).** The adapter sends a nonzero advance in the invoice currency as `legalMonetaryTotal.prepaidAmount` with `value` and `currencyID`. Confirm this field against the ClearTax UAE schema or a delivered UAE invoice with an advance before release. Local tests verify the outgoing amounts only.
+
 To add a provider: subclass `ASPClient`, implement `submit`, `get_status`, `fetch_inbound` and `validate_credentials`, register it, and add it to `_load_adapters`. No schema changes are needed.
 
 ## Inbound (`einvoice/inbound.py`)
