@@ -22,6 +22,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	CUSTOMIZATION_ID,
 	EMIRATE_SUBDIVISIONS,
 	ENDPOINT_BUYER_NOT_ON_NETWORK,
+	ENDPOINT_DEEMED_SUPPLY,
 	ENDPOINT_EXPORT,
 	ENDPOINT_SCHEME,
 	FLAG_AGENT_BILLING,
@@ -664,6 +665,10 @@ class PintAEBuilder:
 			"passport_country": self._country_code(customer.uae_passport_country),
 			"address": address,
 		}
+		if self._is_deemed_supply:
+			# The reporting address is independent of the buyer's tax identity.
+			buyer["endpoint"] = ENDPOINT_DEEMED_SUPPLY
+			buyer["tin"] = customer.uae_tin
 		return seller, buyer
 
 	def _parties(self, root):

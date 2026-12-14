@@ -593,6 +593,7 @@ def _vat_breakdown(entries: list[dict]) -> dict:
 
 def _build_payload(model: dict) -> dict:
 	seller, buyer = model["seller"], model["buyer"]
+	buyer_tin = buyer.get("tin", buyer["endpoint"])
 	credit = model.get("credit_note") or {}
 	totals = model["totals"]
 
@@ -642,14 +643,14 @@ def _build_payload(model: dict) -> dict:
 			"buyerName": buyer["legal_name"],
 			"tradingName": buyer["name"],
 			"type": "BuyerOnly",
-			"identifier": buyer["endpoint"],
-			"buyerSchemeIdentifier": ENDPOINT_SCHEME,
+			"identifier": buyer_tin,
+			"buyerSchemeIdentifier": ENDPOINT_SCHEME if buyer_tin else None,
 			"vatIdentifier": buyer["trn"],
 			"legalRegistrationIdentifier": buyer["legal_id"],
 			"legalRegistrationIdentifierType": LEGAL_REGISTRATION_TYPES.get(buyer["legal_type"]),
 			"authorityName": buyer["authority"],
 			"passportIssuingCountryCode": buyer.get("passport_country"),
-			"tin": buyer["endpoint"],
+			"tin": buyer_tin,
 			"electronicAddress": buyer["endpoint"],
 			"electronicAddressSchemeIdentifier": ENDPOINT_SCHEME,
 			"addressLine1": buyer["address"].get("street"),
