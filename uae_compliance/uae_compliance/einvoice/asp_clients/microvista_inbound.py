@@ -80,13 +80,22 @@ def read_purchase(row, detail):
 	named_currency = pycountry.currencies.get(name=currency)
 
 	# List totalAmount may be net of VAT. AmountDueForPayment can be zero after prepayment.
-	def amount(key, fallback):
-		value = totals.get(key.lower())
-		return flt(value) if value is not None and str(value).strip() else fallback
+	missing = []
 
-	tax = amount("InvoiceTotalTaxAmount", flt(row.get("taxAmount")))
-	net = amount("InvoiceTotalAmountWithoutTax", None)
-	gross = amount("InvoiceTotalAmountWithTax", net + tax if net is not None else flt(row.get("totalAmount")))
+	def amount(key, label, fallback):
+		value = totals.get(key.lower())
+		if value is not None and str(value).strip():
+			return flt(value)
+		missing.append(label)
+		return fallback
+
+	tax = amount("InvoiceTotalTaxAmount", _("VAT"), flt(row.get("taxAmount")))
+	net = amount("InvoiceTotalAmountWithoutTax", _("Net Total"), None)
+	gross = amount(
+		"InvoiceTotalAmountWithTax",
+		_("Total incl. VAT"),
+		net + tax if net is not None else flt(row.get("totalAmount")),
+	)
 	model = {
 		"kind": "CreditNote" if credit else "Invoice",
 		"type_code": type_code,
@@ -96,7 +105,7 @@ def read_purchase(row, detail):
 		"currency": named_currency.alpha_3 if named_currency else currency,
 		"seller_name": seller.get("name") or row.get("sellerName") or "",
 		"tax_total": tax,
-		"payable": amount("AmountDueForPayment", gross),
+		"payable": amount("AmountDueForPayment", _("Amount Due"), gross),
 		"taxable": net if net is not None else gross - tax,
 		"lines": len(lines),
 	}
@@ -109,6 +118,7 @@ def read_purchase(row, detail):
 		model[f"{party}_trn"] = fields.get("vatidentifier") or row.get(f"{party}TRN") or ""
 
 	preparation = {
+		"missing_totals": ", ".join(missing),
 		"grand_total": gross,
 		"paid_amount": flt(totals.get("paidamount")),
 		"rounding_amount": flt(totals.get("roundingamount")),
