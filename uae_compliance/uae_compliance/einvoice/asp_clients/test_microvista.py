@@ -139,6 +139,59 @@ class TestMicrovista(EInvoiceTestCase):
 			with self.assertRaisesRegex(ProviderRejectedError, "Buyer TRN is invalid"):
 				self.provider.submit(self.document(), "key")
 
+	def submit_for_microvista(self):
+		from uae_compliance.tests import disable_einvoicing, enable_einvoicing
+
+		invoice = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
+		previous = enable_einvoicing(
+			self.company,
+			provider="Microvista",
+			endpoint_url="https://asp.example/",
+			client_id="api-secret",
+			client_secret="secret-key",
+			extra_config='{"client_code":"CC1"}',
+		)
+		self.addCleanup(disable_einvoicing, self.company, previous)
+		with patch("frappe.enqueue"):
+			invoice.submit()
+		log = pipeline.get_log(invoice.name)
+		return invoice, log
+
+	def test_missing_buyer_vat_rejection_keeps_the_reason_and_guides_the_user(self):
+		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_trn", "")
+		invoice, log = self.submit_for_microvista()
+		reason = "Buyer VAT identifier (IBT-049-1) is required."
+		failed = {"success": True, "statusCode": 3, "data": [{"message": reason}]}
+		with patch(POST, side_effect=[reply(TOKEN), reply(failed)]) as post:
+			pipeline.submit_log(log.name)
+
+		sent = post.call_args.kwargs["json"]
+		self.assertEqual(sent["invoiceDetail"]["amountDueForPayment"], 7875)
+		self.assertNotIn("vatIdentifier", sent["buyer"])
+		log.reload()
+		self.assertEqual(log.status, STATUS_REJECTED)
+		self.assertIn(reason, log.errors)
+		self.assertIn("TRN on the Customer", log.errors)
+		self.assertIn("leave TRN blank and ask Microvista", log.errors)
+		self.assertEqual(invoice.reload().uae_einvoice_status, STATUS_REJECTED)
+
+	def test_buyer_guidance_is_specific_to_the_missing_domestic_trn(self):
+		document = self.document()
+		buyer = document.model["buyer"]
+		reason = "Buyer VAT identifier (IBT-049-1) is required."
+		for trn, country, message in (
+			(buyer["trn"], "AE", reason),
+			("", "IN", reason),
+			("", "AE", "Buyer address is required."),
+		):
+			buyer["trn"] = trn
+			buyer["address"]["country"] = country
+			failed = {"success": True, "statusCode": 3, "data": message}
+			with patch.object(self.provider, "_call", return_value=failed):
+				with self.assertRaises(ProviderRejectedError) as error:
+					self.provider.submit(document, "key")
+			self.assertEqual(str(error.exception), message)
+
 	def test_a_bad_request_is_a_rejection(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"status": 400, "message": "Nope"})]):
 			self.assertRaises(ProviderRejectedError, self.provider.submit, self.document(), "key")
@@ -198,21 +251,7 @@ class TestMicrovista(EInvoiceTestCase):
 			self.assertRaises(ServiceProviderError, self.provider.submit, self.document(), "key")
 
 	def test_retry_recovers_delayed_rejection_without_reissuing_the_invoice(self):
-		from uae_compliance.tests import disable_einvoicing, enable_einvoicing
-
-		invoice = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
-		previous = enable_einvoicing(
-			self.company,
-			provider="Microvista",
-			endpoint_url="https://asp.example/",
-			client_id="api-secret",
-			client_secret="secret-key",
-			extra_config='{"client_code":"CC1"}',
-		)
-		self.addCleanup(disable_einvoicing, self.company, previous)
-		with patch("frappe.enqueue"):
-			invoice.submit()
-		log = pipeline.get_log(invoice.name)
+		invoice, log = self.submit_for_microvista()
 		model = json.loads(log.payload)
 		listing = sales_page(sales_row(model, totalAmount=7500, taxAmount=375))
 		status = {
