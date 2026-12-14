@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 
+import frappe
 import requests
 from lxml import etree
 
@@ -338,6 +339,26 @@ class TestTronstride(EInvoiceTestCase):
 		self.assertEqual(payload["sellerLegalRegistrationAuthority"], "Dubai Economy")
 		self.assertEqual(payload["buyerLegalRegistrationType"], "PAS")
 		self.assertEqual(payload["buyerLegalRegistrationAuthority"], "IN")
+
+	def test_tronstride_routes_deemed_supply_using_the_transaction_type(self):
+		_, sale = self.submit_invoice(self.invoice())
+		self.assertEqual(sale["buyerOtherId"], "1987654321")
+		self.assertEqual(sale["customerParticipantId"], "0235:1987654321")
+
+		for tin in ("1987654321", ""):
+			with self.subTest(tin=tin):
+				frappe.db.set_value("Customer", "_Test UAE Customer", "uae_tin", tin)
+				xml, sent = self.submit_invoice(self.invoice(uae_is_deemed_supply=1))
+				self.assertEqual(
+					_text(xml, "cac:AccountingCustomerParty/cac:Party/cbc:EndpointID"), "9900000097"
+				)
+				self.assertEqual(sent["invoiceTransactionType"], "01000000")
+				self.assertNotIn("customerParticipantId", sent)
+				self.assertNotIn("9900000097", str(sent))
+				if tin:
+					self.assertEqual(sent["buyerOtherId"], tin)
+				else:
+					self.assertNotIn("buyerOtherId", sent)
 
 	def test_a_buyer_without_a_tin_is_not_given_a_participant_id(self):
 		model = self.document().model

@@ -17,6 +17,7 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 )
 from uae_compliance.uae_compliance.constants.pint_ae import (
 	ENDPOINT_BUYER_NOT_ON_NETWORK,
+	ENDPOINT_DEEMED_SUPPLY,
 	ENDPOINT_EXPORT,
 	ENDPOINT_SCHEME,
 	LEGAL_REGISTRATION_TYPES,
@@ -25,8 +26,8 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 TOLERANCE = 0.01
 # Entries Tronstride lets a new submission overwrite or edit; any other status is past that point.
 EDITABLE_STATUSES = ("DRAFT", "VALIDATION_FAILED", "REJECTED", "TRANSMISSION_FAILED")
-# Buyer endpoints that stand for "no buyer on the network": Tronstride routes those itself.
-PLACEHOLDER_ENDPOINTS = (ENDPOINT_BUYER_NOT_ON_NETWORK, ENDPOINT_EXPORT)
+# Tronstride chooses these routing addresses itself. They are never buyer TINs.
+PLACEHOLDER_ENDPOINTS = (ENDPOINT_BUYER_NOT_ON_NETWORK, ENDPOINT_DEEMED_SUPPLY, ENDPOINT_EXPORT)
 
 
 def invoice_payload(model: dict, company_id: int, environment: str) -> dict:
@@ -167,6 +168,7 @@ def _party_payload(prefix: str, party: dict) -> dict:
 	payload = {
 		f"{prefix}RegisteredName": party["legal_name"],
 		f"{prefix}Name": party["name"],
+		f"{prefix}OtherId": endpoint if on_network else party.get("tin"),
 		f"{prefix}VatTrn": party.get("trn"),
 		f"{prefix}LegalRegistrationId": party.get("legal_id"),
 		f"{prefix}LegalRegistrationType": legal_type,
@@ -179,10 +181,7 @@ def _party_payload(prefix: str, party: dict) -> dict:
 		f"{prefix}CountrySubdivision": address.get("subdivision"),
 		f"{prefix}CountryCode": address.get("country"),
 	}
-	# The TIN is the Peppol address. Without one (a buyer not on the network yet, or abroad) Tronstride
-	# routes by the TRN and its own network check, and the buyer's participant id is left empty.
 	if on_network and endpoint:
-		payload[f"{prefix}OtherId"] = endpoint
 		payload["supplierParticipantId" if prefix == "seller" else "customerParticipantId"] = (
 			f"{ENDPOINT_SCHEME}:{endpoint}"
 		)
