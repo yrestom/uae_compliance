@@ -224,7 +224,10 @@ def prepare(log, doc=None):
 	before = doc.get("uae_einvoice_uuid")
 
 	try:
-		xml, _summary, model = build_document(doc)
+		# Cancelling a payment can remove an advance from a submitted invoice.
+		# A retry must keep the advance recorded when this document was issued.
+		prepaid = json.loads(log.payload)["totals"].get("prepaid") if log.payload else None
+		xml, _summary, model = build_document(doc, prepaid=prepaid)
 		errors = validate_xml(xml)
 	except EInvoiceError as e:
 		xml, model, errors = b"", {}, [str(e)]
@@ -238,7 +241,7 @@ def prepare(log, doc=None):
 	log.xml = xml.decode() if xml else ""
 	log.payload = frappe.as_json(model) if model else ""
 	totals = model.get("totals") or {}
-	log.total_amount = flt(totals.get("payable"))
+	log.total_amount = flt(flt(totals.get("tax_inclusive")) + flt(totals.get("rounding")), 2)
 	log.taxable_amount = flt(totals.get("tax_exclusive"))
 	log.tax_amount = flt(totals.get("tax_total"))
 	log.errors = "\n".join(errors)

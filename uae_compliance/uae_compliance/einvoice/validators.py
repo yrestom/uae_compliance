@@ -337,8 +337,11 @@ def _check_totals(xml, line_tag: str) -> list[str]:
 
 	payable = flt(_text(xml, monetary + "PayableAmount"))
 	rounding = flt(_text(xml, monetary + "PayableRoundingAmount"))
-	if abs(inclusive + rounding - payable) > TOLERANCE:
-		errors.append(_("The amount payable is not the total including VAT plus the rounding."))
+	prepaid = flt(_text(xml, monetary + "PrepaidAmount"))
+	if abs(inclusive + rounding - prepaid - payable) > TOLERANCE:
+		errors.append(
+			_("The amount payable must equal the total including VAT plus rounding less prepaid amounts.")
+		)
 
 	return errors
 

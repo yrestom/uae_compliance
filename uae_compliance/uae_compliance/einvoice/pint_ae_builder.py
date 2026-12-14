@@ -76,9 +76,9 @@ def build_xml(doc) -> tuple[bytes, dict]:
 	return PintAEBuilder(doc).build()
 
 
-def build_document(doc) -> tuple[bytes, dict, dict]:
+def build_document(doc, *, prepaid: float | None = None) -> tuple[bytes, dict, dict]:
 	"""The XML, its summary and the document model (the same figures as plain data)."""
-	return PintAEBuilder(doc).build_all()
+	return PintAEBuilder(doc, prepaid=prepaid).build_all()
 
 
 def _q(prefix: str, tag: str) -> str:
@@ -112,7 +112,7 @@ def _price(value) -> str:
 
 
 class PintAEBuilder:
-	def __init__(self, doc):
+	def __init__(self, doc, *, prepaid: float | None = None):
 		self.doc = doc
 		self.is_credit_note = bool(doc.get("is_return"))
 		# ERPNext holds a return's quantities and amounts as negatives; a PINT AE credit note states
@@ -124,6 +124,13 @@ class PintAEBuilder:
 		# The exchange rate is written with six decimals, so the AED figures use that same rate.
 		self.rate = flt(doc.get("conversion_rate"), 6) or 1
 		self.is_foreign = self.currency != "AED"
+		# ERPNext records allocated advances in the receivable account's currency. Later
+		# payments change the outstanding balance, not the amount paid at issue.
+		if prepaid is None:
+			prepaid = flt(doc.get("total_advance"))
+			if doc.get("party_account_currency") != self.currency:
+				prepaid /= self.rate
+		self.prepaid = flt(prepaid, 2)
 		self.lines: list[dict] = []
 		self.breakdown: dict[tuple[str, float], dict] = {}
 
@@ -296,7 +303,7 @@ class PintAEBuilder:
 		if self.doc.get("rounded_total") and not self.doc.get("disable_rounded_total"):
 			self.rounding = flt(flt(self.doc.rounded_total) * self.sign - self.inclusive_total, 2)
 
-		self.payable = flt(self.inclusive_total + self.rounding, 2)
+		self.payable = flt(self.inclusive_total + self.rounding - self.prepaid, 2)
 		self._refuse_untracked_amounts()
 		self.tax_total_aed = flt(self.tax_total * self.rate, 2) if self.is_foreign else self.tax_total
 		self.inclusive_total_aed = (
@@ -361,6 +368,7 @@ class PintAEBuilder:
 				"tax_inclusive": self.inclusive_total,
 				"tax_inclusive_aed": self.inclusive_total_aed,
 				"rounding": self.rounding,
+				"prepaid": self.prepaid,
 				"payable": self.payable,
 			},
 		}
@@ -417,6 +425,7 @@ class PintAEBuilder:
 			"line_total": self.line_total,
 			"tax_total": self.tax_total,
 			"inclusive_total": self.inclusive_total,
+			"prepaid": self.prepaid,
 			"payable": self.payable,
 			"rounding": self.rounding,
 			"lines": len(self.lines),
@@ -819,6 +828,8 @@ class PintAEBuilder:
 		_add(total, "cbc", "LineExtensionAmount", _amount(self.line_total), currencyID=self.currency)
 		_add(total, "cbc", "TaxExclusiveAmount", _amount(self.line_total), currencyID=self.currency)
 		_add(total, "cbc", "TaxInclusiveAmount", _amount(self.inclusive_total), currencyID=self.currency)
+		if self.prepaid:
+			_add(total, "cbc", "PrepaidAmount", _amount(self.prepaid), currencyID=self.currency)
 		if self.rounding:
 			_add(total, "cbc", "PayableRoundingAmount", _amount(self.rounding), currencyID=self.currency)
 		_add(total, "cbc", "PayableAmount", _amount(self.payable), currencyID=self.currency)

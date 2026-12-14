@@ -623,6 +623,7 @@ def _build_payload(model: dict) -> dict:
 			"invoiceTotalAmountWithoutTax": totals["tax_exclusive"],
 			"invoiceTotalTaxAmount": totals["tax_total"],
 			"invoiceTotalAmountWithTax": totals["tax_inclusive"],
+			"paidAmount": totals.get("prepaid") or None,
 			"roundingAmount": totals["rounding"],
 			"amountDueForPayment": totals["payable"],
 			"invoiceTotalTaxAmountInTaxAccountingCurrency": totals["tax_total_aed"],
