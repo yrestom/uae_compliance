@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import requests
+from lxml import etree
 
 from uae_compliance.exceptions import (
 	GatewayTimeoutError,
@@ -24,7 +25,7 @@ from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedEr
 from uae_compliance.uae_compliance.einvoice.inbound import parse_document
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
 from uae_compliance.uae_compliance.einvoice.registry import get_provider_class
-from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase
+from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase, _text
 
 REQUEST = "uae_compliance.uae_compliance.einvoice.asp_clients.tronstride.requests.request"
 
@@ -45,13 +46,29 @@ def listing(rows):
 class FakeTronstride:
 	"""Answers by method and path, and remembers the calls."""
 
-	def __init__(self, answers):
+	def __init__(self, answers, **draft_changes):
+		self.draft_changes = draft_changes
 		self.answers = answers
 		self.calls = []
 
 	def __call__(self, method, url, **kwargs):
 		path = url.split("/v1", 1)[1]
 		self.calls.append((method, path, kwargs))
+		if (method, path) == ("POST", "/eInvoiceEntry/createFull"):
+			sent = kwargs["json"]
+			due = sent["totalIncludingTax"] - sent.get("prepaidAmount", 0) + sent["roundingAmount"]
+			self.answers[("GET", "/eInvoiceEntry/7")] = reply(
+				{
+					"id": 7,
+					"status": "DRAFT",
+					"taxStatus": "NOT_INITIATED",
+					"environment": "SANDBOX",
+					"taxAmount": sent["taxAmount"],
+					"totalIncludingTax": sent["totalIncludingTax"],
+					"payableAmount": round(due, 2),
+					**self.draft_changes,
+				}
+			)
 		answer = self.answers[(method, path)]
 		return answer.pop(0) if isinstance(answer, list) else answer
 
@@ -60,6 +77,18 @@ class FakeTronstride:
 
 	def sent(self, method, path):
 		return next(kwargs for m, p, kwargs in self.calls if (m, p) == (method, path))
+
+
+def fake_submission(answers=None, **draft_changes):
+	return FakeTronstride(
+		{
+			("GET", "/eInvoiceEntry"): listing([]),
+			("POST", "/eInvoiceEntry/createFull"): reply({"success": True, "entryId": 7}),
+			("PUT", "/eInvoiceEntry/7"): reply({"id": 7, "status": "SUBMITTED"}),
+			**(answers or {}),
+		},
+		**draft_changes,
+	)
 
 
 class TestTronstride(EInvoiceTestCase):
@@ -79,30 +108,6 @@ class TestTronstride(EInvoiceTestCase):
 		doc = self.invoice(submit=True, **kwargs)
 		xml, _summary, model = build_document(doc)
 		return OutgoingDocument(number=doc.name, uuid="u-1", xml=xml, model=model)
-
-	def entry(self, document, **changes):
-		totals = document.model["totals"]
-		return {
-			"id": 7,
-			"status": "DRAFT",
-			"taxStatus": "NOT_INITIATED",
-			"environment": "SANDBOX",
-			"taxAmount": totals["tax_total"],
-			"totalIncludingTax": totals["tax_inclusive"],
-			"payableAmount": totals["payable"],
-			**changes,
-		}
-
-	def submission(self, document, answers=None):
-		return FakeTronstride(
-			{
-				("GET", "/eInvoiceEntry"): listing([]),
-				("POST", "/eInvoiceEntry/createFull"): reply({"success": True, "entryId": 7}),
-				("GET", "/eInvoiceEntry/7"): reply(self.entry(document)),
-				("PUT", "/eInvoiceEntry/7"): reply({"id": 7, "status": "SUBMITTED"}),
-				**(answers or {}),
-			}
-		)
 
 	# ---------------------------------------------------------------- connection
 
@@ -168,7 +173,7 @@ class TestTronstride(EInvoiceTestCase):
 
 	def test_an_invoice_is_made_as_a_draft_checked_and_submitted(self):
 		document = self.document()
-		fake = self.submission(document)
+		fake = fake_submission()
 		with patch(REQUEST, fake):
 			result = self.provider.submit(document, "LOG-1")
 
@@ -190,9 +195,50 @@ class TestTronstride(EInvoiceTestCase):
 		self.assertEqual(sent["payableAmount"], document.model["totals"]["payable"])
 		self.assertEqual(fake.sent("PUT", "/eInvoiceEntry/7")["json"], {"id": 7, "status": "SUBMITTED"})
 
+	def submit_invoice(self, doc):
+		xml, _, model = build_document(doc)
+		document = OutgoingDocument(number=doc.name, uuid=doc.uae_einvoice_uuid, xml=xml, model=model)
+		fake = fake_submission()
+		with patch(REQUEST, fake):
+			result = self.provider.submit(document, "LOG-1")
+		self.assertEqual(result.status, STATUS_SUBMITTED)
+		return etree.fromstring(xml), fake.sent("POST", "/eInvoiceEntry/createFull")["json"]
+
+	def test_advance_and_payable_match_xml_in_invoice_currency(self):
+		aed = self.invoice([{"item_code": "_Test EInv Service", "rate": 7500}])
+		usd = self.invoice([{"item_code": "_Test EInv Service", "rate": 99.50}])
+		usd.currency = "USD"
+		usd.conversion_rate = 3.6725
+		usd.disable_rounded_total = 0
+		usd.rounded_total = 104
+		for doc, account_currency, allocated, total, prepaid, due in (
+			(aed, "AED", 0, 7875, 0, 7875),
+			(aed, "AED", 7875, 7875, 7875, 0),
+			(usd, "AED", 36.73, 104.48, 10, 94),
+			(usd, "USD", 104, 104.48, 104, 0),
+		):
+			with self.subTest(currency=doc.currency, allocated=allocated):
+				doc.party_account_currency = account_currency
+				doc.total_advance = allocated
+				xml, sent = self.submit_invoice(doc)
+				self.assertEqual(sent["documentCurrencyCode"], doc.currency)
+				self.assertEqual(sent["totalIncludingTax"], total)
+				self.assertEqual(sent["payableAmount"], due)
+				self.assertEqual(_text(xml, "cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount"), f"{total:.2f}")
+				self.assertEqual(_text(xml, "cac:LegalMonetaryTotal/cbc:PayableAmount"), f"{due:.2f}")
+				if prepaid:
+					self.assertEqual(sent["prepaidAmount"], prepaid)
+					self.assertEqual(_text(xml, "cac:LegalMonetaryTotal/cbc:PrepaidAmount"), f"{prepaid:.2f}")
+				else:
+					self.assertNotIn("prepaidAmount", sent)
+					self.assertIsNone(_text(xml, "cac:LegalMonetaryTotal/cbc:PrepaidAmount"))
+				if doc.currency == "USD":
+					self.assertEqual(sent["roundingAmount"], -0.48)
+					self.assertEqual(_text(xml, "cac:LegalMonetaryTotal/cbc:PayableRoundingAmount"), "-0.48")
+
 	def test_the_entries_of_the_invoice_date_are_listed(self):
 		document = self.document()
-		fake = self.submission(document)
+		fake = fake_submission()
 		with patch(REQUEST, fake):
 			self.provider.submit(document, "LOG-1")
 
@@ -204,20 +250,16 @@ class TestTronstride(EInvoiceTestCase):
 
 	def test_differing_totals_stop_before_submitting(self):
 		document = self.document()
-		fake = self.submission(
-			document, {("GET", "/eInvoiceEntry/7"): reply(self.entry(document, taxAmount=1))}
-		)
-		with patch(REQUEST, fake):
-			with self.assertRaisesRegex(ProviderRejectedError, "VAT"):
-				self.provider.submit(document, "LOG-1")
-
-		self.assertNotIn("PUT /eInvoiceEntry/7", fake.paths())
+		for field, message in (("taxAmount", "VAT"), ("payableAmount", "payable amount")):
+			with self.subTest(field=field):
+				fake = fake_submission(**{field: 1})
+				with patch(REQUEST, fake), self.assertRaisesRegex(ProviderRejectedError, message):
+					self.provider.submit(document, "LOG-1")
+				self.assertNotIn("PUT /eInvoiceEntry/7", fake.paths())
 
 	def test_an_entry_in_the_wrong_environment_is_not_submitted(self):
 		document = self.document()
-		fake = self.submission(
-			document, {("GET", "/eInvoiceEntry/7"): reply(self.entry(document, environment="LIVE"))}
-		)
+		fake = fake_submission(environment="LIVE")
 		with patch(REQUEST, fake):
 			with self.assertRaisesRegex(ProviderRejectedError, "LIVE"):
 				self.provider.submit(document, "LOG-1")
@@ -243,7 +285,7 @@ class TestTronstride(EInvoiceTestCase):
 	def test_a_failed_entry_is_overwritten(self):
 		document = self.document()
 		held = {"id": 7, "documentId": document.number, "status": "VALIDATION_FAILED"}
-		fake = self.submission(document, {("GET", "/eInvoiceEntry"): listing([held])})
+		fake = fake_submission({("GET", "/eInvoiceEntry"): listing([held])})
 		with patch(REQUEST, fake):
 			result = self.provider.submit(document, "LOG-1")
 
@@ -253,7 +295,7 @@ class TestTronstride(EInvoiceTestCase):
 	def test_another_document_that_matches_the_search_is_not_ours(self):
 		document = self.document()
 		other = {"id": 9, "documentId": document.number + "-2", "status": "DELIVERED"}
-		fake = self.submission(document, {("GET", "/eInvoiceEntry"): listing([other])})
+		fake = fake_submission({("GET", "/eInvoiceEntry"): listing([other])})
 		with patch(REQUEST, fake):
 			result = self.provider.submit(document, "LOG-1")
 

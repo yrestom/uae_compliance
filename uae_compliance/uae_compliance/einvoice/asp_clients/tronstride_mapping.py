@@ -68,6 +68,7 @@ def invoice_payload(model: dict, company_id: int, environment: str) -> dict:
 		"lineExtensionTotal": totals["line_total"],
 		"taxAmount": totals["tax_total"],
 		"totalIncludingTax": totals["tax_inclusive"],
+		"prepaidAmount": totals.get("prepaid") or None,
 		"roundingAmount": totals["rounding"],
 		"payableAmount": totals["payable"],
 		"vatInAccountingCurrency": totals["tax_total_aed"] if model.get("exchange_rate") else None,
