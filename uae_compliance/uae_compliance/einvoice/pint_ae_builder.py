@@ -235,10 +235,10 @@ class PintAEBuilder:
 					_("Row #{0}: {1} supplies cannot be sent as e-invoices yet.").format(row.idx, _(category))
 				)
 
+			detail = item_vat.get(row.idx)
 			if code == "S":
 				# A missing rate means the invoice does not say, so the standard rate applies; an explicit
 				# 0% on a standard rated row has no PINT AE category to be reported under.
-				detail = item_vat.get(row.idx)
 				vat_rate = detail.rate if detail and detail.rate is not None else STANDARD_VAT_RATE
 				if not vat_rate:
 					raise EInvoiceNotSupportedError(
@@ -258,6 +258,13 @@ class PintAEBuilder:
 			qty = flt(row.qty * self.sign) or 1
 			net_price = flt(net / qty, 6)
 			gross_price = flt(row.get("price_list_rate") or row.rate, 6)
+			if code == "S" and detail and detail.get("included_rate"):
+				# The price list includes VAT. ERPNext has already removed it from the line amount.
+				if gross_price > row.rate or row.get("distributed_discount_amount"):
+					gross_price = flt(gross_price / (1 + detail.included_rate / 100), 6)
+				else:
+					# Use the rounded line value so a fraction of a cent cannot become a discount.
+					gross_price = net_price
 
 			self.lines.append(
 				{
