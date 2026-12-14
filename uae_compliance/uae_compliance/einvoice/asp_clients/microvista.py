@@ -453,17 +453,35 @@ def map_status(
 	return STATUS_SUBMITTED, text
 
 
+# Microvista uses different suffixes for the amounts and the category code/rate.
+VAT_FIELDS = {
+	"S": ("StandardRate", "StandardRate"),
+	"Z": ("ZeroRated", "ZeroRated"),
+	"E": ("Exempt", "Exempted"),
+	"AE": ("ReverseCharge", "VATReverseCharge"),
+	"O": ("NotSubject", "NotSubjectToVAT"),
+	"N": ("AdditionalVat", "StandardRateAdditionalVAT"),
+}
+
+
+def _vat_breakdown(entries: list[dict]) -> dict:
+	"""A zero amount on an actual category matters. An absent category must stay absent."""
+	fields = {}
+	for entry in entries:
+		code = entry["code"]
+		amount, category = VAT_FIELDS[code]
+		fields[f"taxable{amount}"] = entry["taxable"]
+		fields[f"taxAmount{amount}"] = entry["tax"]
+		fields[f"taxCategoryCode{category}"] = code
+		if code not in ("E", "O"):
+			fields[f"taxCategoryRate{category}"] = entry["rate"]
+	return fields
+
+
 def _build_payload(model: dict) -> dict:
 	seller, buyer = model["seller"], model["buyer"]
 	credit = model.get("credit_note") or {}
 	totals = model["totals"]
-	categories = {entry["code"]: entry for entry in model["breakdown"]}
-
-	def taxable(code):
-		return categories[code]["taxable"] if code in categories else 0.0
-
-	def tax(code):
-		return categories[code]["tax"] if code in categories else 0.0
 
 	return {
 		"invoice": {
@@ -536,18 +554,7 @@ def _build_payload(model: dict) -> dict:
 			"roundingAmount": totals["rounding"],
 			"amountDueForPayment": totals["payable"],
 			"invoiceTotalTaxAmountInTaxAccountingCurrency": totals["tax_total_aed"],
-			"taxableStandardRate": taxable("S"),
-			"taxAmountStandardRate": tax("S"),
-			"taxableZeroRated": taxable("Z"),
-			"taxAmountZeroRated": tax("Z"),
-			"taxableExempt": taxable("E"),
-			"taxAmountExempt": tax("E"),
-			"taxableReverseCharge": taxable("AE"),
-			"taxAmountReverseCharge": tax("AE"),
-			"taxableNotSubject": taxable("O"),
-			"taxAmountNotSubject": tax("O"),
-			"taxableAdditionalVat": taxable("N"),
-			"taxAmountAdditionalVat": tax("N"),
+			**_vat_breakdown(model["breakdown"]),
 		},
 		"delivery": _delivery(model.get("delivery")),
 		"payment": {

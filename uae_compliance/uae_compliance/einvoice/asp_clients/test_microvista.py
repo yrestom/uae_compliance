@@ -416,6 +416,36 @@ class TestMicrovista(EInvoiceTestCase):
 
 	# ---------------------------------------------------------------- payload
 
+	def test_only_categories_on_the_invoice_are_sent(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
+		detail = to_payload(build_document(doc)[2])["invoiceDetail"]
+		self.assertEqual(
+			{key: value for key, value in detail.items() if key.startswith("tax")},
+			{
+				"taxableStandardRate": 7500,
+				"taxAmountStandardRate": 375,
+				"taxCategoryCodeStandardRate": "S",
+				"taxCategoryRateStandardRate": 5,
+			},
+		)
+		self.assertEqual(detail["invoiceTotalAmountWithTax"], 7875)
+		mixed = self.invoice(
+			[
+				{"item_code": "_Test EInv Service", "rate": 150},
+				{"item_code": "_Test EInv Zero", "rate": 100, "vat_rate": 0},
+			]
+		)
+		detail = to_payload(build_document(mixed)[2])["invoiceDetail"]
+		self.assertEqual(
+			(
+				detail["taxCategoryCodeZeroRated"],
+				detail["taxCategoryRateZeroRated"],
+				detail["taxAmountZeroRated"],
+			),
+			("Z", 0, 0),
+		)
+		self.assertIn("taxableStandardRate", detail)
+
 	def test_payload_keeps_required_buyer_keys_and_drops_other_empties(self):
 		_xml, _summary, model = build_document(self.invoice(submit=True))
 		payload = to_payload(model)
@@ -487,11 +517,15 @@ class TestMicrovista(EInvoiceTestCase):
 		line = out_of_scope["items"][1]
 		self.assertEqual(line["invoicedItemTaxCategoryCode"], "O")
 		self.assertNotIn("invoicedItemTaxRate", line)
+		self.assertEqual(out_of_scope["invoiceDetail"]["taxCategoryCodeNotSubjectToVAT"], "O")
+		self.assertNotIn("taxCategoryRateNotSubjectToVAT", out_of_scope["invoiceDetail"])
 
 		exempt = to_payload(
 			build_document(self.invoice([{"item_code": "_Test EInv Exempt", "rate": 300, "vat_rate": 0}]))[2]
 		)
 		self.assertEqual(exempt["invoice"]["invoiceTypeCode"], "480")
+		self.assertEqual(exempt["invoiceDetail"]["taxCategoryCodeExempted"], "E")
+		self.assertNotIn("taxCategoryRateExempted", exempt["invoiceDetail"])
 		self.assertEqual(exempt["items"][0]["vatLineAmount"], 0.0)
 		self.assertEqual(exempt["items"][0]["vatLineAmountInAED"], 0.0)
 

@@ -298,6 +298,8 @@ class TestReverseChargeDocument(ReverseChargeTestCase):
 		self.assertEqual(item["typeOfGoodsOrServicesSubjectToRCM"], "DL8.48.8.2")
 		self.assertEqual(item["itemStandardIdentifier"], GTIN)
 		self.assertEqual(item["vatLineAmount"], 0.0)
+		self.assertEqual(payload["invoiceDetail"]["taxCategoryCodeVATReverseCharge"], "AE")
+		self.assertEqual(payload["invoiceDetail"]["taxCategoryRateVATReverseCharge"], 5)
 		self.assertEqual(payload["invoiceDetail"]["taxableReverseCharge"], 1500.0)
 		self.assertEqual(payload["invoiceDetail"]["taxAmountReverseCharge"], 0.0)
 

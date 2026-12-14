@@ -192,6 +192,8 @@ class TestMarginSchemeDocument(MarginTestCase):
 		self.assertEqual(item["invoicedItemTaxCategoryCode"], "N")
 		self.assertEqual(item["invoiceLineNetAmount"], 1020.0)
 		self.assertEqual(item["vatLineAmount"], 0.0)
+		self.assertEqual(payload["invoiceDetail"]["taxCategoryCodeStandardRateAdditionalVAT"], "N")
+		self.assertEqual(payload["invoiceDetail"]["taxCategoryRateStandardRateAdditionalVAT"], 5)
 		self.assertEqual(payload["invoiceDetail"]["taxableAdditionalVat"], 1020.0)
 		self.assertEqual(payload["invoiceDetail"]["taxAmountAdditionalVat"], 0.0)
 
