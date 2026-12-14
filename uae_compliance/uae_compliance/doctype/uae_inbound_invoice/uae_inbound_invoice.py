@@ -193,10 +193,11 @@ def recalculate(doc, *, auto_map=False):
 	transactions = get_transactions(doc)
 	plan = doc.purchasing.purchase_plan(doc, transactions)
 	if doc.missing_totals:
+		missing = ", ".join(_(name) for name in doc.missing_totals.split(", "))
 		plan.warnings.append(
 			_(
 				"Microvista omitted these totals: {0}. The displayed values may be estimates or zero placeholders. Check the supplier document before posting."
-			).format(doc.missing_totals)
+			).format(missing)
 		)
 		if plan.status in ("Ready", "Partially Ready"):
 			plan.status = "Needs Review"

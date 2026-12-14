@@ -3,7 +3,7 @@
 from datetime import datetime
 
 import pycountry
-from frappe import _
+from frappe import N_, _
 from frappe.utils import flt
 
 from uae_compliance.exceptions import ServiceProviderError
@@ -89,11 +89,11 @@ def read_purchase(row, detail):
 		missing.append(label)
 		return fallback
 
-	tax = amount("InvoiceTotalTaxAmount", _("VAT"), flt(row.get("taxAmount")))
-	net = amount("InvoiceTotalAmountWithoutTax", _("Net Total"), None)
+	tax = amount("InvoiceTotalTaxAmount", N_("VAT"), flt(row.get("taxAmount")))
+	net = amount("InvoiceTotalAmountWithoutTax", N_("Net Total"), None)
 	gross = amount(
 		"InvoiceTotalAmountWithTax",
-		_("Total incl. VAT"),
+		N_("Total incl. VAT"),
 		net + tax if net is not None else flt(row.get("totalAmount")),
 	)
 	model = {
@@ -105,7 +105,7 @@ def read_purchase(row, detail):
 		"currency": named_currency.alpha_3 if named_currency else currency,
 		"seller_name": seller.get("name") or row.get("sellerName") or "",
 		"tax_total": tax,
-		"payable": amount("AmountDueForPayment", _("Amount Due"), gross),
+		"payable": amount("AmountDueForPayment", N_("Amount Due"), gross),
 		"taxable": net if net is not None else gross - tax,
 		"lines": len(lines),
 	}

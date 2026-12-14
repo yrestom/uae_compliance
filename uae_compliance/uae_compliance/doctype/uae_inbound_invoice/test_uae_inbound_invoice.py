@@ -173,15 +173,19 @@ class TestInboundUnits(IntegrationTestCase):
 			detail["Items"][0].update(
 				ItemBuyerIdentifier=order.items[0].item_code, InvoiceLinePurchaseOrderReference=order.name
 			)
-			received = read_purchase({"invoiceMasterId": "ref-42"}, detail)
+			with patch("frappe.translate.get_all_translations", return_value={"VAT": "MwSt."}):
+				received = read_purchase({"invoiceMasterId": "ref-42"}, detail)
 			document.model, document.preparation = received.model, received.preparation
 
 		source = make_source(before_fetch=without_totals)
 		self.assertEqual(source.status, "Needs Review")
 		self.assertIn("Microvista omitted", source.review_reason)
 		source.save().reload()
-		self.assertEqual(purchase_status(source.name)["status"], "Needs Review")
-		self.assertIn("Amount Due", source.review_reason)
+		self.assertEqual(source.missing_totals, "VAT, Net Total, Total incl. VAT, Amount Due")
+		with patch("frappe.translate.get_all_translations", return_value={"VAT": "TVA"}):
+			status = purchase_status(source.name)
+		self.assertEqual(status["status"], "Needs Review")
+		self.assertIn("TVA, Net Total, Total incl. VAT, Amount Due", status["review_reason"])
 		result = check_readiness(source.name)
 		self.assertEqual((result["invoice"]["status"], result["receipt"]["status"]), ("Ready", "Ready"))
 		self.assertTrue(any("Microvista omitted" in warning for warning in result["warnings"]))
@@ -190,6 +194,76 @@ class TestInboundUnits(IntegrationTestCase):
 			draft = create(source.name)
 			self.assertTrue(draft.is_new())
 			self.assertEqual(draft.grand_total, 945)
+
+	def test_only_omitted_totals_are_provisional(self):
+		frappe.db.savepoint("supplier_totals")
+		self.addCleanup(frappe.db.rollback, save_point="supplier_totals")
+
+		def receive(order, document):
+			detail = purchase_detail()
+			detail["InvoiceDetail"].update(
+				InvoiceTotalAmountWithoutTax=700,
+				InvoiceTotalTaxAmount=vat,
+				InvoiceTotalAmountWithTax=700 + vat,
+				PaidAmount=paid,
+				AmountDueForPayment=700 + vat - paid,
+			)
+			if omitted:
+				del detail["InvoiceDetail"][omitted]
+			detail["Additional"]["PurchaseOrderReference"] = order.name
+			detail["Items"][0].update(
+				ItemBuyerIdentifier=order.items[0].item_code,
+				InvoiceLinePurchaseOrderReference=order.name,
+				ItemNetPrice=350,
+				InvoiceLineNetAmount=700,
+				VatLineAmount=35 if vat else 0,
+			)
+			received = read_purchase({"invoiceMasterId": "ref-42", "taxAmount": 30}, detail)
+			document.model, document.preparation = received.model, received.preparation
+
+		for omitted, missing, vat, paid in (
+			("AmountDueForPayment", "Amount Due", 30, 0),
+			("InvoiceTotalTaxAmount", "VAT", 30, 0),
+			("InvoiceTotalAmountWithTax", "Total incl. VAT", 30, 0),
+			(None, "", 30, 730),
+			(None, "", 0, 0),
+		):
+			with self.subTest(omitted=omitted, vat=vat):
+				frappe.db.rollback(save_point="supplier_totals")
+				source = make_source(rate=350, before_fetch=receive)
+				source.save().reload()
+				self.assertEqual(source.missing_totals, missing)
+				self.assertEqual(source.status, "Needs Review" if missing else "Ready")
+				self.assertEqual(
+					(source.net_total, source.tax_amount, source.grand_total), (700, vat, 700 + vat)
+				)
+				self.assertEqual(source.amount_due, 700 + vat - paid)
+				result = check_readiness(source.name)
+				self.assertEqual(
+					(result["invoice"]["status"], result["receipt"]["status"]), ("Ready", "Ready")
+				)
+				checks = ["\n".join(result["warnings"])]
+				for create in (make_purchase_receipt, create_invoice):
+					frappe.db.savepoint("draft")
+					draft = create(source.name)
+					self.assertEqual((draft.net_total, draft.grand_total), (700, 735))
+					draft.set("taxes", [])
+					frappe.clear_messages()
+					draft.insert().reload()
+					self.assertEqual(draft.grand_total, 700)
+					checks.append("\n".join(m["message"] for m in frappe.get_message_log()))
+					frappe.db.rollback(save_point="draft")
+
+				if not vat:
+					for messages in checks[1:]:
+						self.assertNotIn("calculated total", messages)
+					continue
+				vat_label = "provisional" if missing == "VAT" else "supplier"
+				gross_label = "provisional" if missing == "Total incl. VAT" else "supplier"
+				for messages in checks:
+					self.assertIn(f"Input VAT: {vat_label} total 30", messages)
+					self.assertIn(f"VAT on supplier lines: {vat_label} total 30", messages)
+					self.assertIn(f"Grand Total: {gross_label} total 730", messages)
 
 	def test_group_price_basis_reaches_both_purchase_drafts(self):
 		frappe.db.savepoint("group_price")
