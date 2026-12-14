@@ -140,8 +140,57 @@ class TestSourceVAT(UnitTestCase):
 				issues = list(_source_issues(document.model, document.preparation))
 				self.assertEqual(bool(issues), needs_review)
 
+	def test_missing_detail_totals_are_distinct_from_zero_and_list_values(self):
+		detail = purchase_detail()
+		row = {"invoiceMasterId": "ref-42", "totalAmount": 700, "taxAmount": 30}
+		detail["InvoiceDetail"] = {"InvoiceTotalTaxAmount": " ", "AmountDueForPayment": None}
+		document = read_purchase(row, detail)
+		self.assertEqual(
+			document.preparation["missing_totals"], "VAT, Net Total, Total incl. VAT, Amount Due"
+		)
+
+		detail["InvoiceDetail"].update(
+			InvoiceTotalTaxAmount=30,
+			InvoiceTotalAmountWithoutTax=700,
+			InvoiceTotalAmountWithTax=730,
+			PaidAmount=730,
+			AmountDueForPayment=0,
+		)
+		document = read_purchase(row, detail)
+		self.assertEqual(document.preparation["missing_totals"], "")
+		self.assertEqual(document.model["payable"], 0)
+
 
 class TestInboundUnits(IntegrationTestCase):
+	def test_incomplete_totals_warn_without_blocking_either_draft(self):
+		frappe.db.savepoint("missing_totals")
+		self.addCleanup(frappe.db.rollback, save_point="missing_totals")
+
+		def without_totals(order, document):
+			detail = purchase_detail()
+			detail["InvoiceDetail"].clear()
+			detail["Additional"]["PurchaseOrderReference"] = order.name
+			detail["Items"][0].update(
+				ItemBuyerIdentifier=order.items[0].item_code, InvoiceLinePurchaseOrderReference=order.name
+			)
+			received = read_purchase({"invoiceMasterId": "ref-42"}, detail)
+			document.model, document.preparation = received.model, received.preparation
+
+		source = make_source(before_fetch=without_totals)
+		self.assertEqual(source.status, "Needs Review")
+		self.assertIn("Microvista omitted", source.review_reason)
+		source.save().reload()
+		self.assertEqual(purchase_status(source.name)["status"], "Needs Review")
+		self.assertIn("Amount Due", source.review_reason)
+		result = check_readiness(source.name)
+		self.assertEqual((result["invoice"]["status"], result["receipt"]["status"]), ("Ready", "Ready"))
+		self.assertTrue(any("Microvista omitted" in warning for warning in result["warnings"]))
+		self.assertFalse(any("supplier total 0" in warning for warning in result["warnings"]))
+		for create in (make_purchase_receipt, create_invoice):
+			draft = create(source.name)
+			self.assertTrue(draft.is_new())
+			self.assertEqual(draft.grand_total, 945)
+
 	def test_group_price_basis_reaches_both_purchase_drafts(self):
 		frappe.db.savepoint("group_price")
 		self.addCleanup(frappe.db.rollback, save_point="group_price")

@@ -50,6 +50,7 @@
   "seller_trn",
   "sender_column",
   "uuid",
+  "missing_totals",
   "source_issue"
  ],
  "fields": [
@@ -368,6 +369,14 @@
    "set_only_once": 1
   },
   {
+   "fieldname": "missing_totals",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Missing Totals",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
    "fieldname": "source_issue",
    "fieldtype": "Small Text",
    "hidden": 1,
@@ -377,7 +386,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-13 16:43:00.000000",
+ "modified": "2026-12-14 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "name": "UAE Inbound Invoice",

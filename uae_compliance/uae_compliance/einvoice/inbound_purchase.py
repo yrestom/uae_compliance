@@ -769,7 +769,12 @@ def purchase_warnings(doc, target, plan=None):
 	):
 		actual = flt(actual, target.precision("grand_total"))
 		if flt(actual - source, target.precision("grand_total")):
-			warnings.append(_("{0}: supplier total {1}, calculated total {2}.").format(label, source, actual))
+			message = (
+				_("{0}: provisional total {1}, calculated total {2}.")
+				if doc.missing_totals
+				else _("{0}: supplier total {1}, calculated total {2}.")
+			)
+			warnings.append(message.format(label, source, actual))
 	if target.doctype == PI:
 		precision = target.precision("rounding_adjustment")
 		supplier_rounding = flt(doc.rounding_amount, precision)

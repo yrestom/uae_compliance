@@ -118,6 +118,8 @@ If **Tronstride** lists a document but its XML file is unavailable, run **Fetch 
 6. If the purchase is already recorded, check the links shown above **Purchasing**. To resolve an ambiguous match, select the submitted **Existing Purchase Invoice** or expand the item and choose **Existing Purchase Receipt** and **Purchase Receipt Line**. You can select a receipt even without an order.
 7. Choose **Save** to keep these selections. Saving creates no suppliers, items or purchase transactions. Read **Review Reason** for any missing details, differences or remaining quantities.
 
+If Microvista omits required totals, **Review Reason** names the missing amounts. The overall status shows **Needs Review** even when the individual purchase actions are ready. A value taken from the purchase list may exclude VAT, and a displayed zero may stand for a missing amount. You can still open available drafts. Compare their totals with the supplier document before posting. An explicit zero **Amount Due** after full payment is valid.
+
 The same provider reference is skipped on later fetches. A second reference for the same seller and UUID in the same company and environment stays in the log. Different details for that UUID require review. **Invalid** documents and uncertain or unsupported document types stay in the log for investigation. Check **Errors** or **Status Detail**.
 
 ### Review a supplier credit note
