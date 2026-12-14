@@ -168,6 +168,7 @@ The **UAE Compliance** workspace (top level) shows number cards and charts for s
 | You see | Likely cause |
 |---|---|
 | "Invalid E-Invoice" on submit | A required identifier or address detail is missing; the message lists each. |
+| Microvista reports “Buyer VAT identifier (IBT-049-1) is required.” | Open **Errors** in the **E-Invoice Log**. If the UAE buyer is VAT registered, check **TRN** on **Customer**. Otherwise, leave **TRN** blank and ask Microvista which buyer identifier it accepts before amending the invoice. Never enter a TIN or trade licence number as the TRN. |
 | TRN or TIN rejected | It does not match the pattern in UAE Compliance Settings (15 digits starting 1 ending 03; 10 digits starting 1). |
 | Box 1 is zero for a standard rated sale | The invoice has no VAT Emirate, or its VAT is not on the Output VAT account. |
 | A purchase is missing from Box 9 | It is blocked input VAT, attributed to exempt supplies, or not Standard Rated. |

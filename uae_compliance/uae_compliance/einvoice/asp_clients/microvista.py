@@ -32,6 +32,7 @@ from uae_compliance.exceptions import (
 	ServiceProviderError,
 	ServiceProviderLimitExceededError,
 )
+from uae_compliance.uae_compliance.constants import pint_ae
 from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_CLEARED,
 	STATUS_DELIVERED,
@@ -250,6 +251,21 @@ class MicrovistaASP(ASPClient):
 				raise ServiceProviderError(
 					_("Microvista has invoice {0} but has not listed it yet. Try again.").format(
 						document.number
+					)
+				)
+
+			buyer = document.model["buyer"]
+			if (
+				"Buyer VAT identifier (IBT-049-1) is required." in problems
+				and not buyer["trn"]
+				and buyer["address"].get("country") == "AE"
+				and document.model["transaction_flags"][pint_ae.FLAG_EXPORT] == "0"
+			):
+				problems.append(
+					_(
+						"If the buyer is VAT registered, check the TRN on the Customer record. "
+						"Otherwise, leave TRN blank and ask Microvista which buyer identifier to use "
+						"before amending the invoice."
 					)
 				)
 
