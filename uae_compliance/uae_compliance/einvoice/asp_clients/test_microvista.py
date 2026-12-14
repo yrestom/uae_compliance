@@ -15,6 +15,7 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_REJECTED,
 	STATUS_SUBMITTED,
 )
+from uae_compliance.uae_compliance.einvoice import pipeline
 from uae_compliance.uae_compliance.einvoice.asp_client import OutgoingDocument, ProviderConfig
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import (
 	MicrovistaASP,
@@ -34,6 +35,24 @@ def reply(body, status=200):
 	response.status_code = status
 	response.json.return_value = body
 	return response
+
+
+def sales_page(*rows):
+	return {"success": True, "data": {"paginationData": list(rows)}}
+
+
+def sales_row(model, **overrides):
+	return {
+		"invoiceMasterId": "inv-9",
+		"invoiceNumber": model["number"],
+		"invoiceDate": frappe.utils.getdate(model["issue_date"]).strftime("%d-%m-%Y"),
+		"sellerTRN": model["seller"]["trn"],
+		"buyerTRN": model["buyer"]["trn"],
+		"totalAmount": model["totals"]["tax_exclusive"],
+		"taxAmount": model["totals"]["tax_total"],
+		"totalCount": 1,
+		**overrides,
+	}
 
 
 class TestMicrovista(EInvoiceTestCase):
@@ -120,6 +139,59 @@ class TestMicrovista(EInvoiceTestCase):
 			with self.assertRaisesRegex(ProviderRejectedError, "Buyer TRN is invalid"):
 				self.provider.submit(self.document(), "key")
 
+	def submit_for_microvista(self):
+		from uae_compliance.tests import disable_einvoicing, enable_einvoicing
+
+		invoice = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
+		previous = enable_einvoicing(
+			self.company,
+			provider="Microvista",
+			endpoint_url="https://asp.example/",
+			client_id="api-secret",
+			client_secret="secret-key",
+			extra_config='{"client_code":"CC1"}',
+		)
+		self.addCleanup(disable_einvoicing, self.company, previous)
+		with patch("frappe.enqueue"):
+			invoice.submit()
+		log = pipeline.get_log(invoice.name)
+		return invoice, log
+
+	def test_missing_buyer_vat_rejection_keeps_the_reason_and_guides_the_user(self):
+		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_trn", "")
+		invoice, log = self.submit_for_microvista()
+		reason = "Buyer VAT identifier (IBT-049-1) is required."
+		failed = {"success": True, "statusCode": 3, "data": [{"message": reason}]}
+		with patch(POST, side_effect=[reply(TOKEN), reply(failed)]) as post:
+			pipeline.submit_log(log.name)
+
+		sent = post.call_args.kwargs["json"]
+		self.assertEqual(sent["invoiceDetail"]["amountDueForPayment"], 7875)
+		self.assertNotIn("vatIdentifier", sent["buyer"])
+		log.reload()
+		self.assertEqual(log.status, STATUS_REJECTED)
+		self.assertIn(reason, log.errors)
+		self.assertIn("TRN on the Customer", log.errors)
+		self.assertIn("leave TRN blank and ask Microvista", log.errors)
+		self.assertEqual(invoice.reload().uae_einvoice_status, STATUS_REJECTED)
+
+	def test_buyer_guidance_is_specific_to_the_missing_domestic_trn(self):
+		document = self.document()
+		buyer = document.model["buyer"]
+		reason = "Buyer VAT identifier (IBT-049-1) is required."
+		for trn, country, message in (
+			(buyer["trn"], "AE", reason),
+			("", "IN", reason),
+			("", "AE", "Buyer address is required."),
+		):
+			buyer["trn"] = trn
+			buyer["address"]["country"] = country
+			failed = {"success": True, "statusCode": 3, "data": message}
+			with patch.object(self.provider, "_call", return_value=failed):
+				with self.assertRaises(ProviderRejectedError) as error:
+					self.provider.submit(document, "key")
+			self.assertEqual(str(error.exception), message)
+
 	def test_a_bad_request_is_a_rejection(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"status": 400, "message": "Nope"})]):
 			self.assertRaises(ProviderRejectedError, self.provider.submit, self.document(), "key")
@@ -149,19 +221,7 @@ class TestMicrovista(EInvoiceTestCase):
 			"statusCode": 3,
 			"data": [{"message": "Invoice number already exists"}],
 		}
-		listing = {
-			"data": {
-				"paginationData": [
-					{"invoiceNumber": "OTHER", "invoiceMasterId": "x"},
-					{
-						"invoiceNumber": document.number,
-						"invoiceMasterId": "inv-9",
-						"invoiceStatus": 200,
-						"invoiceStatusText": "Delivered Successfully",
-					},
-				]
-			}
-		}
+		listing = sales_page(sales_row(document.model))
 		status = {
 			"success": True,
 			"data": {"invoicestatuscode": 200, "invoicestatus": "Delivered", "ftastatus": "Delivered"},
@@ -175,9 +235,7 @@ class TestMicrovista(EInvoiceTestCase):
 	def test_a_recovered_invoice_not_yet_at_the_fta_is_not_cleared(self):
 		document = self.document()
 		duplicate = {"success": False, "statusCode": 3, "data": ["Invoice number already exists"]}
-		listing = {
-			"data": {"paginationData": [{"invoiceNumber": document.number, "invoiceMasterId": "inv-9"}]}
-		}
+		listing = sales_page(sales_row(document.model, invoiceStatus=200))
 		status = {
 			"success": True,
 			"data": {"invoicestatuscode": 200, "invoicestatus": "Delivered", "ftastatus": "Pending"},
@@ -187,11 +245,106 @@ class TestMicrovista(EInvoiceTestCase):
 
 		self.assertEqual(result.status, STATUS_DELIVERED)
 
-	def test_a_duplicate_that_cannot_be_found_is_a_rejection(self):
-		duplicate = {"success": False, "statusCode": 3, "data": ["Invoice number already exists"]}
-		listing = {"data": {"paginationData": []}}
-		with patch(POST, side_effect=[reply(TOKEN), reply(duplicate), reply(listing)]):
-			self.assertRaises(ProviderRejectedError, self.provider.submit, self.document(), "key")
+	def test_a_duplicate_not_yet_listed_remains_retryable(self):
+		duplicate = {"success": True, "statusCode": 3, "data": "Invoice number already exists."}
+		with patch(POST, side_effect=[reply(TOKEN), reply(duplicate), reply(sales_page())]):
+			self.assertRaises(ServiceProviderError, self.provider.submit, self.document(), "key")
+
+	def test_retry_recovers_delayed_rejection_without_reissuing_the_invoice(self):
+		invoice, log = self.submit_for_microvista()
+		model = json.loads(log.payload)
+		listing = sales_page(sales_row(model, totalAmount=7500, taxAmount=375))
+		status = {
+			"success": True,
+			"data": {
+				"invoicestatuscode": 3,
+				"invoicestatus": "Failed at C2",
+				"invoiceErrors": [{"errorId": "ibr-102-ae", "errorText": "Additional VAT"}],
+			},
+		}
+		answers = [reply(TOKEN), requests.Timeout(), reply(sales_page()), reply(listing), reply(status)]
+		with patch(POST, side_effect=answers) as post:
+			pipeline.submit_log(log.name)
+			log.reload()
+			self.assertEqual(log.status, "Generated")
+			self.assertFalse(log.provider_reference)
+			pipeline.retry_log(log.name)
+
+		log.reload()
+		self.assertEqual((log.status, log.provider_reference), ("Rejected", "inv-9"))
+		self.assertEqual(log.status_detail, "ibr-102-ae: Additional VAT")
+		self.assertEqual(invoice.reload().uae_einvoice_status, "Rejected")
+		self.assertEqual(invoice.grand_total, 7875)
+		self.assertEqual(
+			[url.rsplit("/", 1)[-1] for url in self.calls(post)],
+			[
+				"generate-authtoken",
+				"generate-invoice",
+				"get-invoice-details",
+				"get-invoice-details",
+				"get-invoice-status",
+			],
+		)
+
+	def test_retry_sends_after_confirming_absence(self):
+		document = self.document()
+		document.metadata["retrying"] = True
+		saved = {"success": True, "statusCode": 1, "data": "inv-2"}
+		with patch.object(self.provider, "_call", side_effect=[sales_page(), sales_page(), saved]) as call:
+			self.assertEqual(self.provider.submit(document, "key").provider_reference, "inv-2")
+		self.assertEqual(
+			[c.args[0] for c in call.call_args_list],
+			["get-invoice-details", "get-invoice-details", "generate-invoice"],
+		)
+
+	def test_retry_requires_one_consistent_match_before_accepting_a_reference(self):
+		document = self.document()
+		document.metadata["retrying"] = True
+		row = sales_row(document.model)
+		other = dict(row, invoiceNumber="OTHER", invoiceMasterId="other")
+		for listing in (
+			{"success": True, "data": {}},
+			sales_page(dict(row, totalCount=2)),
+			sales_page(dict(row, totalCount=2), dict(row, invoiceMasterId="inv-10", totalCount=2)),
+			sales_page(dict(row, buyerTRN="different")),
+			sales_page(dict(row, sellerTRN="different")),
+			sales_page(dict(row, invoiceDate="01-01-2020")),
+			sales_page(dict(row, totalAmount=2100)),
+			sales_page(dict(row, taxAmount=0)),
+			sales_page(other, dict(other, invoiceNumber="ANOTHER", invoiceMasterId="another")),
+		):
+			with (
+				self.subTest(listing=listing),
+				patch.object(self.provider, "_call", return_value=listing) as call,
+			):
+				self.assertRaises(ServiceProviderError, self.provider.submit, document, "key")
+				self.assertEqual([c.args[0] for c in call.call_args_list], ["get-invoice-details"])
+
+	def test_retry_checks_every_page_and_keeps_the_id_when_status_is_unavailable(self):
+		document = self.document()
+		document.metadata["retrying"] = True
+		first = sales_page(
+			*[{"invoiceMasterId": str(i), "invoiceNumber": str(i), "totalCount": 501} for i in range(500)]
+		)
+		last = sales_page(sales_row(document.model, totalCount=501))
+		with patch.object(self.provider, "_call", side_effect=[first, last, GatewayTimeoutError()]) as call:
+			result = self.provider.submit(document, "key")
+		self.assertEqual((result.status, result.provider_reference), ("Submitted", "inv-9"))
+		self.assertEqual([c.kwargs["json"]["pageStart"] for c in call.call_args_list[:2]], [0, 500])
+		with patch.object(self.provider, "_call", side_effect=[first, first]):
+			self.assertRaises(ServiceProviderError, self.provider.submit, document, "key")
+
+	def test_retry_recovers_a_new_invoice_when_the_count_lags_behind_the_rows(self):
+		document = self.document()
+		document.metadata["retrying"] = True
+		row = sales_row(document.model)
+		listing = sales_page(dict(row, invoiceNumber="OTHER", invoiceMasterId="other"), row)
+		status = {"success": True, "data": {"invoicestatuscode": 3, "invoicestatus": "Failed at C2"}}
+		with patch.object(self.provider, "_call", side_effect=[listing, status, GatewayTimeoutError()]):
+			result = self.provider.submit(document, "key")
+		self.assertEqual(
+			(result.status, result.provider_reference, result.detail), ("Rejected", "inv-9", "Failed at C2")
+		)
 
 	# ---------------------------------------------------------------- status
 
@@ -200,7 +353,8 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(map_status(200, "Delivered", None)[0], STATUS_CLEARED)
 		self.assertEqual(map_status(200, "Delivered", "Pending", "Delivered")[0], STATUS_DELIVERED)
 		self.assertEqual(map_status(3, "Failed at ASP", None)[0], STATUS_REJECTED)
-		self.assertEqual(map_status(5, "", None)[0], STATUS_REJECTED)
+		for code in (4, 5, 6):
+			self.assertEqual(map_status(code, "", None)[0], STATUS_REJECTED)
 		self.assertEqual(map_status(None, "Failed validation", None)[0], STATUS_REJECTED)
 		self.assertEqual(map_status(1, "Saved", None)[0], STATUS_SUBMITTED)
 
@@ -416,6 +570,36 @@ class TestMicrovista(EInvoiceTestCase):
 
 	# ---------------------------------------------------------------- payload
 
+	def test_only_categories_on_the_invoice_are_sent(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
+		detail = to_payload(build_document(doc)[2])["invoiceDetail"]
+		self.assertEqual(
+			{key: value for key, value in detail.items() if key.startswith("tax")},
+			{
+				"taxableStandardRate": 7500,
+				"taxAmountStandardRate": 375,
+				"taxCategoryCodeStandardRate": "S",
+				"taxCategoryRateStandardRate": 5,
+			},
+		)
+		self.assertEqual(detail["invoiceTotalAmountWithTax"], 7875)
+		mixed = self.invoice(
+			[
+				{"item_code": "_Test EInv Service", "rate": 150},
+				{"item_code": "_Test EInv Zero", "rate": 100, "vat_rate": 0},
+			]
+		)
+		detail = to_payload(build_document(mixed)[2])["invoiceDetail"]
+		self.assertEqual(
+			(
+				detail["taxCategoryCodeZeroRated"],
+				detail["taxCategoryRateZeroRated"],
+				detail["taxAmountZeroRated"],
+			),
+			("Z", 0, 0),
+		)
+		self.assertIn("taxableStandardRate", detail)
+
 	def test_payload_keeps_required_buyer_keys_and_drops_other_empties(self):
 		_xml, _summary, model = build_document(self.invoice(submit=True))
 		payload = to_payload(model)
@@ -487,11 +671,15 @@ class TestMicrovista(EInvoiceTestCase):
 		line = out_of_scope["items"][1]
 		self.assertEqual(line["invoicedItemTaxCategoryCode"], "O")
 		self.assertNotIn("invoicedItemTaxRate", line)
+		self.assertEqual(out_of_scope["invoiceDetail"]["taxCategoryCodeNotSubjectToVAT"], "O")
+		self.assertNotIn("taxCategoryRateNotSubjectToVAT", out_of_scope["invoiceDetail"])
 
 		exempt = to_payload(
 			build_document(self.invoice([{"item_code": "_Test EInv Exempt", "rate": 300, "vat_rate": 0}]))[2]
 		)
 		self.assertEqual(exempt["invoice"]["invoiceTypeCode"], "480")
+		self.assertEqual(exempt["invoiceDetail"]["taxCategoryCodeExempted"], "E")
+		self.assertNotIn("taxCategoryRateExempted", exempt["invoiceDetail"])
 		self.assertEqual(exempt["items"][0]["vatLineAmount"], 0.0)
 		self.assertEqual(exempt["items"][0]["vatLineAmountInAED"], 0.0)
 

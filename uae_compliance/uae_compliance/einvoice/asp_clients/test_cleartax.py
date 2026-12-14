@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 import requests
+from lxml import etree
 
 from uae_compliance.exceptions import (
 	GatewayTimeoutError,
@@ -25,7 +26,7 @@ from uae_compliance.uae_compliance.einvoice.asp_clients.cleartax import (
 )
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
-from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase
+from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase, _find
 
 TOKEN = {"access_token": "tok-1", "valid_till": None}
 REQUEST = "uae_compliance.uae_compliance.einvoice.asp_clients.cleartax.requests.request"
@@ -206,6 +207,72 @@ class TestClearTax(EInvoiceTestCase):
 		invoice = json.loads(base64.b64decode(sent["documentData"]))
 		self.assertEqual(invoice["id"], document.number)
 		self.assertEqual(invoice["invoiceTypeCode"], {"value": "380"})
+
+	def assert_submitted_totals(self, doc, total, advance, due, rounding=0, *, issued_advance=None):
+		xml, _, model = build_document(doc, prepaid=issued_advance)
+		document = OutgoingDocument(number=doc.name, uuid=doc.uae_einvoice_uuid, xml=xml, model=model)
+		root = etree.fromstring(xml)
+
+		def receive(method, url, **kwargs):
+			sent = kwargs["json"]["documents"][0]
+			invoice = json.loads(base64.b64decode(sent["documentData"]))
+			totals = invoice["legalMonetaryTotal"]
+			self.assertEqual(invoice["documentCurrencyCode"], doc.currency)
+			for key, element, amount in (
+				("taxInclusiveAmount", "TaxInclusiveAmount", total),
+				("prepaidAmount", "PrepaidAmount", advance or None),
+				("payableRoundingAmount", "PayableRoundingAmount", rounding or None),
+				("payableAmount", "PayableAmount", due),
+			):
+				nodes = _find(root, f"cac:LegalMonetaryTotal/cbc:{element}")
+				if amount is None:
+					self.assertNotIn(key, totals)
+					self.assertFalse(nodes)
+				else:
+					self.assertEqual(totals[key], {"value": amount, "currencyID": doc.currency})
+					self.assertEqual(
+						(nodes[0].text, nodes[0].get("currencyID")), (f"{amount:.2f}", doc.currency)
+					)
+
+			balance = totals["taxInclusiveAmount"]["value"] - totals.get("prepaidAmount", {}).get("value", 0)
+			balance += totals.get("payableRoundingAmount", {}).get("value", 0)
+			if round(balance, 2) != totals["payableAmount"]["value"]:
+				return reply(failed("ibr-co-16", "Amount due"))
+			return reply(accepted())
+
+		frappe.cache().set_value(self.provider._token_key(), "tok")
+		with patch(REQUEST, side_effect=receive) as request:
+			result = self.provider.submit(document, "key")
+		request.assert_called_once()
+		self.assertEqual(result.status, STATUS_SUBMITTED)
+		return model["totals"]["prepaid"]
+
+	def test_submit_keeps_the_issued_advance_when_the_invoice_balance_changes(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service", "rate": 7500}])
+		doc.total_advance = 300
+		issued = self.assert_submitted_totals(doc, 7875, 300, 7575)
+
+		# The shared pipeline test covers the later payment and cancellation of the advance.
+		doc.outstanding_amount = doc.total_advance = 0
+		self.assert_submitted_totals(doc, 7875, 300, 7575, issued_advance=issued)
+
+	def test_submit_matches_xml_for_zero_full_and_foreign_currency_advances(self):
+		aed = self.invoice([{"item_code": "_Test EInv Service", "rate": 7500}])
+		self.assert_submitted_totals(aed, 7875, 0, 7875)
+		aed.total_advance = 7875
+		self.assert_submitted_totals(aed, 7875, 7875, 0)
+
+		usd = self.invoice([{"item_code": "_Test EInv Service", "rate": 99.50}])
+		usd.currency = "USD"
+		usd.conversion_rate = 3.6725
+		usd.disable_rounded_total = 0
+		usd.rounded_total = 104
+		usd.party_account_currency = "AED"
+		usd.total_advance = 36.73
+		self.assert_submitted_totals(usd, 104.48, 10, 94, -0.48)
+		usd.party_account_currency = "USD"
+		usd.total_advance = 104
+		self.assert_submitted_totals(usd, 104.48, 104, 0, -0.48)
 
 	def test_a_rule_failure_found_at_once_is_a_rejection_with_its_rule(self):
 		frappe.cache().set_value(self.provider._token_key(), "tok")

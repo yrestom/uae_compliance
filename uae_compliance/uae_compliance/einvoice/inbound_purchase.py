@@ -761,15 +761,21 @@ def purchase_warnings(doc, target, plan=None):
 		for tax in target.taxes
 		if tax.category in ("Total", "Valuation and Total") and tax.account_head == account
 	)
-	for label, source, actual in (
-		(_("Net Total"), doc.net_total, target.net_total),
-		(_("Input VAT"), doc.tax_amount, vat),
-		(_("Grand Total"), doc.grand_total, target.grand_total),
-		(_("VAT on supplier lines"), doc.tax_amount, sum(flt(row.tax_amount) for row in doc.items)),
+	missing = (doc.missing_totals or "").split(", ")
+	for label, source_label, source, actual in (
+		(_("Net Total"), "Net Total", doc.net_total, target.net_total),
+		(_("Input VAT"), "VAT", doc.tax_amount, vat),
+		(_("Grand Total"), "Total incl. VAT", doc.grand_total, target.grand_total),
+		(_("VAT on supplier lines"), "VAT", doc.tax_amount, sum(flt(row.tax_amount) for row in doc.items)),
 	):
 		actual = flt(actual, target.precision("grand_total"))
 		if flt(actual - source, target.precision("grand_total")):
-			warnings.append(_("{0}: supplier total {1}, calculated total {2}.").format(label, source, actual))
+			message = (
+				_("{0}: provisional total {1}, calculated total {2}.")
+				if source_label in missing
+				else _("{0}: supplier total {1}, calculated total {2}.")
+			)
+			warnings.append(message.format(label, source, actual))
 	if target.doctype == PI:
 		precision = target.precision("rounding_adjustment")
 		supplier_rounding = flt(doc.rounding_amount, precision)

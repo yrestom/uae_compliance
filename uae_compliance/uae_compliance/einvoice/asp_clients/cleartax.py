@@ -611,6 +611,7 @@ def to_payload(model: dict) -> dict:
 			"lineExtensionAmount": _amount(totals["line_total"], currency),
 			"taxExclusiveAmount": _amount(totals["tax_exclusive"], currency),
 			"taxInclusiveAmount": _amount(totals["tax_inclusive"], currency),
+			"prepaidAmount": _amount(totals["prepaid"], currency) if totals.get("prepaid") else None,
 			"payableRoundingAmount": _amount(totals["rounding"], currency) if totals["rounding"] else None,
 			"payableAmount": _amount(totals["payable"], currency),
 		},

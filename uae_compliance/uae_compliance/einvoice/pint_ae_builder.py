@@ -22,6 +22,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	CUSTOMIZATION_ID,
 	EMIRATE_SUBDIVISIONS,
 	ENDPOINT_BUYER_NOT_ON_NETWORK,
+	ENDPOINT_DEEMED_SUPPLY,
 	ENDPOINT_EXPORT,
 	ENDPOINT_SCHEME,
 	FLAG_AGENT_BILLING,
@@ -76,9 +77,9 @@ def build_xml(doc) -> tuple[bytes, dict]:
 	return PintAEBuilder(doc).build()
 
 
-def build_document(doc) -> tuple[bytes, dict, dict]:
+def build_document(doc, *, prepaid: float | None = None) -> tuple[bytes, dict, dict]:
 	"""The XML, its summary and the document model (the same figures as plain data)."""
-	return PintAEBuilder(doc).build_all()
+	return PintAEBuilder(doc, prepaid=prepaid).build_all()
 
 
 def _q(prefix: str, tag: str) -> str:
@@ -112,7 +113,7 @@ def _price(value) -> str:
 
 
 class PintAEBuilder:
-	def __init__(self, doc):
+	def __init__(self, doc, *, prepaid: float | None = None):
 		self.doc = doc
 		self.is_credit_note = bool(doc.get("is_return"))
 		# ERPNext holds a return's quantities and amounts as negatives; a PINT AE credit note states
@@ -124,6 +125,13 @@ class PintAEBuilder:
 		# The exchange rate is written with six decimals, so the AED figures use that same rate.
 		self.rate = flt(doc.get("conversion_rate"), 6) or 1
 		self.is_foreign = self.currency != "AED"
+		# ERPNext records allocated advances in the receivable account's currency. Later
+		# payments change the outstanding balance, not the amount paid at issue.
+		if prepaid is None:
+			prepaid = flt(doc.get("total_advance"))
+			if doc.get("party_account_currency") != self.currency:
+				prepaid /= self.rate
+		self.prepaid = flt(prepaid, 2)
 		self.lines: list[dict] = []
 		self.breakdown: dict[tuple[str, float], dict] = {}
 
@@ -227,10 +235,10 @@ class PintAEBuilder:
 					_("Row #{0}: {1} supplies cannot be sent as e-invoices yet.").format(row.idx, _(category))
 				)
 
+			detail = item_vat.get(row.idx)
 			if code == "S":
 				# A missing rate means the invoice does not say, so the standard rate applies; an explicit
 				# 0% on a standard rated row has no PINT AE category to be reported under.
-				detail = item_vat.get(row.idx)
 				vat_rate = detail.rate if detail and detail.rate is not None else STANDARD_VAT_RATE
 				if not vat_rate:
 					raise EInvoiceNotSupportedError(
@@ -250,6 +258,13 @@ class PintAEBuilder:
 			qty = flt(row.qty * self.sign) or 1
 			net_price = flt(net / qty, 6)
 			gross_price = flt(row.get("price_list_rate") or row.rate, 6)
+			if code == "S" and detail and detail.get("included_rate"):
+				# The price list includes VAT. ERPNext has already removed it from the line amount.
+				if gross_price > row.rate or row.get("distributed_discount_amount"):
+					gross_price = flt(gross_price / (1 + detail.included_rate / 100), 6)
+				else:
+					# Use the rounded line value so a fraction of a cent cannot become a discount.
+					gross_price = net_price
 
 			self.lines.append(
 				{
@@ -296,7 +311,7 @@ class PintAEBuilder:
 		if self.doc.get("rounded_total") and not self.doc.get("disable_rounded_total"):
 			self.rounding = flt(flt(self.doc.rounded_total) * self.sign - self.inclusive_total, 2)
 
-		self.payable = flt(self.inclusive_total + self.rounding, 2)
+		self.payable = flt(self.inclusive_total + self.rounding - self.prepaid, 2)
 		self._refuse_untracked_amounts()
 		self.tax_total_aed = flt(self.tax_total * self.rate, 2) if self.is_foreign else self.tax_total
 		self.inclusive_total_aed = (
@@ -361,6 +376,7 @@ class PintAEBuilder:
 				"tax_inclusive": self.inclusive_total,
 				"tax_inclusive_aed": self.inclusive_total_aed,
 				"rounding": self.rounding,
+				"prepaid": self.prepaid,
 				"payable": self.payable,
 			},
 		}
@@ -369,6 +385,7 @@ class PintAEBuilder:
 		row = line["row"]
 		item_type = self._item_type(row)
 		hsn_sac_code = frappe.db.get_value("Item", row.item_code, "uae_hsn_sac_code")
+		reason = self._exemption_reason(row) if line["code"] == "E" else None
 		return {
 			"id": row.idx,
 			"name": (row.item_name or row.item_code)[:200],
@@ -387,7 +404,10 @@ class PintAEBuilder:
 			"rate": line["rate"],
 			"vat_amount": line["vat"],
 			"total": line["total"],
-			"exemption_reason_code": self._exemption_reason(row) if line["code"] == "E" else None,
+			"exemption_reason_code": reason,
+			"exemption_reason_text": frappe.get_cached_value("UAE Exemption Reason", reason, "description")
+			if reason
+			else None,
 			"nature_code": self._nature_code(line),
 			"gtin": self._gtin(row) if line["code"] == REVERSE_CHARGE_CODE else None,
 			"amount_aed": flt(line["total"] * self.rate, 2),
@@ -417,6 +437,7 @@ class PintAEBuilder:
 			"line_total": self.line_total,
 			"tax_total": self.tax_total,
 			"inclusive_total": self.inclusive_total,
+			"prepaid": self.prepaid,
 			"payable": self.payable,
 			"rounding": self.rounding,
 			"lines": len(self.lines),
@@ -651,6 +672,10 @@ class PintAEBuilder:
 			"passport_country": self._country_code(customer.uae_passport_country),
 			"address": address,
 		}
+		if self._is_deemed_supply:
+			# The reporting address is independent of the buyer's tax identity.
+			buyer["endpoint"] = ENDPOINT_DEEMED_SUPPLY
+			buyer["tin"] = customer.uae_tin
 		return seller, buyer
 
 	def _parties(self, root):
@@ -819,6 +844,8 @@ class PintAEBuilder:
 		_add(total, "cbc", "LineExtensionAmount", _amount(self.line_total), currencyID=self.currency)
 		_add(total, "cbc", "TaxExclusiveAmount", _amount(self.line_total), currencyID=self.currency)
 		_add(total, "cbc", "TaxInclusiveAmount", _amount(self.inclusive_total), currencyID=self.currency)
+		if self.prepaid:
+			_add(total, "cbc", "PrepaidAmount", _amount(self.prepaid), currencyID=self.currency)
 		if self.rounding:
 			_add(total, "cbc", "PayableRoundingAmount", _amount(self.rounding), currencyID=self.currency)
 		_add(total, "cbc", "PayableAmount", _amount(self.payable), currencyID=self.currency)
