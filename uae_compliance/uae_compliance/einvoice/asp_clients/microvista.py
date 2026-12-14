@@ -38,7 +38,11 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_REJECTED,
 	STATUS_SUBMITTED,
 )
-from uae_compliance.uae_compliance.constants.pint_ae import ENDPOINT_SCHEME, LEGAL_REGISTRATION_TYPES
+from uae_compliance.uae_compliance.constants.pint_ae import (
+	ENDPOINT_SCHEME,
+	LEGAL_REGISTRATION_TYPES,
+	OUT_OF_SCOPE_INVOICE_TYPE_CODE,
+)
 from uae_compliance.uae_compliance.einvoice.asp_client import (
 	ASPClient,
 	InboundDocument,
@@ -47,6 +51,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	SubmitResult,
 )
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import (
+	_fields,
 	_iso_date,
 	_tin,
 	read_purchase,
@@ -271,7 +276,7 @@ class MicrovistaASP(ASPClient):
 		issued = document.model["issue_date"]
 		seen = set()
 		total = None
-		reference = None
+		candidate = None
 		while True:
 			body = self._call(
 				"get-invoice-details",
@@ -295,22 +300,30 @@ class MicrovistaASP(ASPClient):
 					)
 				seen.add(row_id)
 				if row["invoiceNumber"] == document.number:
-					if reference or not _matches_invoice(row, document.model):
+					if candidate or not _matches_invoice_values(row, document.model):
 						raise ServiceProviderError(
 							_(
 								"Check invoice {0} in Microvista. Its number does not identify a single matching invoice."
 							).format(document.number)
 						)
-					reference = row_id
+					candidate = row
 
 			if len(rows) < SALES_PAGE_SIZE:
 				break
 
 		# totalCount can lag a new invoice. Extra rows can establish a match, never an absence.
-		if total is not None and (len(seen) < total or (len(seen) > total and not reference)):
+		if total is not None and (len(seen) < total or (len(seen) > total and not candidate)):
 			raise ServiceProviderError(_("Microvista returned an incomplete sales invoice list. Try again."))
-		if not reference:
+		if not candidate:
 			return None
+
+		reference = candidate["invoiceMasterId"]
+		if not self._matches_seller(candidate, document.model):
+			raise ServiceProviderError(
+				_("Check invoice {0} in Microvista. Its seller could not be verified.").format(
+					document.number
+				)
+			)
 
 		# Only the status endpoint can confirm clearance. Keep the ID for normal polling if it is down.
 		try:
@@ -324,6 +337,39 @@ class MicrovistaASP(ASPClient):
 			status=current.status,
 			detail=current.detail or _("Already held by Microvista"),
 			raw_response=current.raw_response,
+		)
+
+	def _matches_seller(self, row: dict, model: dict) -> bool:
+		seller = model["seller"]
+		if (
+			row.get("sellerTRN")
+			or row.get("sellerElectronicID")
+			or model["type_code"] != OUT_OF_SCOPE_INVOICE_TYPE_CODE
+		):
+			if seller["trn"]:
+				return row.get("sellerTRN") == seller["trn"]
+			return _tin(row.get("sellerElectronicID")) == seller["endpoint"]
+
+		# Microvista omits both seller identifiers from its sales list for type 480.
+		endpoint = seller["endpoint"]
+
+		reference = row["invoiceMasterId"]
+		body = self._call(
+			"get-invoice-details-by-id", check_status=True, params={"invoiceId": reference}, json={}
+		)
+		if not body.get("success") or not isinstance(body.get("data"), dict):
+			return False
+		data = _fields(body["data"])
+		if not isinstance(data.get("invoice"), dict) or not isinstance(data.get("seller"), dict):
+			return False
+		invoice, party = _fields(data["invoice"]), _fields(data["seller"])
+		return (
+			invoice.get("invoicemasterid") == reference
+			and invoice.get("invoicenumber") == model["number"]
+			and invoice.get("invoicetypecode") == OUT_OF_SCOPE_INVOICE_TYPE_CODE
+			and party.get("tin") == endpoint
+			and _tin(party.get("electronicaddress")) == endpoint
+			and (not party.get("vatidentifier") or party["vatidentifier"] == seller["trn"])
 		)
 
 	def get_status(self, provider_reference: str) -> StatusResult:
@@ -457,17 +503,12 @@ class MicrovistaASP(ASPClient):
 # ---------------------------------------------------------------------- mapping
 
 
-def _matches_invoice(row: dict, model: dict) -> bool:
+def _matches_invoice_values(row: dict, model: dict) -> bool:
 	"""Compare the same-day sale to the submitted invoice. The sales list gives the net before VAT."""
-	seller, buyer = model["seller"], model["buyer"]
+	buyer = model["buyer"]
 	totals = model["totals"]
 	return (
 		_iso_date(row.get("invoiceDate") or "") == model["issue_date"]
-		and (
-			row.get("sellerTRN") == seller["trn"]
-			if seller["trn"]
-			else _tin(row.get("sellerElectronicID")) == seller["endpoint"]
-		)
 		and (
 			row.get("buyerTRN") == buyer["trn"]
 			if buyer["trn"]
@@ -588,7 +629,7 @@ def _build_payload(model: dict) -> dict:
 			"legalRegistrationIdentifierType": LEGAL_REGISTRATION_TYPES.get(seller["legal_type"]),
 			"authorityName": seller["authority"],
 			"passportIssuingCountryCode": seller.get("passport_country"),
-			"vatIdentifier": seller["trn"],
+			"vatIdentifier": None if model["type_code"] == OUT_OF_SCOPE_INVOICE_TYPE_CODE else seller["trn"],
 			"tin": seller["endpoint"],
 			"electronicaddressScheme": ENDPOINT_SCHEME,
 			"electronicAddress": seller["endpoint"],
@@ -659,6 +700,7 @@ def _build_payload(model: dict) -> dict:
 				"vatLineAmountInAED": line["vat_amount_aed"] or 0.0,
 				"vatLineAmount": line["vat_amount"] if line["category_code"] != "E" else 0.0,
 				"taxExemptionReasonCode": line["exemption_reason_code"],
+				"taxExemptionReasonText": (line.get("exemption_reason_text") or "")[:50],
 			}
 			for line in model["lines"]
 		],

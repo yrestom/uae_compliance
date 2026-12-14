@@ -369,6 +369,7 @@ class PintAEBuilder:
 		row = line["row"]
 		item_type = self._item_type(row)
 		hsn_sac_code = frappe.db.get_value("Item", row.item_code, "uae_hsn_sac_code")
+		reason = self._exemption_reason(row) if line["code"] == "E" else None
 		return {
 			"id": row.idx,
 			"name": (row.item_name or row.item_code)[:200],
@@ -387,7 +388,10 @@ class PintAEBuilder:
 			"rate": line["rate"],
 			"vat_amount": line["vat"],
 			"total": line["total"],
-			"exemption_reason_code": self._exemption_reason(row) if line["code"] == "E" else None,
+			"exemption_reason_code": reason,
+			"exemption_reason_text": frappe.get_cached_value("UAE Exemption Reason", reason, "description")
+			if reason
+			else None,
 			"nature_code": self._nature_code(line),
 			"gtin": self._gtin(row) if line["code"] == REVERSE_CHARGE_CODE else None,
 			"amount_aed": flt(line["total"] * self.rate, 2),
