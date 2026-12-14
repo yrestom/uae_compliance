@@ -18,7 +18,9 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	CUSTOMIZATION_ID,
 	EMIRATE_SUBDIVISIONS,
 	ENDPOINT_BUYER_NOT_ON_NETWORK,
+	ENDPOINT_DEEMED_SUPPLY,
 	ENDPOINT_EXPORT,
+	ENDPOINT_SCHEME,
 	GTIN_SCHEME,
 	INVOICE_TYPE_CODE,
 	NO_VAT_CATEGORY_CODES,
@@ -112,7 +114,7 @@ def _check_header(xml, is_credit_note: bool) -> list[str]:
 	return errors
 
 
-PREDEFINED_BUYER_ENDPOINTS = (ENDPOINT_BUYER_NOT_ON_NETWORK, ENDPOINT_EXPORT, "9900000097")
+PREDEFINED_BUYER_ENDPOINTS = (ENDPOINT_BUYER_NOT_ON_NETWORK, ENDPOINT_EXPORT, ENDPOINT_DEEMED_SUPPLY)
 
 
 def _check_parties(xml) -> list[str]:
@@ -388,6 +390,21 @@ def _check_currency(xml) -> list[str]:
 
 def _check_conditional(xml, is_credit_note: bool, line_tag: str) -> list[str]:
 	errors = []
+	flags = _text(xml, "cbc:ProfileExecutionID")
+	is_deemed = flags[1:2] == "1"
+	buyer_endpoint = "cac:AccountingCustomerParty/cac:Party/cbc:EndpointID"
+	if is_deemed:
+		if _text(xml, f"{buyer_endpoint}[@schemeID='{ENDPOINT_SCHEME}']") != ENDPOINT_DEEMED_SUPPLY:
+			errors.append(
+				_("A deemed supply must use the buyer endpoint {0}:{1}.").format(
+					ENDPOINT_SCHEME, ENDPOINT_DEEMED_SUPPLY
+				)
+			)
+	elif _text(xml, buyer_endpoint) == ENDPOINT_DEEMED_SUPPLY:
+		errors.append(
+			_("Only a deemed supply can use the buyer endpoint {0}.").format(ENDPOINT_DEEMED_SUPPLY)
+		)
+
 	if is_credit_note:
 		reason = _text(xml, "cac:DiscrepancyResponse/cbc:ResponseCode")
 		if reason != "VD" and not _x(xml, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"):
@@ -399,7 +416,6 @@ def _check_conditional(xml, is_credit_note: bool, line_tag: str) -> list[str]:
 	else:
 		# A deemed supply has no consideration, so it needs neither a due date nor payment means
 		# (rules ibr-127-ae and ibr-191-ae).
-		is_deemed = _text(xml, "cbc:ProfileExecutionID")[1:2] == "1"
 		payable = flt(_text(xml, "cac:LegalMonetaryTotal/cbc:PayableAmount"))
 		if payable > 0 and not _text(xml, "cbc:DueDate") and not is_deemed:
 			errors.append(_("An invoice with an amount due needs a due date."))
@@ -412,7 +428,6 @@ def _check_conditional(xml, is_credit_note: bool, line_tag: str) -> list[str]:
 	):
 		errors.append(_("A reverse charge supply needs the buyer's TRN."))
 
-	flags = _text(xml, "cbc:ProfileExecutionID")
 	line_categories = {
 		_text(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:ID")
 		for line in _x(xml, "cac:InvoiceLine | cac:CreditNoteLine")
