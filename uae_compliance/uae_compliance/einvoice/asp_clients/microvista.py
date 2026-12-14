@@ -9,7 +9,7 @@ Behaviour was established against its sandbox:
 - `generate-invoice` answers HTTP 200 with `statusCode` 1 and the invoice id as `data` once the invoice
   is saved. A problem it can see at once comes back as `statusCode` 3 ("Validation failed") with
   messages; a number that was already used is one of them. Problems found by the PINT AE rules arrive
-  later, as a failed status with the rule IDs and texts under `get-invoice-errors`.
+  later, as a failed status with the rule IDs and texts in `invoiceErrors`.
 - Status is by invoice id, passed as the `invoiceId` query parameter.
 - Received invoices are listed per taxpayer and fetched by id as JSON.
 
@@ -46,16 +46,21 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	StatusResult,
 	SubmitResult,
 )
-from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import read_purchase
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import (
+	_iso_date,
+	_tin,
+	read_purchase,
+)
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.registry import register_provider
 
 # The token lasts 360 seconds; it is renewed a minute early.
 TOKEN_TTL = 300
 PAGE_SIZE = 100
+SALES_PAGE_SIZE = 500
 MAX_PURCHASE_PAGE_SIZE = 2000
 # Statuses of an invoice that failed, by code. The text also starts with "Failed".
-FAILED_CODES = (3, 5)
+FAILED_CODES = (3, 4, 5, 6)
 DELIVERED_CODE = 200
 DUPLICATE_MESSAGE = "already exists"
 
@@ -201,12 +206,18 @@ class MicrovistaASP(ASPClient):
 	def _rows(body: dict) -> list[dict]:
 		"""The rows of a listing. A listing that failed is an error to retry, not an empty page."""
 		data = body.get("data")
-		if body.get("success") is False or not isinstance(data, dict):
+		rows = data.get("paginationData") if isinstance(data, dict) else None
+		if not body.get("success") or not isinstance(rows, list):
 			raise ServiceProviderError(
 				_("Microvista could not give the list: {0}").format(body.get("message"))
 			)
 
-		return data.get("paginationData") or []
+		if any(
+			not isinstance(row, dict) or not row.get("invoiceMasterId") or not row.get("invoiceNumber")
+			for row in rows
+		):
+			raise ServiceProviderError(_("Microvista returned a sales invoice without an ID or number."))
+		return rows
 
 	# ------------------------------------------------------------------ the interface
 
@@ -219,10 +230,13 @@ class MicrovistaASP(ASPClient):
 		self._purchase_rows(today, today, 0, 1)
 
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
-		"""Send the invoice. Microvista identifies an invoice by its number and has no idempotency key,
-		so a number that already exists is looked up instead of being treated as a failure: that is
-		what a retry looks like when the first attempt reached Microvista but its answer did not
-		reach us."""
+		"""A repeat can replace a failed invoice at Microvista, which has no idempotency key."""
+		if document.metadata.get("retrying"):
+			# A new invoice can briefly be absent from a complete listing. Check again before sending.
+			existing = self._find_existing(document) or self._find_existing(document)
+			if existing:
+				return existing
+
 		body = self._call("generate-invoice", json=to_payload(document.model))
 
 		if body.get("status") == 400 or (not body.get("success") and body.get("statusCode") != 3):
@@ -231,7 +245,13 @@ class MicrovistaASP(ASPClient):
 		if body.get("statusCode") == 3:
 			problems = self._problems(body)
 			if any(DUPLICATE_MESSAGE in problem.lower() for problem in problems):
-				return self._find_existing(document)
+				if existing := self._find_existing(document):
+					return existing
+				raise ServiceProviderError(
+					_("Microvista has invoice {0} but has not listed it yet. Try again.").format(
+						document.number
+					)
+				)
 
 			raise ProviderRejectedError("; ".join(problems))
 
@@ -246,45 +266,64 @@ class MicrovistaASP(ASPClient):
 			raw_response=frappe.as_json(body),
 		)
 
-	def _find_existing(self, document: OutgoingDocument) -> SubmitResult:
-		"""The invoice Microvista already holds under this number, found among the taxpayer's invoices
-		of the day it was issued."""
+	def _find_existing(self, document: OutgoingDocument) -> SubmitResult | None:
+		"""Only a complete list can establish that a number is absent or unique."""
 		issued = document.model["issue_date"]
-		start = 0
+		seen = set()
+		total = None
+		reference = None
 		while True:
 			body = self._call(
 				"get-invoice-details",
+				check_status=True,
 				json={
 					"fromDate": f"{issued}T00:00:00.000Z",
 					"toDate": f"{issued}T23:59:59.000Z",
-					"pageSize": PAGE_SIZE,
-					"pageStart": start,
+					"pageSize": SALES_PAGE_SIZE,
+					"pageStart": len(seen),
 					"tin": self.taxpayer_tin,
 				},
 			)
 			rows = self._rows(body)
+			if rows and total is None:
+				total = cint(rows[0].get("totalCount"))
 			for row in rows:
-				if row.get("invoiceNumber") == document.number:
-					# The list has no FTA status, so the invoice's own status decides: delivered at the
-					# provider is not yet cleared by the FTA.
-					reference = row["invoiceMasterId"]
-					current = self.get_status(reference)
-					return SubmitResult(
-						provider_reference=reference,
-						status=current.status,
-						detail=current.detail or _("Already held by Microvista"),
-						raw_response=current.raw_response,
+				row_id = row["invoiceMasterId"]
+				if row_id in seen or not total or cint(row.get("totalCount")) != total:
+					raise ServiceProviderError(
+						_("Microvista returned an inconsistent sales invoice list. Try again.")
 					)
+				seen.add(row_id)
+				if row["invoiceNumber"] == document.number:
+					if reference or not _matches_invoice(row, document.model):
+						raise ServiceProviderError(
+							_(
+								"Check invoice {0} in Microvista. Its number does not identify a single matching invoice."
+							).format(document.number)
+						)
+					reference = row_id
 
-			if len(rows) < PAGE_SIZE:
+			if len(rows) < SALES_PAGE_SIZE:
 				break
 
-			start += PAGE_SIZE
+		# totalCount can lag a new invoice. Extra rows can establish a match, never an absence.
+		if total is not None and (len(seen) < total or (len(seen) > total and not reference)):
+			raise ServiceProviderError(_("Microvista returned an incomplete sales invoice list. Try again."))
+		if not reference:
+			return None
 
-		raise ProviderRejectedError(
-			_(
-				"Microvista says invoice number {0} exists, but it is not among the taxpayer's invoices of {1}."
-			).format(document.number, issued)
+		# Only the status endpoint can confirm clearance. Keep the ID for normal polling if it is down.
+		try:
+			current = self.get_status(reference)
+		except ServiceProviderError:
+			return SubmitResult(
+				provider_reference=reference, status=STATUS_SUBMITTED, detail=_("Awaiting Microvista status")
+			)
+		return SubmitResult(
+			provider_reference=reference,
+			status=current.status,
+			detail=current.detail or _("Already held by Microvista"),
+			raw_response=current.raw_response,
 		)
 
 	def get_status(self, provider_reference: str) -> StatusResult:
@@ -302,18 +341,19 @@ class MicrovistaASP(ASPClient):
 			data.get("buyerstatus"),
 		)
 		if status == STATUS_REJECTED:
-			detail = "; ".join(self._errors(provider_reference)) or detail
+			errors = _rule_errors(data.get("invoiceErrors"))
+			if not errors:
+				try:
+					response = self._call(
+						"get-invoice-errors", params={"invoiceId": provider_reference}, json={}
+					)
+					errors = _rule_errors(response.get("data"))
+				except (ServiceProviderError, requests.RequestException):
+					# The status is final even when the optional details are unavailable.
+					pass
+			detail = errors or detail
 
 		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
-
-	def _errors(self, provider_reference: str) -> list[str]:
-		"""The PINT AE rules a failed invoice broke, as "rule id: text"."""
-		body = self._call("get-invoice-errors", params={"invoiceId": provider_reference}, json={})
-		return [
-			f"{error.get('errorId')}: {error.get('errorText')}"
-			for error in (body.get("data") or [])
-			if isinstance(error, dict)
-		]
 
 	def _purchase_rows(self, start_date: date, end_date: date, start: int, size: int) -> list[dict]:
 		body = self._call(
@@ -417,6 +457,38 @@ class MicrovistaASP(ASPClient):
 # ---------------------------------------------------------------------- mapping
 
 
+def _matches_invoice(row: dict, model: dict) -> bool:
+	"""Compare the same-day sale to the submitted invoice. The sales list gives the net before VAT."""
+	seller, buyer = model["seller"], model["buyer"]
+	totals = model["totals"]
+	return (
+		_iso_date(row.get("invoiceDate") or "") == model["issue_date"]
+		and (
+			row.get("sellerTRN") == seller["trn"]
+			if seller["trn"]
+			else _tin(row.get("sellerElectronicID")) == seller["endpoint"]
+		)
+		and (
+			row.get("buyerTRN") == buyer["trn"]
+			if buyer["trn"]
+			else not row.get("buyerTRN") and row.get("buyerName") == buyer["legal_name"]
+		)
+		and row.get("totalAmount") == totals["tax_exclusive"]
+		and row.get("taxAmount") == totals["tax_total"]
+	)
+
+
+def _rule_errors(errors) -> str:
+	"""The PINT AE rules a failed invoice broke, as "rule id: text"."""
+	if not isinstance(errors, list):
+		return ""
+	return "; ".join(
+		": ".join(str(error[k]) for k in ("errorId", "errorText") if error.get(k))
+		for error in errors
+		if isinstance(error, dict) and (error.get("errorId") or error.get("errorText"))
+	)
+
+
 def _delivery(details: dict | None) -> dict:
 	if not details:
 		return {}
@@ -437,8 +509,8 @@ def map_status(
 	"""A Microvista status as one of ours, with the text to show.
 
 	Code 200 is delivered. It counts as Cleared once the FTA corner has it too, and as Delivered while
-	only the buyer's side does. Codes 3 and 5 (and anything that reads "Failed") are failures at the
-	seller's own provider and at the FTA. Everything else is still on its way."""
+	only the buyer's side does. Codes 3 through 6 (and anything that reads "Failed") are failures at the
+	provider, buyer, or FTA. Everything else is still on its way."""
 	text = text or ""
 	code = cint(code) if code is not None else None
 
@@ -453,17 +525,35 @@ def map_status(
 	return STATUS_SUBMITTED, text
 
 
+# Microvista uses different suffixes for the amounts and the category code/rate.
+VAT_FIELDS = {
+	"S": ("StandardRate", "StandardRate"),
+	"Z": ("ZeroRated", "ZeroRated"),
+	"E": ("Exempt", "Exempted"),
+	"AE": ("ReverseCharge", "VATReverseCharge"),
+	"O": ("NotSubject", "NotSubjectToVAT"),
+	"N": ("AdditionalVat", "StandardRateAdditionalVAT"),
+}
+
+
+def _vat_breakdown(entries: list[dict]) -> dict:
+	"""A zero amount on an actual category matters. An absent category must stay absent."""
+	fields = {}
+	for entry in entries:
+		code = entry["code"]
+		amount, category = VAT_FIELDS[code]
+		fields[f"taxable{amount}"] = entry["taxable"]
+		fields[f"taxAmount{amount}"] = entry["tax"]
+		fields[f"taxCategoryCode{category}"] = code
+		if code not in ("E", "O"):
+			fields[f"taxCategoryRate{category}"] = entry["rate"]
+	return fields
+
+
 def _build_payload(model: dict) -> dict:
 	seller, buyer = model["seller"], model["buyer"]
 	credit = model.get("credit_note") or {}
 	totals = model["totals"]
-	categories = {entry["code"]: entry for entry in model["breakdown"]}
-
-	def taxable(code):
-		return categories[code]["taxable"] if code in categories else 0.0
-
-	def tax(code):
-		return categories[code]["tax"] if code in categories else 0.0
 
 	return {
 		"invoice": {
@@ -536,18 +626,7 @@ def _build_payload(model: dict) -> dict:
 			"roundingAmount": totals["rounding"],
 			"amountDueForPayment": totals["payable"],
 			"invoiceTotalTaxAmountInTaxAccountingCurrency": totals["tax_total_aed"],
-			"taxableStandardRate": taxable("S"),
-			"taxAmountStandardRate": tax("S"),
-			"taxableZeroRated": taxable("Z"),
-			"taxAmountZeroRated": tax("Z"),
-			"taxableExempt": taxable("E"),
-			"taxAmountExempt": tax("E"),
-			"taxableReverseCharge": taxable("AE"),
-			"taxAmountReverseCharge": tax("AE"),
-			"taxableNotSubject": taxable("O"),
-			"taxAmountNotSubject": tax("O"),
-			"taxableAdditionalVat": taxable("N"),
-			"taxAmountAdditionalVat": tax("N"),
+			**_vat_breakdown(model["breakdown"]),
 		},
 		"delivery": _delivery(model.get("delivery")),
 		"payment": {
