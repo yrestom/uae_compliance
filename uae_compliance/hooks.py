@@ -264,6 +264,7 @@ before_migrate = "uae_compliance.patches.check_version_compatibility.execute"
 before_tests = "uae_compliance.tests.before_tests"
 
 doctype_js = {
+	"Customer": "public/js/customer.js",
 	"Purchase Invoice": "public/js/purchase_invoice.js",
 	"Item Tax Template": "uae_compliance/client_scripts/item_tax_template.js",
 	"Sales Order": "uae_compliance/client_scripts/transaction_tab.js",
@@ -271,6 +272,7 @@ doctype_js = {
 	"Sales Invoice": [
 		"uae_compliance/client_scripts/transaction_tab.js",
 		"uae_compliance/client_scripts/sales_invoice.js",
+		"public/js/sales_invoice.js",
 	],
 }
 

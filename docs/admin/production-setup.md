@@ -1,5 +1,13 @@
 # Production setup
 
+## Customers and outgoing invoices
+
+1. Test the upgrade on a copy of your site before rollout. Migration adds five Customer fields and leaves the answers blank. Company customers must meet the new requirements on their next save, even if e-invoicing is disabled.
+2. In **UAE Compliance**, open **UAE Master Data Issues** as an **Accounts Manager** or **System Manager**. Check Read access to Customer and Address. The report shows one row per issue on accessible records. Open each **Document** and follow [Set up a company customer](../UAE_COMPLIANCE_USER_GUIDE.md#set-up-a-company-customer). Repeat on production after migration. Confirm registration details with buyers before assigning statuses.
+3. Check native rights for each task. Staff creating customers with addresses need Create on Customer and Address. Corrections need Read and Write on the affected records. Invoice staff need access to linked records and the relevant Create, Write and Submit rights on Sales Invoice.
+4. Test [draft checks](../UAE_COMPLIANCE_USER_GUIDE.md#complete-an-invoice-before-saving) with manual entry, imports and any automated billing. An incomplete in-scope invoice fails on Save. Correct the source data and rerun the affected operation. Check the day before and the day of a buyer’s **Mandatory From** date.
+5. Confirm foreign buyer identifiers and Peppol schemes with the provider before rollout. The app accepts UAE identifiers for the Microvista domestic identity check. A foreign buyer taking delivery in the UAE with only a foreign identifier may be blocked. Also confirm the existing type 480 treatment of wholly exempt invoices with the adviser and provider.
+
 ## Received invoices
 
 Use **Role Permission Manager** to check native rights before enabling receipt.

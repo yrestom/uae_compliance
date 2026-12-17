@@ -13,9 +13,8 @@ from uae_compliance.uae_compliance.doctype.uae_vat_return.test_uae_vat_return im
 	_boxes,
 )
 
-# Test records for Sales and Purchase Invoice pull in every linked doctype recursively, including
-# ones that are not installed; these tests build the invoices they need themselves.
-test_ignore = ["Sales Invoice", "Purchase Invoice"]
+# Our fixtures create the companies they need. ERPNext's sample buyers lack UAE registration details.
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Company", "Sales Invoice", "Purchase Invoice"]
 
 
 class TestUAEVATAdjustment(VATReturnTestCase):

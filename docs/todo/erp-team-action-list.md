@@ -2,28 +2,28 @@
 
 Source: `BG_E-Invoicing_ERP_Team_Action_List.xlsx`. Decisions below were agreed point by point. Tick each item when it is done and committed.
 
-Branch: `feat/erp-team-action-list`. Pull request goes to `develop`.
+The approved `UAE_E-Invoice_Validation_Proposal_Reviewed_EN.pdf` and the customer status decision of 17 December 2026 supersede the earlier rules in points 8, 12 and 15 for version 16.
 
 ## Make mandatory
 
 - [x] **1. Company registration type** (High). Block at Company save and at Sales Invoice submit, for companies enabled in UAE E-Invoice Settings.
 - [x] **2. Company licence authority** (High). Checked: the field is already required for Trade License (commit 598a277). Now also blocked at Company save and at invoice submit, together with point 1.
-- [x] **3. Exemption reason code on Exempt lines** (High). Submit is blocked when an Exempt line has no code.
+- [x] **3. Exemption reason code on Exempt lines** (High). An in-scope e-invoice needs an exemption code and description on each Exempt line at Save. Submit rechecks the invoice.
 - [x] **4. Customer licence authority** (Medium). Required when the type is Trade License, for all customers. The form already enforced it; the server check is new.
 - [x] **5. Customer passport country** (Medium). Required when the ID type is Passport, on the form and on the server.
 - [x] **6. Customer registration type** (Medium). Required when a registration ID is entered, on the form and on the server. Existing customers with no type are listed in the UAE Master Data Issues report.
 - [x] **7. Address emirate** (Medium). Required when the country is United Arab Emirates, on the form and on the server. Existing addresses with no emirate are listed in the UAE Master Data Issues report. For new addresses in Customer, Supplier and Address Quick Entry, the selected UAE emirate overrides the Address default. Without a selection, the existing UAE default still applies. Saving a new address outside the UAE clears the emirate and keeps State/Province. Existing address edits are unchanged (user decision on PR #11, 2026-12-13).
-- [x] **8. Sales Invoice customer address** (Medium). Submit is blocked for a UAE invoice with no customer address. ERPNext fills the primary address during validation, so the block applies when the customer has no usable address at all. That fallback is ERPNext's own and is not removed.
+- [x] **8. Sales Invoice completeness** (High). After customer or address changes and defaulting, show one warning for missing buyer, address, invoice and item details. Link to the affected record, field or row. Require the company, billing and shipping addresses for in-scope invoices. Check each address by its own country. Block incomplete drafts, including imports and automated invoices, and recheck on Submit. Retain seller, date, consumer and transaction exclusions.
 
 ## Create field
 
 - [x] **9. VAT category for Exempt and Out-of-scope** (High). No new field. The category comes from the Item Tax Template. Checked: a wrong template was not caught when a zero template was overridden by the item; point 17 now blocks that.
 - [x] **10. Exemption reason code master** (High). New DocType UAE Exemption Reason, seeded with the four FTA codes and maintained by finance. It is a Link on the Item Tax Template, the Item and the line items. The line takes the template value, else the item's, and is read again on every save. The row field is read-only.
-- [x] **11. UOM UN/ECE code** (High). Added `UOM.uae_uncefact_code`. A patch fills blanks from the old dictionary, with Pkt as XPA. Submit is blocked when a UOM on the invoice has no code, with no H87 fallback. Ctn, Bag, Tin, Bottle and Pcs are not in the old dictionary, so finance must enter their codes.
-- [x] **12. Customer buyer category** (Medium). Added `uae_buyer_category` (B2B, B2G, B2C). B2C is out of scope. Existing customers stay blank.
+- [x] **11. UOM UN/ECE code** (High). Added `UOM.uae_uncefact_code`. A patch fills blanks from the old dictionary, with Pkt as XPA. An in-scope draft cannot be saved when a UOM has no code, with no H87 fallback. Ctn, Bag, Tin, Bottle and Pcs are not in the old dictionary, so finance must enter their codes.
+- [x] **12. Customer registration** (High). Require Buyer Category on Company customers. B2B and B2G companies worldwide need a primary address and explicit UAE VAT and Peppol answers. Require TRN for UAE VAT registration and TIN for UAE Peppol registration. A UAE primary address requires Legal Registration ID except for VAT-only registration. Require a nonblank reason for **Not subject** or **Mandatory From** for **Required from date** when Peppol Registered is No. Support Quick Entry and full form creation with the linked address. Flag existing gaps in UAE Master Data Issues. Leave existing answers blank until confirmed.
 - [x] **13. Intra-group exclusion** (Medium). Added `exclude_intra_vat_group` and `intra_group_grace_end` to UAE E-Invoice Settings. A UAE Tax Group lists companies, so a sale is intra-group when the customer is an internal customer (Represents Company) of a company in the same group as the invoicing company. Set the end date to 31-Dec-2028 for 24 months from 1-Jan-2027.
 - [x] **14. E-invoice applicability on the invoice** (Medium). Added `uae_einvoice_applicable` and `uae_einvoice_exclusion_reason`, read-only and set at submit for companies that send e-invoices.
-- [x] **15. Buyer endpoint** (Medium). No new field. `uae_tin` feeds IBT-049. The work is loading TIN data, which is not a code change.
+- [x] **15. Buyer endpoint** (High). Use the registered buyer’s real address. For B2B and B2G companies off Peppol, route exports by delivery country to `9900000099`. Use `9900000098` domestically with a documented **Not subject** reason or a **Posting Date** strictly before **Mandatory From**. Require registration from that date for ordinary domestic sales. Preserve `9900000097` for deemed supplies. Keep all three codes out of buyer ID and TIN. Check the Microvista domestic buyer identity and commercial document legal ID separately.
 - [ ] **16. PDF sent flag and setting** (Low). Deferred, not part of this pull request.
 
 ## Fix
@@ -41,5 +41,4 @@ Branch: `feat/erp-team-action-list`. Pull request goes to `develop`.
 
 ## Notes
 
-- Points 6, 7 and 22 are reports. They are grouped into one data-quality report.
-- Point 8 does not remove ERPNext's fallback to the customer's primary address: ERPNext fills it during validation. Submit is blocked only when the customer has no usable address at all.
+- Points 6, 7, 12 and 22 share the UAE Master Data Issues report. ERPNext can still populate default addresses before the invoice checks run.

@@ -12,6 +12,9 @@ from uae_compliance.tests import (
 	make_item,
 )
 
+# Our fixtures create the companies they need. ERPNext's sample buyers lack UAE registration details.
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Company"]
+
 
 def _boxes(doc) -> dict:
 	return {row.box_code: row for row in doc.boxes}

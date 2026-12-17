@@ -9,6 +9,7 @@ class TestTRNOnMasters(FrappeTestCase):
 		customer = frappe.get_doc(
 			{
 				"doctype": "Customer",
+				"uae_buyer_category": "B2C",
 				"customer_name": "_Test UAE Customer",
 				"customer_group": get_customer_group(),
 				"uae_trn": "100-1234-5678-9003",
@@ -35,6 +36,7 @@ class TestLegalRegistrationOnParties(FrappeTestCase):
 		return frappe.get_doc(
 			{
 				"doctype": "Customer",
+				"uae_buyer_category": "B2C",
 				"customer_name": "_Test UAE Registration",
 				"customer_group": get_customer_group(),
 				**kwargs,

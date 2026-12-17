@@ -38,6 +38,7 @@ class TestAddressQuickEntry(IntegrationTestCase):
 		doc = {"doctype": doctype, f"{key}_name": f"_Test Quick Entry {doctype}", **address}
 		if doctype == "Customer":
 			doc["customer_group"] = get_customer_group()
+			doc.setdefault("uae_buyer_category", "B2C")
 		party = frappe.get_doc(doctype, save(doc)["name"])
 		return party, party.get(f"{key}_primary_address")
 
@@ -123,3 +124,76 @@ class TestAddressQuickEntry(IntegrationTestCase):
 			with self.subTest(doctype=doctype):
 				_, primary = self.save_party(doctype)
 				self.assertFalse(primary)
+
+	def test_company_cannot_save_without_classification(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Buyer Category"):
+			self.save_party("Customer", customer_type="Company", uae_buyer_category="")
+
+	def test_business_buyer_needs_a_linked_address_on_insert_and_on_edit(self):
+		business = {
+			"customer_type": "Company",
+			"uae_buyer_category": "B2B",
+			"uae_compliance_uae_vat_registered": "No",
+			"uae_compliance_peppol_registered": "No",
+			"uae_compliance_einvoicing_status": "Not subject",
+			"uae_compliance_non_applicability_reason": "Foreign buyer",
+		}
+		with self.assertRaisesRegex(frappe.ValidationError, "Customer Primary Address"):
+			self.save_party("Customer", **business)
+		party, primary = self.save_party(
+			"Customer",
+			**business,
+			address_line1="1 Test Street",
+			city="Muscat",
+			country="Oman",
+			state="Muscat",
+		)
+		self.assertTrue(frappe.get_doc("Address", primary).has_link("Customer", party.name))
+		party.customer_primary_address = ""
+		with self.assertRaisesRegex(frappe.ValidationError, "Customer Primary Address"):
+			party.save()
+		self.assertEqual(party.reload().customer_primary_address, primary)
+
+	def test_inline_uae_address_determines_legal_registration_requirement(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Legal Registration ID"):
+			self.save_party(
+				"Customer",
+				customer_type="Company",
+				uae_buyer_category="B2G",
+				uae_compliance_uae_vat_registered="No",
+				uae_compliance_peppol_registered="No",
+				uae_compliance_einvoicing_status="Required from date",
+				uae_compliance_mandatory_from="2027-01-01",
+				address_line1="1 Test Street",
+				city="Dubai",
+				country=UAE,
+				uae_emirate="Dubai",
+			)
+
+	def test_customer_answers_are_explicit_and_tax_id_does_not_replace_trn(self):
+		party, _ = self.save_party(
+			"Customer",
+			customer_type="Company",
+			address_line1="1 Test Street",
+			city="Dubai",
+			country=UAE,
+			uae_emirate="Dubai",
+		)
+		party.uae_buyer_category = "B2B"
+		with self.assertRaisesRegex(frappe.ValidationError, "UAE VAT Registered.*Peppol Registered"):
+			party.save()
+		answers = {
+			"uae_buyer_category": "B2B",
+			"uae_compliance_uae_vat_registered": "Yes",
+			"uae_compliance_peppol_registered": "No",
+			"uae_compliance_einvoicing_status": "Required from date",
+			"uae_compliance_mandatory_from": "2026-01-01",
+			"tax_id": "100123456789003",
+		}
+		party.reload().update(answers)
+		with self.assertRaisesRegex(frappe.ValidationError, "Enter TRN"):
+			party.save()
+		party.reload().update(answers)
+		party.uae_trn = party.tax_id
+		party.save()
+		self.assertEqual(party.reload().uae_trn, "100123456789003")

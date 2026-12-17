@@ -158,7 +158,9 @@ class TestMicrovista(EInvoiceTestCase):
 		return invoice, log
 
 	def test_missing_buyer_vat_rejection_keeps_the_reason_and_guides_the_user(self):
-		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_trn", "")
+		frappe.db.set_value(
+			"Customer", "_Test UAE Customer", {"uae_trn": "", "uae_compliance_uae_vat_registered": "No"}
+		)
 		invoice, log = self.submit_for_microvista()
 		reason = "Buyer VAT identifier (IBT-049-1) is required."
 		failed = {"success": True, "statusCode": 3, "data": [{"message": reason}]}
@@ -695,5 +697,6 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(deemed["payment"], {})
 
 		ecommerce = to_payload(build_document(self.invoice(uae_is_ecommerce_supply=1))[2])
-		self.assertEqual(ecommerce["delivery"]["deliverToCountrySubdivision"], "AUH")
+		self.assertEqual(ecommerce["delivery"]["uaeStateCodes"], "AUH")
+		self.assertNotIn("deliverToCountrySubdivision", ecommerce["delivery"])
 		self.assertTrue(ecommerce["delivery"]["deliverToAddressLine1"])

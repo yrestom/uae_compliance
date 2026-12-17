@@ -57,6 +57,7 @@ from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound impor
 	_tin,
 	read_purchase,
 )
+from uae_compliance.uae_compliance.einvoice.buyer import valid_uae_tin
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.registry import register_provider
 
@@ -546,6 +547,12 @@ def _rule_errors(errors) -> str:
 	)
 
 
+def _subdivision(address: dict, foreign_key: str) -> dict:
+	"""Microvista uses a different spelling for the province in each section."""
+	key = "uaeStateCodes" if (address.get("country") or "AE") == "AE" else foreign_key
+	return {key: address.get("subdivision")}
+
+
 def _delivery(details: dict | None) -> dict:
 	if not details:
 		return {}
@@ -554,8 +561,7 @@ def _delivery(details: dict | None) -> dict:
 		"actualDeliveryDate": f"{details['date']}T00:00:00.000Z",
 		"deliverToAddressLine1": details["street"],
 		"deliverToCity": details["city"],
-		"deliverToCountrySubdivision": details["subdivision"],
-		"uaeStateCodes": details["subdivision"],
+		**_subdivision(details, "deliverToCountrySubdivision"),
 		"deliverToCountryCode": details["country"],
 	}
 
@@ -609,7 +615,7 @@ def _vat_breakdown(entries: list[dict]) -> dict:
 
 def _build_payload(model: dict) -> dict:
 	seller, buyer = model["seller"], model["buyer"]
-	buyer_tin = buyer.get("tin", buyer["endpoint"])
+	tin = valid_uae_tin(buyer.get("tin", buyer["endpoint"]))
 	credit = model.get("credit_note") or {}
 	totals = model["totals"]
 
@@ -653,26 +659,25 @@ def _build_payload(model: dict) -> dict:
 			"addressLine1": seller["address"].get("street"),
 			"city": seller["address"].get("city"),
 			"countryCode": seller["address"].get("country") or "AE",
-			"uaeStateCodes": seller["address"].get("subdivision"),
+			**_subdivision(seller["address"], "countrySubDivision"),
 		},
 		"buyer": {
 			"buyerName": buyer["legal_name"],
 			"tradingName": buyer["name"],
 			"type": "BuyerOnly",
-			"identifier": buyer_tin,
-			"buyerSchemeIdentifier": ENDPOINT_SCHEME if buyer_tin else None,
+			"identifier": tin,
+			"buyerSchemeIdentifier": ENDPOINT_SCHEME if tin else None,
 			"vatIdentifier": buyer["trn"],
 			"legalRegistrationIdentifier": buyer["legal_id"],
 			"legalRegistrationIdentifierType": LEGAL_REGISTRATION_TYPES.get(buyer["legal_type"]),
 			"authorityName": buyer["authority"],
 			"passportIssuingCountryCode": buyer.get("passport_country"),
-			"tin": buyer_tin,
+			"tin": tin,
 			"electronicAddress": buyer["endpoint"],
 			"electronicAddressSchemeIdentifier": ENDPOINT_SCHEME,
 			"addressLine1": buyer["address"].get("street"),
 			"city": buyer["address"].get("city"),
-			"countrySubdivision": buyer["address"].get("subdivision"),
-			"uaeStateCodes": buyer["address"].get("subdivision"),
+			**_subdivision(buyer["address"], "countrySubdivision"),
 			"countryCode": buyer["address"].get("country") or "AE",
 			"beneficiaryID": model.get("beneficiary_id"),
 		},

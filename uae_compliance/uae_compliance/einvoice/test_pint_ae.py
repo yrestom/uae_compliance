@@ -64,6 +64,19 @@ class EInvoiceTestCase(FrappeTestCase):
 		doc.insert()
 		return doc
 
+	def set_off_network_buyer(self, **fields):
+		frappe.db.set_value(
+			"Customer",
+			"_Test UAE Customer",
+			{
+				"uae_tin": "",
+				"uae_compliance_peppol_registered": "No",
+				"uae_compliance_einvoicing_status": "Not subject",
+				"uae_compliance_non_applicability_reason": "Confirmed outside the mandate",
+				**fields,
+			},
+		)
+
 	def build(self, doc):
 		xml_bytes, summary = build_xml(doc)
 		return etree.fromstring(xml_bytes), xml_bytes, summary
@@ -172,7 +185,7 @@ class TestBuilder(EInvoiceTestCase):
 		abroad = make_address(
 			"_Test Export Addr", "India", customer="_Test UAE Customer", state="Maharashtra"
 		)
-		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_tin", "")
+		self.set_off_network_buyer()
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Zero", "rate": 500, "vat_rate": 0}],
 			customer_address=abroad.name,
@@ -197,8 +210,8 @@ class TestBuilder(EInvoiceTestCase):
 			"IN",
 		)
 
-	def test_buyer_without_a_tin_uses_the_not_on_network_endpoint(self):
-		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_tin", "")
+	def test_confirmed_buyer_outside_the_mandate_uses_the_reporting_endpoint(self):
+		self.set_off_network_buyer()
 		xml, _bytes, _summary = self.build(self.invoice())
 		self.assertEqual(_text(xml, "cac:AccountingCustomerParty/cac:Party/cbc:EndpointID"), "9900000098")
 
@@ -495,7 +508,7 @@ class TestValidators(EInvoiceTestCase):
 		abroad = make_address(
 			"_Test Foreign Buyer", "India", customer="_Test UAE Customer", state="Maharashtra"
 		)
-		frappe.db.set_value("Customer", "_Test UAE Customer", {"uae_tin": "", "uae_trn": ""})
+		self.set_off_network_buyer(uae_trn="", uae_compliance_uae_vat_registered="No")
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Zero", "rate": 500, "vat_rate": 0}],
 			customer_address=abroad.name,
@@ -509,7 +522,7 @@ class TestValidators(EInvoiceTestCase):
 		from uae_compliance.tests import make_address
 
 		abroad = make_address("_Test Stateless Buyer", "India", customer="_Test UAE Customer")
-		frappe.db.set_value("Customer", "_Test UAE Customer", {"uae_tin": "", "uae_trn": ""})
+		self.set_off_network_buyer(uae_trn="", uae_compliance_uae_vat_registered="No")
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Zero", "rate": 500, "vat_rate": 0}],
 			customer_address=abroad.name,
@@ -527,7 +540,7 @@ class TestValidators(EInvoiceTestCase):
 		abroad = make_address(
 			"_Test Export Elsewhere", "India", customer="_Test UAE Customer", state="Maharashtra"
 		)
-		frappe.db.set_value("Customer", "_Test UAE Customer", {"uae_tin": "", "uae_trn": ""})
+		self.set_off_network_buyer(uae_trn="", uae_compliance_uae_vat_registered="No")
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Zero", "rate": 500, "vat_rate": 0}],
 			customer_address=abroad.name,
@@ -547,7 +560,7 @@ class TestValidators(EInvoiceTestCase):
 		abroad = make_address(
 			"_Test Export No Country", "India", customer="_Test UAE Customer", state="Maharashtra"
 		)
-		frappe.db.set_value("Customer", "_Test UAE Customer", {"uae_tin": "", "uae_trn": ""})
+		self.set_off_network_buyer(uae_trn="", uae_compliance_uae_vat_registered="No")
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Zero", "rate": 500, "vat_rate": 0}],
 			customer_address=abroad.name,

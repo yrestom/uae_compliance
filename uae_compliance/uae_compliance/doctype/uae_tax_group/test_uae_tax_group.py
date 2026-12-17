@@ -5,6 +5,9 @@ from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.tests import delete_tax_groups, get_uae_test_company, make_uae_company
 
+# Our fixtures create the companies they need. ERPNext's sample buyers lack UAE registration details.
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Company"]
+
 
 class TestUAETaxGroup(FrappeTestCase):
 	def setUp(self):

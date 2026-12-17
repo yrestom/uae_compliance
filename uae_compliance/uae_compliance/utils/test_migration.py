@@ -27,6 +27,7 @@ class TestMasterDataMigration(FrappeTestCase):
 		customer = frappe.get_doc(
 			{
 				"doctype": "Customer",
+				"uae_buyer_category": "B2C",
 				"customer_name": "_Test Mig Cust",
 				"customer_group": get_customer_group(),
 				"tax_id": "100-1234-5678-9003",
@@ -41,6 +42,7 @@ class TestMasterDataMigration(FrappeTestCase):
 		customer = frappe.get_doc(
 			{
 				"doctype": "Customer",
+				"uae_buyer_category": "B2C",
 				"customer_name": "_Test Mig Bad",
 				"customer_group": get_customer_group(),
 				"tax_id": "NOT-A-TRN",
@@ -61,6 +63,7 @@ class TestDraftRowBackfill(FrappeTestCase):
 		customer = frappe.get_doc(
 			{
 				"doctype": "Customer",
+				"uae_buyer_category": "B2C",
 				"customer_name": "_Test Backfill Cust",
 				"customer_group": get_customer_group(),
 			}

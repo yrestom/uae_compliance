@@ -34,14 +34,17 @@ class TestDiscountedVAT(FrappeTestCase):
 		configure_vat_settings(self.company)
 		self.date = frappe.utils.get_year_start(frappe.utils.today())
 		make_item("_Test Discount Item")
-		make_customer("_Test Discount Customer", "100987654321003")
 
 	def discounted_sale(self, **kwargs):
+		# ERPNext caches each party's ledger currency across test savepoints.
+		customer = make_customer(
+			f"_Test Discount Customer {kwargs.get('currency', 'AED')}", "100987654321003"
+		)
 		doc = make_sales_invoice(
 			[{"item_code": "_Test Discount Item", "rate": 1000}],
 			posting_date=self.date,
-			customer="_Test Discount Customer",
-			customer_address=get_customer_address("_Test Discount Customer"),
+			customer=customer.name,
+			customer_address=get_customer_address(customer.name),
 			uae_emirate="Dubai",
 			**kwargs,
 		).insert()

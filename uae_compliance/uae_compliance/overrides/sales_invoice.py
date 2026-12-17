@@ -4,13 +4,19 @@ from frappe.utils import date_diff, flt, getdate
 
 from uae_compliance.uae_compliance.constants import TAX_INVOICE_ISSUE_DAYS
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_INVALID
+from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
 from uae_compliance.uae_compliance.einvoice.scope import get_setting_if_required
+from uae_compliance.uae_compliance.invoice_validation import invoice_issues
 from uae_compliance.uae_compliance.overrides.sales_schemes import (
 	validate_margin_scheme,
 	validate_tourist_refund,
 	warn_if_excise_missing,
 )
-from uae_compliance.uae_compliance.overrides.transaction import clear_uae_fields, set_vat_category_defaults
+from uae_compliance.uae_compliance.overrides.transaction import (
+	clear_uae_fields,
+	set_item_vat_categories,
+	set_vat_category_defaults,
+)
 from uae_compliance.uae_compliance.overrides.vat_checks import (
 	validate_no_mixed_vat_category_per_item_code,
 	validate_vat_category_tax_consistency,
@@ -39,9 +45,14 @@ def validate(doc, method=None):
 		doc.uae_einvoice_exclusion_reason = None
 
 	set_vat_category_defaults(doc)
+	set_export_flag(doc)
+	set_einvoice_exclusion(doc)
+	if setting := get_setting_if_required(doc):
+		if issues := invoice_issues(doc, setting):
+			frappe.throw(issues, exc=EInvoiceError, title=_("Complete the E-Invoice Details"))
+
 	vat = validate_vat_category_tax_consistency(doc)
 	validate_no_mixed_vat_category_per_item_code(doc)
-	set_export_flag(doc)
 	set_simplified_tax_invoice_flag(doc)
 	set_supply_date(doc)
 	warn_late_tax_invoice(doc)
@@ -49,8 +60,27 @@ def validate(doc, method=None):
 	validate_reverse_charge_supply(doc, vat)
 	validate_tourist_refund(doc)
 	validate_billing_types(doc)
-	set_einvoice_exclusion(doc)
 	warn_if_excise_missing(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def preview(invoice: str) -> str:
+	"""Check the current draft without saving it, allocating a UUID or calling the provider."""
+	doc = frappe.parse_json(invoice)
+	if not doc.customer or not doc.posting_date or not is_uae_company(doc.company):
+		return ""
+
+	doc["items"] = [
+		frappe._dict(row) for row in doc.get("items") or [] if row.get("item_code") or row.get("item_name")
+	]
+	set_einvoice_exclusion(doc, preview=True)
+	setting = get_setting_if_required(doc)
+	if not setting:
+		return ""
+
+	set_item_vat_categories(doc)
+	doc.uae_is_export = is_export_candidate(doc)
+	return invoice_issues(doc, setting)
 
 
 def get_dashboard_data(data):
@@ -67,21 +97,28 @@ def get_dashboard_data(data):
 	return data
 
 
-def set_einvoice_exclusion(doc) -> None:
+def set_einvoice_exclusion(doc, *, preview=False) -> None:
 	"""An invoice whose rows all carry the same E-Invoice Exclusion on their Items is left out of
 	e-invoicing. A reason copied from the Items follows the rows when they change; a reason chosen on
 	the invoice is kept."""
 	reason = doc.get("uae_einvoice_exclusion")
 	if reason and doc.get("uae_einvoice_exclusion_from_items"):
 		# Another reason than the saved one, copied from the Items, was chosen by the user.
-		before = doc.get_doc_before_save()
+		before = (
+			frappe.db.get_value("Sales Invoice", doc.name, ["uae_einvoice_exclusion"], as_dict=True)
+			if preview
+			else doc.get_doc_before_save()
+		)
 		if before and before.get("uae_einvoice_exclusion") != reason:
 			doc.uae_einvoice_exclusion_from_items = 0
 
 	if reason and not doc.get("uae_einvoice_exclusion_from_items"):
 		return
 
-	reasons = {frappe.get_cached_value("Item", row.item_code, "uae_einvoice_exclusion") for row in doc.items}
+	reasons = {
+		frappe.get_cached_value("Item", row.item_code, "uae_einvoice_exclusion") if row.item_code else None
+		for row in doc.get("items")
+	}
 	reason = reasons.pop() if len(reasons) == 1 else None
 	doc.uae_einvoice_exclusion = reason or ""
 	doc.uae_einvoice_exclusion_from_items = 1 if reason else 0

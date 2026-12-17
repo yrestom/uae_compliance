@@ -21,9 +21,6 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	CREDIT_NOTE_TYPE_CODE,
 	CUSTOMIZATION_ID,
 	EMIRATE_SUBDIVISIONS,
-	ENDPOINT_BUYER_NOT_ON_NETWORK,
-	ENDPOINT_DEEMED_SUPPLY,
-	ENDPOINT_EXPORT,
 	ENDPOINT_SCHEME,
 	FLAG_AGENT_BILLING,
 	FLAG_CONTINUOUS,
@@ -48,6 +45,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	REVERSE_CHARGE_NATURE_CODES,
 	UTC_OFFSET,
 )
+from uae_compliance.uae_compliance.einvoice.buyer import buyer_endpoint, buyer_trn, valid_uae_tin
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceNotSupportedError
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.overrides.transaction import get_default_exemption_reason
@@ -550,6 +548,9 @@ class PintAEBuilder:
 		wrapper = _add(parent, "cac", role)
 		party = _add(wrapper, "cac", "Party")
 		_add(party, "cbc", "EndpointID", details["endpoint"], schemeID=ENDPOINT_SCHEME)
+		if details.get("tin"):
+			identification = _add(party, "cac", "PartyIdentification")
+			_add(identification, "cbc", "ID", details["tin"], schemeID=ENDPOINT_SCHEME)
 
 		name = _add(party, "cac", "PartyName")
 		_add(name, "cbc", "Name", details["name"])
@@ -600,12 +601,14 @@ class PintAEBuilder:
 			["address_line1", "city", "uae_emirate", "state", "country"],
 			as_dict=True,
 		)
-		country = frappe.db.get_value("Country", address.country, "code") if address.country else None
+		country = self._country_code(address.country) or "AE"
 		return {
 			"street": address.address_line1,
 			"city": address.city,
-			"subdivision": EMIRATE_SUBDIVISIONS.get(address.uae_emirate) or address.state,
-			"country": (country or "ae").upper(),
+			"subdivision": EMIRATE_SUBDIVISIONS.get(address.uae_emirate)
+			if country == "AE"
+			else address.state,
+			"country": country,
 		}
 
 	def _collect_parties(self) -> tuple[dict, dict]:
@@ -647,6 +650,12 @@ class PintAEBuilder:
 			doc.customer,
 			[
 				"customer_name",
+				"customer_type",
+				"uae_compliance_peppol_registered",
+				"uae_compliance_uae_vat_registered",
+				"uae_compliance_einvoicing_status",
+				"uae_compliance_non_applicability_reason",
+				"uae_compliance_mandatory_from",
 				"uae_tin",
 				"uae_trn",
 				"uae_legal_registration_id",
@@ -656,26 +665,26 @@ class PintAEBuilder:
 			],
 			as_dict=True,
 		)
-		address = self._address(doc.get("customer_address"))
-		# A buyer that is not on the network yet, or abroad, uses a predefined endpoint.
-		endpoint = customer.uae_tin or (
-			ENDPOINT_EXPORT if address.get("country") not in (None, "AE") else ENDPOINT_BUYER_NOT_ON_NETWORK
+		endpoint = buyer_endpoint(
+			customer,
+			is_export=doc.get("uae_is_export"),
+			is_deemed=self._is_deemed_supply,
+			posting_date=doc.posting_date,
 		)
 		buyer = {
 			"endpoint": endpoint,
 			"name": customer.customer_name,
 			"legal_name": doc.customer_name or customer.customer_name,
-			"trn": customer.uae_trn,
+			"trn": buyer_trn(customer),
 			"legal_id": customer.uae_legal_registration_id,
 			"legal_type": customer.uae_legal_registration_type,
 			"authority": customer.uae_licence_authority,
 			"passport_country": self._country_code(customer.uae_passport_country),
-			"address": address,
+			"address": self._address(doc.get("customer_address")),
 		}
-		if self._is_deemed_supply:
-			# The reporting address is independent of the buyer's tax identity.
-			buyer["endpoint"] = ENDPOINT_DEEMED_SUPPLY
-			buyer["tin"] = customer.uae_tin
+		if endpoint != customer.uae_tin:
+			# Keep a real tax identifier even when delivery uses a predefined reporting address.
+			buyer["tin"] = valid_uae_tin(customer.uae_tin)
 		return seller, buyer
 
 	def _parties(self, root):
@@ -905,14 +914,7 @@ class PintAEBuilder:
 		item and build, for the XML and the provider model."""
 		cache = self.__dict__.setdefault("_gtin_cache", {})
 		if row.item_code not in cache:
-			cache[row.item_code] = None
-			for barcode in frappe.get_all(
-				"Item Barcode", filters={"parent": row.item_code}, pluck="barcode", order_by="idx asc"
-			):
-				digits = (barcode or "").strip()
-				if is_valid_gtin(digits):
-					cache[row.item_code] = digits
-					break
+			cache[row.item_code] = get_item_gtin(row.item_code)
 
 		return cache[row.item_code]
 
@@ -947,6 +949,18 @@ class PintAEBuilder:
 			return explicit
 
 		return "Goods" if frappe.db.get_value("Item", row.item_code, "is_stock_item") else "Services"
+
+
+def get_item_gtin(item_code: str) -> str | None:
+	"""Use the same first valid barcode for draft checks, XML and the provider request."""
+	for barcode in frappe.get_all(
+		"Item Barcode", filters={"parent": item_code}, pluck="barcode", order_by="idx asc"
+	):
+		digits = (barcode or "").strip()
+		if is_valid_gtin(digits):
+			return digits
+
+	return None
 
 
 def is_valid_gtin(value: str) -> bool:

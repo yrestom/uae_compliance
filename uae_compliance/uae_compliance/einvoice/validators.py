@@ -31,7 +31,9 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	PROFILE_ID,
 	REVERSE_CHARGE_NATURE_CODES,
 )
+from uae_compliance.uae_compliance.einvoice.buyer import microvista_identity_issues
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS
+from uae_compliance.uae_compliance.utils.company import UAE
 
 TOLERANCE = 0.011
 # AED figures are the document figures times the exchange rate, each rounded to the cent.
@@ -55,7 +57,7 @@ def _text(xml, path: str) -> str:
 	return (found[0].text or "").strip() if found else ""
 
 
-def validate_xml(xml_bytes: bytes) -> list[str]:
+def validate_xml(xml_bytes: bytes, *, customer: str | None = None, provider: str | None = None) -> list[str]:
 	"""The problems found in a PINT AE document, empty when it passes."""
 	try:
 		xml = etree.fromstring(xml_bytes)
@@ -67,7 +69,7 @@ def validate_xml(xml_bytes: bytes) -> list[str]:
 	errors: list[str] = []
 
 	errors += _check_header(xml, is_credit_note)
-	errors += _check_parties(xml)
+	errors += _check_parties(xml, customer, provider)
 	errors += _check_lines(xml, line_tag, is_credit_note)
 	errors += _check_totals(xml, line_tag)
 	errors += _check_currency(xml)
@@ -117,7 +119,7 @@ def _check_header(xml, is_credit_note: bool) -> list[str]:
 PREDEFINED_BUYER_ENDPOINTS = (ENDPOINT_BUYER_NOT_ON_NETWORK, ENDPOINT_EXPORT, ENDPOINT_DEEMED_SUPPLY)
 
 
-def _check_parties(xml) -> list[str]:
+def _check_parties(xml, customer, provider) -> list[str]:
 	errors = []
 	for role, label in (("AccountingSupplierParty", _("seller")), ("AccountingCustomerParty", _("buyer"))):
 		base = f"cac:{role}/cac:Party"
@@ -136,19 +138,42 @@ def _check_parties(xml) -> list[str]:
 
 		trn = _text(xml, f"{base}/cac:PartyTaxScheme/cbc:CompanyID")
 		legal_id = _text(xml, f"{base}/cac:PartyLegalEntity/cbc:CompanyID")
+		if is_buyer and provider == "Microvista":
+			type_code = _text(xml, "cbc:InvoiceTypeCode | cbc:CreditNoteTypeCode")
+			schemes = _x(xml, f"{base}/cbc:EndpointID/@schemeID")
+			identity_issues = microvista_identity_issues(
+				scheme=schemes[0] if schemes else None,
+				is_export=_text(xml, "cbc:ProfileExecutionID").endswith("1"),
+				is_commercial=type_code
+				in (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE),
+				endpoint=endpoint,
+				tin=_text(xml, f"{base}/cac:PartyIdentification/cbc:ID"),
+				trn=trn,
+				legal_id=legal_id,
+			)
+			errors.extend(reason for _, reason in identity_issues)
 		if trn and not re.fullmatch(PINT_TRN_PATTERN, trn):
 			errors.append(
 				_("The {0} TRN {1} must be 15 digits, starting with 1 and ending with 03.").format(label, trn)
 			)
-		# A seller always has a TRN. A domestic buyer has a TRN or at least a legal registration; a
-		# buyer abroad has neither to give.
-		if not trn and (not is_buyer or (is_domestic and not legal_id)):
+		# The primary address determines the Customer registration rule. The address in the XML
+		# is the billing address and remains authoritative for its own subdivision.
+		uae_registration = is_domestic
+		if is_buyer and customer and not legal_id:
+			party = frappe.db.get_value(
+				"Customer", customer, ["customer_type", "customer_primary_address"], as_dict=True
+			)
+			if party.customer_type == "Company" and party.customer_primary_address:
+				uae_registration = (
+					frappe.db.get_value("Address", party.customer_primary_address, "country") == UAE
+				)
+		if not trn and (not is_buyer or (uae_registration and not legal_id)):
 			errors.append(_("The {0} has no VAT registration number (TRN).").format(label))
 
 		if not _text(xml, f"{base}/cac:PartyLegalEntity/cbc:RegistrationName"):
 			errors.append(_("The {0} has no legal name.").format(label))
 
-		if not legal_id and (not is_buyer or (is_domestic and not predefined)):
+		if not legal_id and (not is_buyer or (uae_registration and not predefined)):
 			errors.append(_("The {0} has no legal registration identifier.").format(label))
 
 		legal_entity = _x(xml, f"{base}/cac:PartyLegalEntity/cbc:CompanyID")
@@ -182,7 +207,7 @@ def _check_parties(xml) -> list[str]:
 	return errors
 
 
-def _require_hsn_sac_code() -> bool:
+def require_hsn_sac_code() -> bool:
 	"""PINT AE makes the classification codes optional, so the check is a setting."""
 	value = frappe.db.get_single_value("UAE Compliance Settings", "require_hsn_sac_code")
 	return True if value is None else bool(cint(value))
@@ -196,7 +221,7 @@ def _check_lines(xml, line_tag: str, is_credit_note: bool) -> list[str]:
 
 	quantity_tag = "CreditedQuantity" if is_credit_note else "InvoicedQuantity"
 	rate_to_aed = flt(_text(xml, "cac:TaxExchangeRate/cbc:CalculationRate")) or 1
-	require_code = _require_hsn_sac_code()
+	require_code = require_hsn_sac_code()
 	for line in lines:
 		number = _text(line, "cbc:ID")
 		quantity = flt(_text(line, f"cbc:{quantity_tag}"))

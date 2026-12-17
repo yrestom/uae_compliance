@@ -376,8 +376,10 @@ class TestCustomerAddressRequired(FrappeTestCase):
 
 	def test_an_e_invoiced_sale_needs_an_address(self):
 		self.enable_einvoicing()
+		self.addCleanup(frappe.db.set_value, "Customer", self.business.name, "uae_buyer_category", "B2C")
+		frappe.db.set_value("Customer", self.business.name, "uae_buyer_category", "B2B")
 		self.assertRaisesRegex(
-			frappe.ValidationError, "Select the Customer Address", self.draft(self.business).submit
+			frappe.ValidationError, "Select the Customer Address", self.draft, self.business
 		)
 
 	def test_a_consumer_sale_needs_no_address_even_when_e_invoicing(self):

@@ -4,6 +4,7 @@ Nothing is changed: this lists what the data team has to correct."""
 import frappe
 from frappe import _
 
+from uae_compliance.uae_compliance.overrides.party import customer_issues
 from uae_compliance.uae_compliance.utils.company import UAE
 
 # Spellings of the country that are not the country (rule: the invoice looks like an export).
@@ -39,22 +40,42 @@ def get_data() -> list[dict]:
 
 
 def get_customer_issues() -> list[dict]:
+	customers = frappe.get_list(
+		"Customer",
+		fields=[
+			"name",
+			"customer_type",
+			"customer_primary_address",
+			"uae_buyer_category",
+			"uae_compliance_uae_vat_registered",
+			"uae_compliance_peppol_registered",
+			"uae_compliance_einvoicing_status",
+			"uae_compliance_non_applicability_reason",
+			"uae_compliance_mandatory_from",
+			"uae_trn",
+			"uae_tin",
+			"uae_legal_registration_id",
+			"uae_legal_registration_type",
+			"uae_licence_authority",
+			"uae_passport_country",
+		],
+		order_by="name",
+		limit_page_length=0,
+	)
+	addresses = {row.customer_primary_address for row in customers if row.customer_primary_address}
+	countries = (
+		dict(
+			frappe.get_all(
+				"Address", filters={"name": ["in", list(addresses)]}, fields=["name", "country"], as_list=True
+			)
+		)
+		if addresses
+		else {}
+	)
 	return [
-		*_rows(
-			"Customer",
-			{"uae_legal_registration_id": ["is", "set"], "uae_legal_registration_type": ["is", "not set"]},
-			_("A Legal Registration ID is entered but the Legal Registration Type is not."),
-		),
-		*_rows(
-			"Customer",
-			{"uae_legal_registration_type": "Trade License", "uae_licence_authority": ["is", "not set"]},
-			_("The Legal Registration Type is Trade License but the Licence Issuing Authority is not set."),
-		),
-		*_rows(
-			"Customer",
-			{"uae_legal_registration_type": "Passport", "uae_passport_country": ["is", "not set"]},
-			_("The Legal Registration Type is Passport but the Passport Issuing Country is not set."),
-		),
+		{"document_type": "Customer", "document": customer.name, "issue": reason}
+		for customer in customers
+		for _, reason in customer_issues(customer, primary_countries=countries)
 	]
 
 
@@ -88,5 +109,7 @@ def get_wrong_country_names() -> list[str]:
 def _rows(doctype: str, filters: dict, issue: str) -> list[dict]:
 	return [
 		{"document_type": doctype, "document": name, "issue": issue}
-		for name in frappe.get_all(doctype, filters=filters, pluck="name", order_by="name")
+		for name in frappe.get_list(
+			doctype, filters=filters, pluck="name", order_by="name", limit_page_length=0
+		)
 	]

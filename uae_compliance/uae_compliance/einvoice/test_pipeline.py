@@ -74,7 +74,7 @@ class TestScope(PipelineTestCase):
 
 	def test_a_b2c_buyer_is_out_of_scope_and_the_invoice_says_why(self):
 		# Tests share one database until the class ends, so the category is put back after this one.
-		self.addCleanup(frappe.db.set_value, "Customer", "_Test UAE Customer", "uae_buyer_category", "")
+		self.addCleanup(frappe.db.set_value, "Customer", "_Test UAE Customer", "uae_buyer_category", "B2B")
 		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_buyer_category", "B2C")
 		doc, enqueue = self.submit()
 
@@ -903,10 +903,12 @@ class TestCreditNote(PipelineTestCase):
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
 		credit.items[0].qty = -1
-		credit.insert()
-
-		with patch("frappe.enqueue"), self.assertRaises(EInvoiceError):
-			credit.submit()
+		with (
+			patch("frappe.enqueue") as enqueue,
+			self.assertRaisesRegex(EInvoiceError, "Credit Note Reason Code"),
+		):
+			credit.insert()
+		enqueue.assert_not_called()
 
 
 class TestSimplifiedFlag(PipelineTestCase):

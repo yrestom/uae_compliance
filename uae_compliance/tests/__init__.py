@@ -202,7 +202,13 @@ def make_customer(name: str, trn: str | None = None):
 		return doc
 
 	return frappe.get_doc(
-		{"doctype": "Customer", "customer_name": name, "uae_trn": trn, "customer_group": get_customer_group()}
+		{
+			"doctype": "Customer",
+			"customer_name": name,
+			"uae_buyer_category": "B2C",
+			"uae_trn": trn,
+			"customer_group": get_customer_group(),
+		}
 	).insert()
 
 
@@ -264,6 +270,7 @@ def make_sales_invoice(rows: list[dict], customer: str = "_Test UAE Customer", r
 		{
 			"doctype": "Sales Invoice",
 			"company": company,
+			"shipping_address_name": kwargs.get("customer_address"),
 			"customer": customer,
 			"posting_date": (posting_date := kwargs.pop("posting_date", frappe.utils.today())),
 			"due_date": posting_date,
@@ -454,12 +461,20 @@ def setup_einvoice_masters(company: str, customer: str = "_Test UAE Customer") -
 			"uae_licence_authority": "Dubai Economy",
 		},
 	)
-	make_customer(customer, "100987654321003")
+	if not frappe.db.exists("Customer", customer):
+		make_customer(customer)
+	customer_address = make_address(
+		f"{customer} HQ", "United Arab Emirates", customer=customer, uae_emirate="Abu Dhabi"
+	)
 	frappe.db.set_value(
 		"Customer",
 		customer,
 		{
 			"customer_name": customer,
+			"customer_primary_address": customer_address.name,
+			"uae_buyer_category": "B2B",
+			"uae_compliance_uae_vat_registered": "Yes",
+			"uae_compliance_peppol_registered": "Yes",
 			"uae_tin": "1987654321",
 			"uae_trn": "134567890123003",
 			"uae_legal_registration_type": "Trade License",
@@ -470,9 +485,6 @@ def setup_einvoice_masters(company: str, customer: str = "_Test UAE Customer") -
 	)
 	frappe.clear_document_cache("Company", company)
 	company_address = set_company_address(company)
-	customer_address = make_address(
-		f"{customer} HQ", "United Arab Emirates", customer=customer, uae_emirate="Abu Dhabi"
-	)
 	return {"company_address": company_address, "customer_address": customer_address.name}
 
 
