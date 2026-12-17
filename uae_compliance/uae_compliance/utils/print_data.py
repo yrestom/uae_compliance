@@ -1,6 +1,8 @@
 import frappe
 from frappe.utils import flt, get_datetime, get_time, getdate
+from lxml import etree
 
+from uae_compliance.uae_compliance.einvoice.buyer import buyer_trn
 from uae_compliance.uae_compliance.utils.margin import (
 	get_margin_weights,
 	get_original_margin_ratios,
@@ -11,6 +13,34 @@ from uae_compliance.uae_compliance.utils.tax_account import (
 	get_output_vat_account,
 	is_output_vat_account,
 )
+
+
+def get_print_buyer_trn(doc) -> str | None:
+	"""Reprints use the issued invoice or credit note even if the buyer has since deregistered."""
+	if doc.get("uae_einvoice_log") and doc.get("docstatus"):
+		from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES
+
+		xml = frappe.db.get_value(
+			"UAE E-Invoice Log",
+			{"name": doc.uae_einvoice_log, "reference_doctype": "Sales Invoice", "reference_name": doc.name},
+			"xml",
+		)
+		if xml:
+			return etree.fromstring(xml.encode()).findtext(
+				"cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID",
+				namespaces=NAMESPACES,
+			)
+
+	if not doc.get("customer"):
+		return None
+
+	customer = frappe.db.get_value(
+		"Customer",
+		doc.customer,
+		["customer_type", "uae_compliance_uae_vat_registered", "uae_trn"],
+		as_dict=True,
+	)
+	return buyer_trn(customer) if customer else None
 
 
 def get_output_vat_amount(doc, base: bool = False) -> float | None:

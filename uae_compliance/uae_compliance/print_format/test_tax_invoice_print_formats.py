@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -15,6 +17,7 @@ from uae_compliance.tests import (
 	make_usd_party_account,
 	set_company_address,
 )
+from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase
 from uae_compliance.uae_compliance.utils.print_data import (
 	get_credit_note_values,
 	get_tax_invoice_data,
@@ -89,6 +92,33 @@ class TestDiscountedVAT(FrappeTestCase):
 		self.assertEqual(data["vat"], 45)
 		self.assertEqual(data["base_vat"], doc.taxes[0].base_tax_amount_after_discount_amount)
 		self.assertAlmostEqual(data["base_vat"], 165.26, places=2)
+
+
+class TestPrintedBuyerIdentity(EInvoiceTestCase):
+	def test_deregistered_buyer_and_reprints_of_issued_documents(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		enable_einvoicing(self.company)
+		registered_trn = "134567890123003"
+		with patch("frappe.enqueue"):
+			original = self.invoice(submit=True)
+		self.set_off_network_buyer(uae_compliance_uae_vat_registered="No")
+		muscat = make_address("_Test Print Muscat", "Oman", customer=original.customer, state="Muscat")
+		export = self.invoice(customer_address=muscat.name, shipping_address_name=muscat.name)
+		self.assertNotIn(registered_trn, _print(export, "UAE Tax Invoice"))
+		with patch("frappe.enqueue"):
+			export.submit()
+			credit = make_return_doc("Sales Invoice", export.name)
+			credit.uae_emirate = "Dubai"
+			credit.uae_credit_note_reason = "Returned"
+			credit.uae_credit_note_reason_code = "DL8.61.1.D"
+			credit.insert()
+			credit.submit()
+
+		self.assertIn(registered_trn, _print(original, "UAE Tax Invoice"))
+		frappe.db.set_value("Customer", original.customer, "uae_compliance_uae_vat_registered", "Yes")
+		self.assertNotIn(registered_trn, _print(export, "UAE Tax Invoice"))
+		self.assertNotIn(registered_trn, _print(credit, "UAE Tax Credit Note"))
 
 
 class TestTaxInvoicePrintFormats(FrappeTestCase):
