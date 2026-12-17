@@ -16,7 +16,10 @@ class UAEPartyQuickEntryForm extends frappe.ui.form.ContactAddressQuickEntryForm
 	}
 
 	get_variant_fields() {
-		const { fieldname, fieldtype, label, options } = frappe.meta.get_docfield("Address", "uae_emirate");
+		const { fieldname, fieldtype, label, options } = frappe.meta.get_docfield(
+			"Address",
+			"uae_emirate"
+		);
 		const in_uae = (doc) => doc.country_address === "United Arab Emirates";
 		return [
 			...super.get_variant_fields(),
@@ -33,5 +36,84 @@ class UAEPartyQuickEntryForm extends frappe.ui.form.ContactAddressQuickEntryForm
 }
 
 frappe.ui.form.AddressQuickEntryForm = UAEAddressQuickEntryForm;
-frappe.ui.form.CustomerQuickEntryForm = UAEPartyQuickEntryForm;
 frappe.ui.form.SupplierQuickEntryForm = UAEPartyQuickEntryForm;
+
+class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
+	static clear_passport_default(doc) {
+		// Frappe defaults Country links to the user's country, even for an overseas buyer.
+		if (doc.__islocal && doc.uae_legal_registration_type !== "Passport") {
+			doc.uae_passport_country = "";
+		}
+	}
+
+	static business(doc) {
+		return doc.customer_type === "Company" && ["B2B", "B2G"].includes(doc.uae_buyer_category);
+	}
+
+	static needs_legal_id(doc, country) {
+		return (
+			this.business(doc) &&
+			country === "United Arab Emirates" &&
+			(doc.uae_compliance_uae_vat_registered === "No" ||
+				doc.uae_compliance_peppol_registered === "Yes")
+		);
+	}
+
+	render_dialog() {
+		UAECustomerQuickEntryForm.clear_passport_default(this.doc);
+		super.render_dialog();
+		// Frappe reattaches Customer metadata during render. Keep these rules local to the dialog.
+		const buyer = UAECustomerQuickEntryForm;
+		const rules = {
+			uae_buyer_category: (doc) => doc.customer_type === "Company",
+			uae_trn: (doc) =>
+				buyer.business(doc) && doc.uae_compliance_uae_vat_registered === "Yes",
+			uae_tin: (doc) =>
+				buyer.business(doc) && doc.uae_compliance_peppol_registered === "Yes",
+			uae_legal_registration_id: (doc) => buyer.needs_legal_id(doc, doc.country_address),
+		};
+		for (const [name, mandatory_depends_on] of Object.entries(rules)) {
+			const field = this.fields_dict[name];
+			field.df = { ...field.df, mandatory_depends_on };
+		}
+		this.refresh_dependency();
+	}
+
+	get_variant_fields() {
+		const fields = super.get_variant_fields();
+		const business = UAECustomerQuickEntryForm.business;
+		for (const field of fields) {
+			if (["address_line1", "city", "country_address"].includes(field.fieldname)) {
+				field.mandatory_depends_on = (doc) =>
+					(business(doc) && !doc.customer_primary_address) ||
+					Boolean(doc.address_line1 || doc.city || doc.country_address);
+			}
+		}
+
+		const buyer_field = (name) => ({ ...frappe.meta.get_docfield("Customer", name) });
+		const buyer_fields = [
+			buyer_field("uae_buyer_category"),
+			buyer_field("uae_compliance_uae_vat_registered"),
+			buyer_field("uae_trn"),
+			buyer_field("uae_compliance_peppol_registered"),
+			buyer_field("uae_tin"),
+			buyer_field("uae_compliance_einvoicing_status"),
+			buyer_field("uae_compliance_non_applicability_reason"),
+			buyer_field("uae_compliance_mandatory_from"),
+			{ fieldtype: "Column Break" },
+			buyer_field("uae_legal_registration_type"),
+			buyer_field("uae_legal_registration_id"),
+			buyer_field("uae_licence_authority"),
+			buyer_field("uae_passport_country"),
+		];
+		return [
+			{ fieldtype: "Section Break", label: __("UAE Compliance") },
+			...buyer_fields.filter(
+				(field) => !this.docfields.some((df) => df.fieldname === field.fieldname)
+			),
+			...fields,
+		];
+	}
+}
+
+frappe.ui.form.CustomerQuickEntryForm = UAECustomerQuickEntryForm;

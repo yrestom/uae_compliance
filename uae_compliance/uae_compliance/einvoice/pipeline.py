@@ -52,7 +52,8 @@ def validate_before_submit(doc, method=None):
 	still a draft. An invoice that uses something the builder does not support yet is let through and
 	logged as Invalid on submission instead, to be sent by other means."""
 	set_applicability(doc)
-	if not get_setting_if_required(doc):
+	setting = get_setting_if_required(doc)
+	if not setting:
 		return
 
 	validate_company_registration(doc.company)
@@ -64,7 +65,7 @@ def validate_before_submit(doc, method=None):
 	except EInvoiceNotSupportedError:
 		return
 
-	errors = validate_xml(xml)
+	errors = validate_xml(xml, customer=doc.customer, provider=setting.provider)
 	if errors:
 		frappe.throw("<br>".join(errors), exc=EInvoiceError, title=_("Invalid E-Invoice"))
 
@@ -228,7 +229,7 @@ def prepare(log, doc=None):
 		# A retry must keep the advance recorded when this document was issued.
 		prepaid = json.loads(log.payload)["totals"].get("prepaid") if log.payload else None
 		xml, _summary, model = build_document(doc, prepaid=prepaid)
-		errors = validate_xml(xml)
+		errors = validate_xml(xml, customer=doc.customer, provider=log.provider)
 	except EInvoiceError as e:
 		xml, model, errors = b"", {}, [str(e)]
 

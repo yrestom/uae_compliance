@@ -158,8 +158,11 @@ class TestMicrovista(EInvoiceTestCase):
 		return invoice, log
 
 	def test_missing_buyer_vat_rejection_keeps_the_reason_and_guides_the_user(self):
-		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_trn", "")
 		invoice, log = self.submit_for_microvista()
+		# An invoice queued before the non-export TRN check may still receive this rejection.
+		model = json.loads(log.payload)
+		model["buyer"]["trn"] = ""
+		log.db_set("payload", frappe.as_json(model))
 		reason = "Buyer VAT identifier (IBT-049-1) is required."
 		failed = {"success": True, "statusCode": 3, "data": [{"message": reason}]}
 		with patch(POST, side_effect=[reply(TOKEN), reply(failed)]) as post:
@@ -600,6 +603,13 @@ class TestMicrovista(EInvoiceTestCase):
 		)
 		self.assertIn("taxableStandardRate", detail)
 
+	def test_only_a_passport_reports_the_issuing_country(self):
+		_xml, _summary, model = build_document(self.invoice())
+		model["buyer"].update(legal_type="Trade License", passport_country="AE")
+		self.assertEqual(to_payload(model)["buyer"]["passportIssuingCountryCode"], "")
+		model["buyer"].update(legal_type="Passport", passport_country="OM")
+		self.assertEqual(to_payload(model)["buyer"]["passportIssuingCountryCode"], "OM")
+
 	def test_payload_keeps_required_buyer_keys_and_drops_other_empties(self):
 		_xml, _summary, model = build_document(self.invoice(submit=True))
 		payload = to_payload(model)
@@ -695,5 +705,6 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(deemed["payment"], {})
 
 		ecommerce = to_payload(build_document(self.invoice(uae_is_ecommerce_supply=1))[2])
-		self.assertEqual(ecommerce["delivery"]["deliverToCountrySubdivision"], "AUH")
+		self.assertEqual(ecommerce["delivery"]["uaeStateCodes"], "AUH")
+		self.assertNotIn("deliverToCountrySubdivision", ecommerce["delivery"])
 		self.assertTrue(ecommerce["delivery"]["deliverToAddressLine1"])

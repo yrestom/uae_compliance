@@ -2,6 +2,7 @@ import frappe
 from erpnext.utilities.regional import temporary_flag
 from frappe import _
 
+from uae_compliance.uae_compliance.overrides.party import is_business_buyer
 from uae_compliance.uae_compliance.utils.company import UAE
 
 
@@ -9,7 +10,9 @@ class PrimaryAddressMixin:
 	def create_primary_address(self):
 		# ERPNext's make_address copies only standard fields from Customer and Supplier.
 		with temporary_flag("uae_primary_address_emirate", self.get("uae_emirate")):
-			return super().create_primary_address()
+			super().create_primary_address()
+		if self.doctype == "Customer" and is_business_buyer(self) and not self.customer_primary_address:
+			frappe.throw(_("Set Customer Primary Address for a B2B or B2G customer."))
 
 
 def set_primary_address_emirate(doc, method=None):

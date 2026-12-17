@@ -38,7 +38,7 @@
 
 {% macro render_customer_block(doc) %}
 	{% set customer_name_ar = frappe.db.get_value("Customer", doc.customer, "uae_customer_name_in_arabic") if doc.customer else None %}
-	{% set customer_trn = frappe.db.get_value("Customer", doc.customer, "uae_trn") if doc.customer else None %}
+	{% set customer_trn = get_print_buyer_trn(doc) %}
 	<div class="party-block customer-block">
 		<h4>{{ _("Bill To") }} / <span lang="ar">فاتورة إلى</span></h4>
 		<p>{{ doc.customer_name }}{% if customer_name_ar %} / <span lang="ar">{{ customer_name_ar }}</span>{% endif %}</p>

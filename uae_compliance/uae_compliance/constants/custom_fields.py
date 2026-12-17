@@ -321,6 +321,62 @@ def _legal_registration_fields(insert_after, columns=False):
 	]
 
 
+BUSINESS_BUYER = "eval:doc.customer_type=='Company' && ['B2B','B2G'].includes(doc.uae_buyer_category)"
+OFF_PEPPOL = f"{BUSINESS_BUYER} && doc.uae_compliance_peppol_registered=='No'"
+NOT_SUBJECT = f"{OFF_PEPPOL} && doc.uae_compliance_einvoicing_status=='Not subject'"
+REQUIRED_LATER = f"{OFF_PEPPOL} && doc.uae_compliance_einvoicing_status=='Required from date'"
+BUYER_REGISTRATION_FIELDS = [
+	_field(
+		"uae_compliance_uae_vat_registered",
+		"UAE VAT Registered",
+		"Select",
+		"uae_buyer_category",
+		options="\nYes\nNo",
+		depends_on=BUSINESS_BUYER,
+		mandatory_depends_on=BUSINESS_BUYER,
+		no_copy=1,
+	),
+	_field(
+		"uae_compliance_peppol_registered",
+		"Peppol Registered",
+		"Select",
+		"uae_compliance_uae_vat_registered",
+		options="\nYes\nNo",
+		depends_on=BUSINESS_BUYER,
+		mandatory_depends_on=BUSINESS_BUYER,
+		no_copy=1,
+	),
+	_field(
+		"uae_compliance_einvoicing_status",
+		"UAE E-Invoicing Status",
+		"Select",
+		"uae_compliance_peppol_registered",
+		options="\nNot subject\nRequired from date",
+		depends_on=OFF_PEPPOL,
+		mandatory_depends_on=OFF_PEPPOL,
+		no_copy=1,
+	),
+	_field(
+		"uae_compliance_non_applicability_reason",
+		"Reason for Non-Applicability",
+		"Small Text",
+		"uae_compliance_einvoicing_status",
+		depends_on=NOT_SUBJECT,
+		mandatory_depends_on=NOT_SUBJECT,
+		no_copy=1,
+	),
+	_field(
+		"uae_compliance_mandatory_from",
+		"Mandatory From",
+		"Date",
+		"uae_compliance_non_applicability_reason",
+		depends_on=REQUIRED_LATER,
+		mandatory_depends_on=REQUIRED_LATER,
+		no_copy=1,
+	),
+]
+
+
 # Company's UAE fields sit on their own tab, shown only for a company in the UAE and emptied on save
 # otherwise (overrides/company.py), so a shared bench's other companies never see them.
 CUSTOM_FIELDS = {
@@ -359,7 +415,8 @@ CUSTOM_FIELDS = {
 			"uae_tin",
 			options=BUYER_CATEGORY_SELECT_OPTIONS,
 		),
-		_field("uae_cb_vat", "", "Column Break", "uae_buyer_category"),
+		*BUYER_REGISTRATION_FIELDS,
+		_field("uae_cb_vat", "", "Column Break", BUYER_REGISTRATION_FIELDS[-1]["fieldname"]),
 		*_legal_registration_fields("uae_cb_vat", columns=True),
 	],
 	"Supplier": [

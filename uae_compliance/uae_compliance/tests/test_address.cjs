@@ -4,39 +4,135 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const form = {
-	ContactAddressQuickEntryForm: class {},
-	AddressQuickEntryForm: class {
-		is_new() {
-			return this.doc.__islocal;
-		}
+  ContactAddressQuickEntryForm: class {
+    render_dialog() {
+      this.fields_dict = {};
+      for (const df of [...this.docfields, ...this.get_variant_fields()]) {
+        // Frappe attaches Customer's original DocField in place of the dialog descriptor.
+        this.fields_dict[df.fieldname] = {
+          df: this.metadata[df.fieldname] || df,
+        };
+      }
+    }
+    refresh_dependency() {
+      this.refreshed = true;
+    }
+    get_variant_fields() {
+      return ["address_line1", "city", "country_address"].map((fieldname) => ({
+        fieldname,
+      }));
+    }
+  },
+  AddressQuickEntryForm: class {
+    is_new() {
+      return this.doc.__islocal;
+    }
 
-		update_doc(values) {
-			return Object.assign(this.doc, values);
-		}
-	},
+    update_doc(values) {
+      return Object.assign(this.doc, values);
+    }
+  },
 };
-const script = fs.readFileSync(require.resolve("../../public/js/party_quick_entry.js"), "utf8");
-vm.runInNewContext(script, { frappe: { ui: { form } } });
+const script = fs.readFileSync(
+  require.resolve("../../public/js/party_quick_entry.js"),
+  "utf8"
+);
+vm.runInNewContext(script, {
+  frappe: {
+    ui: { form },
+    meta: { get_docfield: (doctype, fieldname) => ({ fieldname }) },
+  },
+  __: (label) => label,
+});
 
 test("switching a new Address to Oman drops Dubai and keeps State", () => {
-	const entry = new form.AddressQuickEntryForm();
-	entry.doc = { __islocal: 1, country: "United Arab Emirates", uae_emirate: "Abu Dhabi" };
-	const doc = entry.update_doc({ country: "Oman", state: "Muscat", uae_emirate: "Dubai" });
-	assert.equal(doc.country, "Oman");
-	assert.equal(doc.state, "Muscat");
-	assert.equal(doc.uae_emirate, "");
+  const entry = new form.AddressQuickEntryForm();
+  entry.doc = {
+    __islocal: 1,
+    country: "United Arab Emirates",
+    uae_emirate: "Abu Dhabi",
+  };
+  const doc = entry.update_doc({
+    country: "Oman",
+    state: "Muscat",
+    uae_emirate: "Dubai",
+  });
+  assert.equal(doc.country, "Oman");
+  assert.equal(doc.state, "Muscat");
+  assert.equal(doc.uae_emirate, "");
 });
 
 test("a new UAE Address keeps the selected Emirate", () => {
-	const entry = new form.AddressQuickEntryForm();
-	entry.doc = { __islocal: 1, uae_emirate: "Abu Dhabi" };
-	const doc = entry.update_doc({ country: "United Arab Emirates", uae_emirate: "Dubai" });
-	assert.equal(doc.uae_emirate, "Dubai");
+  const entry = new form.AddressQuickEntryForm();
+  entry.doc = { __islocal: 1, uae_emirate: "Abu Dhabi" };
+  const doc = entry.update_doc({
+    country: "United Arab Emirates",
+    uae_emirate: "Dubai",
+  });
+  assert.equal(doc.uae_emirate, "Dubai");
 });
 
 test("editing a saved foreign Address preserves its existing Emirate", () => {
-	const entry = new form.AddressQuickEntryForm();
-	entry.doc = { name: "Existing", country: "Oman", uae_emirate: "Dubai" };
-	const doc = entry.update_doc({ state: "Muscat" });
-	assert.equal(doc.uae_emirate, "Dubai");
+  const entry = new form.AddressQuickEntryForm();
+  entry.doc = { name: "Existing", country: "Oman", uae_emirate: "Dubai" };
+  const doc = entry.update_doc({ state: "Muscat" });
+  assert.equal(doc.uae_emirate, "Dubai");
+});
+
+test("Customer Quick Entry follows the buyer category, country and registration answers", () => {
+  const entry = new form.CustomerQuickEntryForm();
+  entry.doc = { __islocal: 1, uae_passport_country: "United Arab Emirates" };
+  entry.metadata = Object.fromEntries(
+    [
+      "uae_buyer_category",
+      "uae_trn",
+      "uae_tin",
+      "uae_legal_registration_id",
+    ].map((fieldname) => [fieldname, Object.freeze({ fieldname })])
+  );
+  entry.docfields = [entry.metadata.uae_buyer_category];
+  entry.render_dialog();
+  assert.ok(entry.refreshed);
+  assert.equal(entry.doc.uae_passport_country, "");
+  const fields = entry.fields_dict;
+  const buyer = {
+    customer_type: "Company",
+    uae_buyer_category: "B2B",
+    country_address: "Oman",
+    uae_compliance_uae_vat_registered: "No",
+    uae_compliance_peppol_registered: "No",
+  };
+  const required = (name) => fields[name].df.mandatory_depends_on(buyer);
+  assert.ok(required("uae_buyer_category"));
+  assert.ok(required("address_line1"));
+  assert.ok(fields.uae_compliance_einvoicing_status);
+  assert.ok(fields.uae_compliance_non_applicability_reason);
+  assert.ok(fields.uae_compliance_mandatory_from);
+  assert.ok(!required("uae_legal_registration_id"));
+  buyer.country_address = "United Arab Emirates";
+  assert.ok(required("uae_legal_registration_id"));
+  buyer.uae_compliance_uae_vat_registered = "Yes";
+  assert.ok(required("uae_trn"));
+  assert.ok(!required("uae_legal_registration_id"));
+  buyer.uae_compliance_peppol_registered = "Yes";
+  assert.ok(required("uae_tin"));
+  assert.ok(required("uae_legal_registration_id"));
+  buyer.uae_buyer_category = "B2C";
+  buyer.country_address = "";
+  assert.ok(!required("address_line1"));
+  assert.ok(!required("uae_trn"));
+  assert.ok(!required("uae_tin"));
+});
+
+test("opening the full form preserves entered and saved passport countries", () => {
+  const customer = {
+    __islocal: 1,
+    uae_legal_registration_type: "Passport",
+    uae_passport_country: "Oman",
+  };
+  form.CustomerQuickEntryForm.clear_passport_default(customer);
+  assert.equal(customer.uae_passport_country, "Oman");
+  const saved = { uae_passport_country: "Oman" };
+  form.CustomerQuickEntryForm.clear_passport_default(saved);
+  assert.equal(saved.uae_passport_country, "Oman");
 });

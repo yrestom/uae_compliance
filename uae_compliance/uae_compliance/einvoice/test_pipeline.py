@@ -74,7 +74,7 @@ class TestScope(PipelineTestCase):
 
 	def test_a_b2c_buyer_is_out_of_scope_and_the_invoice_says_why(self):
 		# Tests share one database until the class ends, so the category is put back after this one.
-		self.addCleanup(frappe.db.set_value, "Customer", "_Test UAE Customer", "uae_buyer_category", "")
+		self.addCleanup(frappe.db.set_value, "Customer", "_Test UAE Customer", "uae_buyer_category", "B2B")
 		frappe.db.set_value("Customer", "_Test UAE Customer", "uae_buyer_category", "B2C")
 		doc, enqueue = self.submit()
 
@@ -366,13 +366,21 @@ class TestSubmission(PipelineTestCase):
 
 	def test_an_unsupported_invoice_is_issued_and_logged_as_invalid(self):
 		# Metal scrap under the reverse charge has no type of goods in the specification.
-		doc = self.invoice()
-		doc.uae_is_reverse_charge = 1
-		doc.uae_reverse_charge_type = "Metal Scrap"
-		doc.flags.ignore_validate = True
+		item = make_einvoice_item("_Test EInv Scrap").reload()
+		item.append("barcodes", {"barcode": "4006381333931"})
+		item.save()
+		doc = self.invoice(
+			[{"item_code": item.name, "rate": 500}],
+			uae_is_reverse_charge=1,
+			uae_reverse_charge_type="Metal Scrap",
+			uae_rc_declaration=1,
+			taxes=[],
+		)
 		with patch("frappe.enqueue") as enqueue:
 			doc.submit()
-
+		doc.reload()
+		self.assertEqual(doc.docstatus, 1)
+		self.assertEqual(doc.uae_reverse_charge_type, "Metal Scrap")
 		log = self.log_of(doc)
 		self.assertEqual(log.status, "Invalid")
 		self.assertIn("metal scrap", log.errors.lower())
@@ -903,10 +911,12 @@ class TestCreditNote(PipelineTestCase):
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
 		credit.items[0].qty = -1
-		credit.insert()
-
-		with patch("frappe.enqueue"), self.assertRaises(EInvoiceError):
-			credit.submit()
+		with (
+			patch("frappe.enqueue") as enqueue,
+			self.assertRaisesRegex(EInvoiceError, "Credit Note Reason Code"),
+		):
+			credit.insert()
+		enqueue.assert_not_called()
 
 
 class TestSimplifiedFlag(PipelineTestCase):

@@ -54,6 +54,12 @@ def set_vat_category_defaults(doc, method=None):
 	if not is_uae_company(doc.get("company")):
 		return
 
+	set_item_vat_categories(doc)
+	warn_designated_zone(doc)
+
+
+def set_item_vat_categories(doc):
+	"""Apply the same row defaults during a read-only preview, without emitting form messages."""
 	default = DEFAULT_VAT_CATEGORY if is_vat_applied(doc) else "Zero Rated"
 	for row in doc.get("items", []):
 		template_category = get_item_tax_template_category(row.get("item_tax_template"))
@@ -63,8 +69,6 @@ def set_vat_category_defaults(doc, method=None):
 			row.uae_vat_category = default
 
 		set_exemption_reason(row)
-
-	warn_designated_zone(doc)
 
 
 def set_exemption_reason(row) -> None:
