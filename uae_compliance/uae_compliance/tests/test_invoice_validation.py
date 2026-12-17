@@ -124,6 +124,16 @@ class TestInvoiceValidation(PipelineTestCase):
 			):
 				self.assertIn(text, message)
 
+	def test_preview_refreshes_vat_emirate_after_company_address_correction(self):
+		doc = self.doc
+		doc.uae_emirate = ""
+		frappe.db.set_value("Address", doc.company_address, "uae_emirate", "")
+		self.assertIn("VAT Emirate", preview(doc.as_json()))
+		frappe.db.set_value("Address", doc.company_address, "uae_emirate", "Dubai")
+		self.assertFalse(preview(doc.as_json()))
+		doc.save().reload()
+		self.assertEqual(doc.uae_emirate, "Dubai")
+
 	def test_preview_and_draft_respect_exclusions_and_address_changes(self):
 		doc = self.doc
 		oman = make_address("_Test Foreign Delivery", "Oman", customer=doc.customer)

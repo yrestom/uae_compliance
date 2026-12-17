@@ -87,9 +87,15 @@ def _address_issues(doc):
 			("city", _("City/Town")),
 			("country", _("Country")),
 		]
-		if address.country == UAE:
+		# VAT Emirate is fetched from the company address on save. A draft can still
+		# show its old value after the user corrects that address in another tab.
+		if name == doc.get("company_address") and any(
+			row.uae_vat_category == "Standard Rated" for row in doc.get("items") or []
+		):
+			required.append(("uae_emirate", _("Emirate (VAT Emirate)")))
+		elif address.country == UAE:
 			required.append(("uae_emirate", _("Emirate")))
-		elif address.country:
+		if address.country and address.country != UAE:
 			required.append(("state", _("State/Province")))
 		for key, title in required:
 			if not (address.get(key) or "").strip():
@@ -193,14 +199,6 @@ def _supply_issues(doc):
 
 
 def _line_issues(doc, rows):
-	if not doc.get("uae_emirate") and any(row.uae_vat_category == "Standard Rated" for row in rows):
-		yield _issue(
-			"company_address",
-			_(
-				"Select an address with an Emirate in Company Address Name to set VAT Emirate for standard rated sales."
-			),
-		)
-
 	require_code = require_hsn_sac_code()
 	reverse = doc.get("uae_is_reverse_charge")
 	margin = doc.get("uae_is_margin_scheme") and not doc.get("is_return")
