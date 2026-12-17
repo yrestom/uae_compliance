@@ -8,7 +8,6 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	ENDPOINT_BUYER_NOT_ON_NETWORK,
 	ENDPOINT_DEEMED_SUPPLY,
 	ENDPOINT_EXPORT,
-	ENDPOINT_SCHEME,
 )
 
 
@@ -94,8 +93,6 @@ def buyer_issues(
 			microvista_identity_issues(
 				is_export=is_export,
 				is_commercial=is_commercial,
-				endpoint=endpoint,
-				tin=tin,
 				trn=trn,
 				legal_id=customer.get("uae_legal_registration_id"),
 			)
@@ -103,9 +100,7 @@ def buyer_issues(
 	return issues
 
 
-def microvista_identity_issues(
-	*, is_export, is_commercial, endpoint, tin, trn, legal_id, scheme=ENDPOINT_SCHEME
-) -> list[tuple[str, str]]:
+def microvista_identity_issues(*, is_export, is_commercial, trn, legal_id) -> list[tuple[str, str]]:
 	"""Check the same buyer identity on drafts and on rebuilt outgoing documents."""
 	issues = []
 	if is_commercial and not (legal_id or "").strip():
@@ -115,20 +110,15 @@ def microvista_identity_issues(
 				_("Enter Legal Registration ID for a commercial invoice or commercial credit note."),
 			)
 		)
-	# IBR-135-AE tests the buyer's 0235 address. An off-network TIN can identify the
-	# party independently of the reporting address. Delivery may still be unset on preview.
-	if (
-		is_export is False
-		and scheme == ENDPOINT_SCHEME
-		and not valid_uae_tin(endpoint)
-		and not valid_uae_tin(tin)
-		and not trn
-	):
+	# Microvista rejected non-exports even with a genuine TIN. Delivery can still be unset in preview.
+	if is_export is False and not trn:
 		issues.append(
 			(
 				"uae_trn",
 				_(
-					"Domestic delivery requires a verified UAE TRN with UAE VAT Registered set to Yes, or a UAE TIN. For a foreign identifier, confirm the scheme with Microvista. Do not enter it in the UAE fields."
+					"Microvista requires a verified UAE TRN for non-export invoices and credit notes. "
+					"If the buyer is registered, set UAE VAT Registered to Yes and enter the TRN. "
+					"Otherwise, contact Microvista. Do not substitute a TIN or a foreign identifier."
 				),
 			)
 		)

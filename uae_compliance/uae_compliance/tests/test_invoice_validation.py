@@ -92,6 +92,27 @@ class TestInvoiceValidation(PipelineTestCase):
 			)
 			self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
 
+	def test_microvista_blocks_domestic_tin_only_buyer_even_on_peppol(self):
+		doc = self.doc
+		frappe.db.set_value("Customer", doc.customer, "uae_compliance_uae_vat_registered", "No")
+		for peppol in ("Yes", "No"):
+			with self.subTest(peppol=peppol):
+				frappe.db.set_value(
+					"Customer",
+					doc.customer,
+					{
+						"uae_compliance_peppol_registered": peppol,
+						"uae_compliance_einvoicing_status": "Not subject",
+						"uae_compliance_non_applicability_reason": "Confirmed outside the mandate",
+						"uae_tin": "1987654321",
+					},
+				)
+				self.assertIn("contact Microvista", preview(doc.as_json()))
+				with self.assertRaisesRegex(EInvoiceError, "contact Microvista"):
+					doc.save()
+				doc.reload()
+		self.assertIsNone(pipeline.get_log(doc.name))
+
 	def test_aggregate_warning_and_save_link_to_the_right_records(self):
 		doc = self.doc
 		frappe.db.set_value("Customer", doc.customer, "uae_trn", "")
@@ -281,9 +302,11 @@ class TestInvoiceValidation(PipelineTestCase):
 		doc.items[0].item_name = "Goods"
 		message = preview(doc.as_json())
 		self.assertIn("UAE VAT Registered", message)
-		self.assertIn("TRN for the reverse charge recipient", message)
+		self.assertIn("contact Microvista", message)
 		self.assertIn("GTIN", message)
 		self.assertIn('data-field="item_code" data-row="1"', message)
+		enable_einvoicing(self.company)
+		self.assertIn("TRN for the reverse charge recipient", preview(doc.as_json()))
 
 	def test_commercial_documents_check_legal_id_and_incompatible_flags(self):
 		doc = self.doc

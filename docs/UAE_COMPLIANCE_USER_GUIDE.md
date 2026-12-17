@@ -110,7 +110,7 @@ The app checks invoices for enabled UAE sellers from **E-Invoice From** in **UAE
 2. If details are missing after defaults load, the app shows **Complete the E-Invoice Details**. Selecting another customer or address updates the warning. Follow a record link to correct the customer, address or item in a new tab. Save the correction and return to the draft. Select **Sales Invoice** or a row number in the message to work directly on the draft.
 3. Choose **Save**. Missing details block the draft, including imports and automatically created invoices. Correct the listed issues and save again. The app rechecks on **Submit** before sending.
 
-**Example.** You export goods from the UAE to Muscat for an Omani buyer who has no Peppol registration. The app uses `9900000099`. Change delivery to Dubai and the sale becomes domestic. For Microvista, a buyer using `9900000098` still needs a genuine UAE TIN or an active UAE TRN. A trade licence alone cannot fulfil this check. If the buyer only has foreign identifiers, ask the accounts team to confirm the supported scheme with the provider.
+**Example.** You export goods from the UAE to Muscat for an Omani buyer who has no Peppol registration. The app uses `9900000099`. Change delivery to Dubai and the sale becomes domestic. For Microvista, every in-scope non-export invoice or credit note requires the buyer’s active UAE **TRN**, even when the buyer has a **TIN (Peppol)** or a trade licence. If the buyer is registered, confirm **UAE VAT Registered** and enter the verified **TRN** on **Customer**. If the buyer is unregistered, leave the TRN blank and contact Microvista before proceeding.
 
 **Commercial documents.** The app currently uses type 480 for an invoice containing only **Exempt** or **Out of Scope** lines and type 81 for its credit note. For Microvista the app requires **Legal Registration ID** even for overseas buyers. These documents cannot use **Summary Invoice**, **Profit Margin Scheme** or **Deemed Supply**. Confirm the treatment of wholly exempt invoices with your adviser and provider before issuing them.
 
@@ -207,7 +207,7 @@ The **UAE Compliance** workspace (top level) shows number cards and charts for s
 | You see | Likely cause |
 |---|---|
 | "Invalid E-Invoice" on submit | A required identifier or address detail is missing; the message lists each. |
-| Microvista reports “Buyer VAT identifier (IBT-049-1) is required.” | Open **Errors** in the **E-Invoice Log**. If the UAE buyer is VAT registered, check **TRN** on **Customer**. Otherwise, leave **TRN** blank and ask Microvista which buyer identifier it accepts before amending the invoice. Never enter a TIN or trade licence number as the TRN. |
+| Microvista reports “Buyer VAT identifier (IBT-049-1) is required.” | Open **Errors** in the **E-Invoice Log**. If the buyer is registered for UAE VAT, check **TRN** on **Customer**. Otherwise, leave **TRN** blank and contact Microvista before amending the invoice. Never enter a TIN or trade licence number as the TRN. |
 | TRN or TIN rejected | It does not match the pattern in UAE Compliance Settings (15 digits starting 1 ending 03; 10 digits starting 1). |
 | Box 1 is zero for a standard rated sale | The invoice has no VAT Emirate, or its VAT is not on the Output VAT account. |
 | A purchase is missing from Box 9 | It is blocked input VAT, attributed to exempt supplies, or not Standard Rated. |

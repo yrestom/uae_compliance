@@ -49,8 +49,9 @@ def invoice_issues(doc, setting) -> str:
 	):
 		buyer.setdefault(field, reason)
 	if doc.get("uae_is_reverse_charge") and not buyer_trn(customer):
-		buyer["uae_trn"] = _(
-			"Confirm UAE VAT Registered and enter the verified UAE TRN for the reverse charge recipient."
+		buyer.setdefault(
+			"uae_trn",
+			_("Confirm UAE VAT Registered and enter the verified UAE TRN for the reverse charge recipient."),
 		)
 	for field, reason in buyer.items():
 		issues.append(_issue(field, reason, "Customer", doc.customer))

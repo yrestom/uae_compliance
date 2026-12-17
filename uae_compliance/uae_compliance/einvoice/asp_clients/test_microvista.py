@@ -158,10 +158,11 @@ class TestMicrovista(EInvoiceTestCase):
 		return invoice, log
 
 	def test_missing_buyer_vat_rejection_keeps_the_reason_and_guides_the_user(self):
-		frappe.db.set_value(
-			"Customer", "_Test UAE Customer", {"uae_trn": "", "uae_compliance_uae_vat_registered": "No"}
-		)
 		invoice, log = self.submit_for_microvista()
+		# An invoice queued before the non-export TRN check may still receive this rejection.
+		model = json.loads(log.payload)
+		model["buyer"]["trn"] = ""
+		log.db_set("payload", frappe.as_json(model))
 		reason = "Buyer VAT identifier (IBT-049-1) is required."
 		failed = {"success": True, "statusCode": 3, "data": [{"message": reason}]}
 		with patch(POST, side_effect=[reply(TOKEN), reply(failed)]) as post:

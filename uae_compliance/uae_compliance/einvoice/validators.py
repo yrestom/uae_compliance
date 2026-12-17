@@ -140,14 +140,10 @@ def _check_parties(xml, customer, provider) -> list[str]:
 		legal_id = _text(xml, f"{base}/cac:PartyLegalEntity/cbc:CompanyID")
 		if is_buyer and provider == "Microvista":
 			type_code = _text(xml, "cbc:InvoiceTypeCode | cbc:CreditNoteTypeCode")
-			schemes = _x(xml, f"{base}/cbc:EndpointID/@schemeID")
 			identity_issues = microvista_identity_issues(
-				scheme=schemes[0] if schemes else None,
 				is_export=_text(xml, "cbc:ProfileExecutionID").endswith("1"),
 				is_commercial=type_code
 				in (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE),
-				endpoint=endpoint,
-				tin=_text(xml, f"{base}/cac:PartyIdentification/cbc:ID"),
 				trn=trn,
 				legal_id=legal_id,
 			)

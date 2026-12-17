@@ -75,6 +75,19 @@ class TestBuyerRouting(TestCase):
 				)
 				self.assertEqual([key for key, _ in issues], expected)
 
+	def test_microvista_non_exports_need_a_trn_even_with_a_tin_and_licence(self):
+		self.buyer.update(uae_tin="1987654321", uae_trn="", uae_legal_registration_id="TL-123")
+		for peppol in ("No", "Yes"):
+			self.buyer["uae_compliance_peppol_registered"] = peppol
+			for commercial in (False, True):
+				with self.subTest(peppol=peppol, commercial=commercial):
+					flags = dict(is_commercial=commercial, is_deemed=False, posting_date="2027-06-30")
+					issues = buyer_issues(self.buyer, **flags, is_microvista=True, is_export=False)
+					self.assertEqual([key for key, _ in issues], ["uae_trn"])
+					self.assertIn("contact Microvista", issues[0][1])
+					self.assertFalse(buyer_issues(self.buyer, **flags, is_microvista=True, is_export=True))
+					self.assertFalse(buyer_issues(self.buyer, **flags, is_microvista=False, is_export=False))
+
 	def test_vat_no_means_a_retained_trn_cannot_identify_the_buyer(self):
 		self.buyer["uae_compliance_uae_vat_registered"] = "No"
 		issues = buyer_issues(
@@ -155,7 +168,8 @@ class TestBuyerPayload(EInvoiceTestCase):
 			),
 			"1987654321",
 		)
-		self.assertEqual(validate_xml(xml, provider="Microvista"), [])
+		self.assertEqual(validate_xml(xml), [])
+		self.assertIn("contact Microvista", " ".join(validate_xml(xml, provider="Microvista")))
 		self.assertFalse(
 			_text(
 				etree.fromstring(xml),
@@ -206,6 +220,7 @@ class TestMicrovistaBuyerRetry(EInvoiceTestCase):
 		return doc, log
 
 	def test_manual_rebuild_rechecks_buyer_vat_status(self):
+		self.set_off_network_buyer(uae_tin="1987654321")
 		doc, log = self.submit_to_queue()
 		frappe.db.set_value("Customer", doc.customer, "uae_compliance_uae_vat_registered", "No")
 		with patch.object(pipeline, "submit_log") as send:
