@@ -1,4 +1,5 @@
 import json
+from itertools import product
 from unittest.mock import patch
 
 import frappe
@@ -155,6 +156,66 @@ class TestInvoiceValidation(PipelineTestCase):
 		self.assertIn("Company Address Name", message)
 		frappe.db.set_value("Customer", doc.customer, "uae_buyer_category", "B2C")
 		self.assertFalse(preview(doc.as_json()))
+
+	def test_microvista_continuous_period_is_empty_or_complete(self):
+		doc = self.doc
+		fields = ("uae_invoice_period_start", "uae_invoice_period_end", "uae_billing_frequency")
+		for period in product((None, "2026-09-01"), (None, "2026-09-30"), (None, "Monthly")):
+			with self.subTest(period=period):
+				doc.reload()
+				doc.uae_is_continuous_supply = 1
+				doc.update(dict(zip(fields, period, strict=True)))
+				message = preview(doc.as_json())
+				if not any(period) or all(period):
+					self.assertFalse(message)
+					doc.save()
+					continue
+				with self.assertRaises(EInvoiceError) as error:
+					doc.save()
+				for field, value in zip(fields, period, strict=True):
+					for text in (message, str(error.exception)):
+						self.assertEqual(f'data-field="{field}"' in text, not value)
+
+	def test_other_providers_do_not_require_continuous_frequency(self):
+		enable_einvoicing(self.company)
+		doc = self.doc
+		doc.uae_is_continuous_supply = 1
+		doc.uae_invoice_period_start = doc.uae_invoice_period_end = doc.posting_date
+		self.assertFalse(preview(doc.as_json()))
+		doc.save()
+
+	def test_correct_rejected_continuous_period_on_amendment(self):
+		# Reproduce an invoice sent before Microvista's frequency requirement was checked.
+		doc = self.doc
+		doc.uae_is_continuous_supply = 1
+		with patch("frappe.enqueue"):
+			doc.submit()
+		doc.reload()
+		self.assertTrue(doc.uae_einvoice_applicable, doc.uae_einvoice_exclusion_reason)
+		frappe.db.set_value(
+			"Sales Invoice",
+			doc.name,
+			{"uae_invoice_period_start": "2026-09-01", "uae_invoice_period_end": "2026-09-30"},
+		)
+		log = self.log_of(doc)
+		frappe.db.set_value("UAE E-Invoice Log", log.name, "status", "Rejected")
+		frappe.db.set_value("Sales Invoice", doc.name, "uae_einvoice_status", "Rejected")
+		doc.reload()
+		doc.cancel()
+		doc.reload()
+		amended = frappe.copy_doc(doc)
+		amended.amended_from = doc.name
+		amended.docstatus = 0
+		self.assertIn("Frequency of Billing", preview(amended.as_json()))
+		amended.uae_billing_frequency = "Monthly"
+		amended.insert()
+		with patch("frappe.enqueue"):
+			amended.submit()
+		amended.reload()
+		self.assertNotEqual(amended.name, doc.name)
+		self.assertEqual(amended.amended_from, doc.name)
+		self.assertEqual(amended.uae_billing_frequency, "Monthly")
+		self.assertEqual(json.loads(self.log_of(amended).payload)["invoice_period"]["frequency"], "MTH")
 
 	def test_conditional_invoice_fields_and_credit_exception(self):
 		doc = self.doc

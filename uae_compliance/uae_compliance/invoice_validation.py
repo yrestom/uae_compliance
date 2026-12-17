@@ -57,7 +57,7 @@ def invoice_issues(doc, setting) -> str:
 
 	issues.extend(_address_issues(doc))
 	issues.extend(_document_issues(doc, commercial))
-	issues.extend(_supply_issues(doc))
+	issues.extend(_supply_issues(doc, setting.provider))
 	issues.extend(_line_issues(doc, rows))
 	return "<ul>" + "".join(issues) + "</ul>" if issues else ""
 
@@ -150,7 +150,7 @@ def _document_issues(doc, commercial):
 		)
 
 
-def _supply_issues(doc):
+def _supply_issues(doc, provider):
 	if doc.get("uae_is_reverse_charge"):
 		if doc.get("uae_reverse_charge_type") not in SALES_REVERSE_CHARGE_TYPES:
 			yield _issue(
@@ -174,7 +174,9 @@ def _supply_issues(doc):
 
 	start, end = doc.get("uae_invoice_period_start"), doc.get("uae_invoice_period_end")
 	summary = doc.get("uae_is_summary_invoice")
-	if summary or (doc.get("uae_is_continuous_supply") and (start or end)):
+	frequency = doc.get("uae_billing_frequency")
+	continuous = doc.get("uae_is_continuous_supply")
+	if summary or (continuous and (start or end or (provider == "Microvista" and frequency))):
 		if not start:
 			yield _issue(
 				"uae_invoice_period_start", _("Enter Invoice Period Start to complete the billing period.")
@@ -187,8 +189,8 @@ def _supply_issues(doc):
 			yield _issue(
 				"uae_invoice_period_end", _("Invoice Period End cannot precede Invoice Period Start.")
 			)
-	if summary and not doc.get("uae_billing_frequency"):
-		yield _issue("uae_billing_frequency", _("Select Frequency of Billing for this summary invoice."))
+		if not frequency and (summary or provider == "Microvista"):
+			yield _issue("uae_billing_frequency", _("Select Frequency of Billing for this invoice period."))
 
 	if doc.get("uae_is_agent_billing"):
 		principal = (doc.get("uae_principal_trn") or "").strip()
