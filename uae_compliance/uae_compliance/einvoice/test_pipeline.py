@@ -366,13 +366,21 @@ class TestSubmission(PipelineTestCase):
 
 	def test_an_unsupported_invoice_is_issued_and_logged_as_invalid(self):
 		# Metal scrap under the reverse charge has no type of goods in the specification.
-		doc = self.invoice()
-		doc.uae_is_reverse_charge = 1
-		doc.uae_reverse_charge_type = "Metal Scrap"
-		doc.flags.ignore_validate = True
+		item = make_einvoice_item("_Test EInv Scrap").reload()
+		item.append("barcodes", {"barcode": "4006381333931"})
+		item.save()
+		doc = self.invoice(
+			[{"item_code": item.name, "rate": 500}],
+			uae_is_reverse_charge=1,
+			uae_reverse_charge_type="Metal Scrap",
+			uae_rc_declaration=1,
+			taxes=[],
+		)
 		with patch("frappe.enqueue") as enqueue:
 			doc.submit()
-
+		doc.reload()
+		self.assertEqual(doc.docstatus, 1)
+		self.assertEqual(doc.uae_reverse_charge_type, "Metal Scrap")
 		log = self.log_of(doc)
 		self.assertEqual(log.status, "Invalid")
 		self.assertIn("metal scrap", log.errors.lower())

@@ -6,7 +6,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_url_to_form, get_url_to_list, getdate
 
-from uae_compliance.uae_compliance.constants.pint_ae import CREDIT_REASONS, REVERSE_CHARGE_NATURE_CODES
+from uae_compliance.uae_compliance.constants import SALES_REVERSE_CHARGE_TYPES
+from uae_compliance.uae_compliance.constants.pint_ae import CREDIT_REASONS
 from uae_compliance.uae_compliance.einvoice.buyer import buyer_issues, buyer_trn
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import PintAEBuilder, get_item_gtin
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
@@ -145,9 +146,9 @@ def _document_issues(doc, commercial):
 
 def _supply_issues(doc):
 	if doc.get("uae_is_reverse_charge"):
-		if doc.get("uae_reverse_charge_type") not in REVERSE_CHARGE_NATURE_CODES:
+		if doc.get("uae_reverse_charge_type") not in SALES_REVERSE_CHARGE_TYPES:
 			yield _issue(
-				"uae_reverse_charge_type", _("Select a supported Reverse Charge Type for the goods supplied.")
+				"uae_reverse_charge_type", _("Select the Reverse Charge Type for the goods supplied.")
 			)
 		if not doc.get("uae_rc_declaration"):
 			yield _issue("uae_rc_declaration", _("Confirm Recipient Declarations Held for reverse charge."))
