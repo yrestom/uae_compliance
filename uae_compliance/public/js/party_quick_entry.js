@@ -39,6 +39,13 @@ frappe.ui.form.AddressQuickEntryForm = UAEAddressQuickEntryForm;
 frappe.ui.form.SupplierQuickEntryForm = UAEPartyQuickEntryForm;
 
 class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
+	static clear_passport_default(doc) {
+		// Frappe defaults Country links to the user's country, even for an overseas buyer.
+		if (doc.__islocal && doc.uae_legal_registration_type !== "Passport") {
+			doc.uae_passport_country = "";
+		}
+	}
+
 	static business(doc) {
 		return doc.customer_type === "Company" && ["B2B", "B2G"].includes(doc.uae_buyer_category);
 	}
@@ -53,6 +60,7 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 	}
 
 	render_dialog() {
+		UAECustomerQuickEntryForm.clear_passport_default(this.doc);
 		super.render_dialog();
 		// Frappe reattaches Customer metadata during render. Keep these rules local to the dialog.
 		const buyer = UAECustomerQuickEntryForm;

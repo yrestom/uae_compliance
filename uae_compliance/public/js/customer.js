@@ -1,4 +1,7 @@
 frappe.ui.form.on("Customer", {
+	onload(frm) {
+		frappe.ui.form.CustomerQuickEntryForm.clear_passport_default(frm.doc);
+	},
 	refresh(frm) {
 		if (frm.is_new() && frm.doc.country_address) {
 			// Edit Full Form keeps Quick Entry values before ERPNext renames the country.

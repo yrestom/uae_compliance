@@ -603,6 +603,13 @@ class TestMicrovista(EInvoiceTestCase):
 		)
 		self.assertIn("taxableStandardRate", detail)
 
+	def test_only_a_passport_reports_the_issuing_country(self):
+		_xml, _summary, model = build_document(self.invoice())
+		model["buyer"].update(legal_type="Trade License", passport_country="AE")
+		self.assertEqual(to_payload(model)["buyer"]["passportIssuingCountryCode"], "")
+		model["buyer"].update(legal_type="Passport", passport_country="OM")
+		self.assertEqual(to_payload(model)["buyer"]["passportIssuingCountryCode"], "OM")
+
 	def test_payload_keeps_required_buyer_keys_and_drops_other_empties(self):
 		_xml, _summary, model = build_document(self.invoice(submit=True))
 		payload = to_payload(model)

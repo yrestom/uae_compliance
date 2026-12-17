@@ -81,6 +81,7 @@ test("editing a saved foreign Address preserves its existing Emirate", () => {
 
 test("Customer Quick Entry follows the buyer category, country and registration answers", () => {
   const entry = new form.CustomerQuickEntryForm();
+  entry.doc = { __islocal: 1, uae_passport_country: "United Arab Emirates" };
   entry.metadata = Object.fromEntries(
     [
       "uae_buyer_category",
@@ -92,6 +93,7 @@ test("Customer Quick Entry follows the buyer category, country and registration 
   entry.docfields = [entry.metadata.uae_buyer_category];
   entry.render_dialog();
   assert.ok(entry.refreshed);
+  assert.equal(entry.doc.uae_passport_country, "");
   const fields = entry.fields_dict;
   const buyer = {
     customer_type: "Company",
@@ -120,4 +122,17 @@ test("Customer Quick Entry follows the buyer category, country and registration 
   assert.ok(!required("address_line1"));
   assert.ok(!required("uae_trn"));
   assert.ok(!required("uae_tin"));
+});
+
+test("opening the full form preserves entered and saved passport countries", () => {
+  const customer = {
+    __islocal: 1,
+    uae_legal_registration_type: "Passport",
+    uae_passport_country: "Oman",
+  };
+  form.CustomerQuickEntryForm.clear_passport_default(customer);
+  assert.equal(customer.uae_passport_country, "Oman");
+  const saved = { uae_passport_country: "Oman" };
+  form.CustomerQuickEntryForm.clear_passport_default(saved);
+  assert.equal(saved.uae_passport_country, "Oman");
 });

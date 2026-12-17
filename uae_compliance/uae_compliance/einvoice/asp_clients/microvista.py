@@ -671,7 +671,9 @@ def _build_payload(model: dict) -> dict:
 			"legalRegistrationIdentifier": buyer["legal_id"],
 			"legalRegistrationIdentifierType": LEGAL_REGISTRATION_TYPES.get(buyer["legal_type"]),
 			"authorityName": buyer["authority"],
-			"passportIssuingCountryCode": buyer.get("passport_country"),
+			"passportIssuingCountryCode": buyer.get("passport_country")
+			if buyer["legal_type"] == "Passport"
+			else None,
 			"tin": tin,
 			"electronicAddress": buyer["endpoint"],
 			"electronicAddressSchemeIdentifier": ENDPOINT_SCHEME,
