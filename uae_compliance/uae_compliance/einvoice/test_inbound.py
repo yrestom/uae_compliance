@@ -1,8 +1,8 @@
 import json
+from unittest import TestCase
 from unittest.mock import patch
 
 import frappe
-from frappe.tests import UnitTestCase
 from frappe.utils import add_years, getdate
 from lxml import etree
 
@@ -21,7 +21,7 @@ from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCas
 NS = {"cac": NAMESPACES["cac"], "cbc": NAMESPACES["cbc"]}
 
 
-class TestInboundVAT(UnitTestCase):
+class TestInboundVAT(TestCase):
 	def test_credit_note_keeps_signed_quantities_and_all_preceding_invoices(self):
 		xml = f"""<CreditNote xmlns="{ROOTS['CreditNote']}" xmlns:cac="{NS['cac']}" xmlns:cbc="{NS['cbc']}">
 			<cbc:CreditNoteTypeCode>81</cbc:CreditNoteTypeCode>

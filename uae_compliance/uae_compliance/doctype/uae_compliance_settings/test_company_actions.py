@@ -3,7 +3,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 import frappe
-from frappe.tests import IntegrationTestCase
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils import background_jobs
 
 from uae_compliance.exceptions import ServiceProviderError
@@ -41,7 +41,7 @@ def make_manager():
 	)
 
 
-class TestCompanyActions(IntegrationTestCase):
+class TestCompanyActions(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -350,7 +350,7 @@ class TestCompanyActions(IntegrationTestCase):
 		self.assertEqual(frappe.publish_realtime.call_args.kwargs["message"]["indicator"], "orange")
 
 
-class TestConcurrentFetch(IntegrationTestCase):
+class TestConcurrentFetch(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		suffix = frappe.generate_hash(length=4)

@@ -380,6 +380,17 @@ BUYER_REGISTRATION_FIELDS = [
 # Company's UAE fields sit on their own tab, shown only for a company in the UAE and emptied on save
 # otherwise (overrides/company.py), so a shared bench's other companies never see them.
 CUSTOM_FIELDS = {
+	("Sales Taxes and Charges", "Purchase Taxes and Charges"): [
+		_field(
+			"uae_compliance_from_item_tax_template",
+			"Added by Item Tax Template",
+			"Check",
+			"item_wise_tax_detail",
+			hidden=1,
+			read_only=1,
+			print_hide=1,
+		),
+	],
 	"Company": [
 		_field(
 			"uae_tab",
@@ -421,7 +432,7 @@ CUSTOM_FIELDS = {
 	],
 	"Supplier": [
 		_field("uae_supplier_name_in_arabic", "Supplier Name in Arabic", "Data", "supplier_name"),
-		_field("uae_vat_section", "UAE Compliance", "Section Break", "tax_tab"),
+		_field("uae_vat_section", "UAE Compliance", "Section Break", "tax_withholding_category"),
 		_field("uae_trn", "TRN", "Data", "uae_vat_section"),
 		_field("uae_cb_vat", "", "Column Break", "uae_trn"),
 		_field("uae_tin", "TIN (Peppol)", "Data", "uae_cb_vat"),
@@ -547,7 +558,7 @@ CUSTOM_FIELDS = {
 	"Purchase Invoice": [
 		# Anchored on the last field before the "Taxes and Charges" section, so that section's own
 		# fields are not pulled into this one (a Section Break swallows every field after it).
-		_field("uae_vat_section", "UAE VAT", "Section Break", "net_total"),
+		_field("uae_vat_section", "UAE VAT", "Section Break", "base_tax_withholding_net_total"),
 		_field("uae_is_reverse_charge", "Reverse Charge Applicable", "Check", "uae_vat_section"),
 		_field(
 			"uae_reverse_charge_type",

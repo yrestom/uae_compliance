@@ -8,13 +8,14 @@ from erpnext.buying.doctype.purchase_order import purchase_order
 from erpnext.buying.report.purchase_order_analysis.purchase_order_analysis import get_billed_qty_data
 from erpnext.stock.doctype.item.item import get_uom_conv_factor
 from erpnext.stock.doctype.purchase_receipt import purchase_receipt
-from erpnext.stock.get_item_details import get_item_warehouse_
+from erpnext.stock.get_item_details import get_item_warehouse
 from frappe import _
 from frappe.utils import flt, getdate
 
 from uae_compliance.uae_compliance.einvoice.inbound_transactions import (
 	billed_qty,
 	matching_bills,
+	pending_receipt_qty,
 	returned_stock,
 )
 from uae_compliance.uae_compliance.einvoice.reconciliation import bill_numbers_match
@@ -433,10 +434,7 @@ def _find_receipts(doc, plan, receipts, current, issues):
 				line.receipt_qty[item.name] = min(qty, line.remaining)
 				line.remaining = max(0, flt(line.remaining - qty, 9))
 		if item := line.invoice_item:
-			# Receipts against the order may not be included in the bill's received quantity.
-			pending = min(line.remaining, item.qty - flt(item.received_qty))
-			credited = returned.get(item.name, 0) / line.factor
-			line.remaining = max(0, flt(pending - credited, item.precision("qty")))
+			line.remaining = pending_receipt_qty(item, returned, line.remaining)
 	plan.receipts = list(found.values())
 
 
@@ -511,9 +509,9 @@ def _check_paths(doc, plan, current):
 				or (line.po_item and line.po_item.warehouse)
 			)
 			if not warehouse:
-				warehouse = get_item_warehouse_(
-					frappe._dict(company=doc.company),
+				warehouse = get_item_warehouse(
 					frappe.get_cached_doc("Item", line.row.item_code),
+					frappe._dict(company=doc.company),
 					False,
 				)
 			if not warehouse or not frappe.db.exists(

@@ -34,10 +34,12 @@
 			clearWarning(frm);
 			if (message) {
 				const title = __("Complete the E-Invoice Details");
-				frm.uae_warning = frm.dashboard.set_headline_alert(
+				frm.dashboard.set_headline_alert(
 					`<strong>${title}</strong>${message}`,
 					"orange"
 				);
+				// v15 appends the alert without returning it. Keep other form messages intact.
+				frm.uae_warning = frm.layout.message.children().last();
 			}
 		}, 250);
 	}

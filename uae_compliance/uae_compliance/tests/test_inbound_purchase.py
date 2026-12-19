@@ -3,7 +3,7 @@ from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_purc
 from erpnext.buying.doctype.purchase_order import purchase_order
 from erpnext.stock.doctype.purchase_receipt import purchase_receipt
 from frappe.core.doctype.user.test_user import test_user
-from frappe.tests import IntegrationTestCase
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt, getdate
 
 from uae_compliance.tests import (
@@ -156,7 +156,7 @@ def draft(source, doctype):
 	return make_draft(source, get_transactions(source), doctype)
 
 
-class TestInboundPurchase(IntegrationTestCase):
+class TestInboundPurchase(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.savepoint("inbound_purchase")
@@ -468,8 +468,18 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assert_posted(source, pi.reload())
 
 	def test_bill_only_the_unreturned_receipt_quantity(self):
+		self.check_receipt_balance("Nos", 1)
+
+	def test_bill_after_return_in_a_different_unit(self):
+		self.check_receipt_balance("Box", 2)
+
+	def check_receipt_balance(self, uom, factor):
 		frappe.db.set_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice", 0)
 		source = make_source(qty=8, order_qty=10)
+		if uom != "Nos":
+			item = frappe.get_doc("Item", source.items[0].item_code)
+			item.append("uoms", {"uom": uom, "conversion_factor": factor})
+			item.save()
 		buyer = self.enterContext(test_user(roles=["Purchase User", "Accounts User"]))
 		self.enterContext(self.set_user(buyer.name))
 
@@ -479,8 +489,11 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assertEqual(receipt.items[0].qty, 10)
 		credit = purchase_receipt.make_purchase_return(receipt.name)
 		credit.set_posting_time, credit.posting_date = 1, DATE
-		credit.items[0].qty = credit.items[0].received_qty = -2
-		credit.insert().submit()
+		row = credit.items[0]
+		row.uom, row.conversion_factor, row.rate = uom, factor, 450 * factor
+		row.qty = row.received_qty = -2 / factor
+		credit.insert().submit().reload()
+		self.assertEqual((credit.items[0].uom, credit.items[0].stock_qty), (uom, -2))
 
 		bill = draft(source, PI)
 		bill.set_posting_time, bill.posting_date = 1, DATE
@@ -654,8 +667,12 @@ class TestInboundPurchase(IntegrationTestCase):
 
 	def test_no_warehouse_blocks_receipt_only(self):
 		source = make_source(order=False)
-		self.addCleanup(frappe.clear_document_cache, "Company", source.company)
-		frappe.db.set_value("Company", source.company, "default_warehouse", None)
+		self.addCleanup(frappe.clear_document_cache, "Stock Settings", "Stock Settings")
+		frappe.db.set_single_value("Stock Settings", "default_warehouse", None)
+		item = frappe.get_doc("Item", source.items[0].item_code)
+		for row in item.item_defaults:
+			row.default_warehouse = None
+		item.save()
 		source.save()
 		self.assertEqual((source.invoice_status, source.receipt_status), ("Ready", "Needs Review"))
 		self.assertEqual(source.status, "Partially Ready")

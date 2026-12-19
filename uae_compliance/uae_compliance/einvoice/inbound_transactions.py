@@ -122,6 +122,8 @@ def validate_purchase(doc, method):
 	if not source_name:
 		if any(row.get("uae_inbound_invoice_item") for row in doc.items):
 			frappe.throw(_("Keep the UAE Inbound Invoice linked to these items."))
+		if doc.doctype == PR and not doc.is_return:
+			_validate_direct_receipt(doc)
 		return
 
 	from uae_compliance.uae_compliance.einvoice.inbound_purchase import purchase_warnings
@@ -185,6 +187,48 @@ def returned_stock(original, *, lock, exclude=None):
 		):
 			returned[row.purchase_invoice_item] += abs(row.qty) * row.conversion_factor
 	return returned
+
+
+def pending_receipt_qty(item, returned, unreceived=None):
+	pending = item.qty - flt(item.received_qty)
+	if unreceived is not None:
+		# Receipts against the order may not be included in the bill's received quantity.
+		pending = min(pending, unreceived)
+	credited = returned.get(item.name, 0) / item.conversion_factor
+	return max(0, flt(pending - credited, item.precision("qty")))
+
+
+def _validate_direct_receipt(doc):
+	"""ERPNext 15 maps a bill directly to a receipt without subtracting Debit Notes."""
+	requested = defaultdict(float)
+	bills = set()
+	for row in doc.items:
+		if row.purchase_invoice and row.purchase_invoice_item:
+			bills.add(row.purchase_invoice)
+			requested[row.purchase_invoice_item] += row.received_qty * row.conversion_factor
+	if not bills:
+		return
+
+	# A supplier credit can be linked even when the original bill was entered separately.
+	linked = frappe.get_all(
+		PI,
+		filters={"uae_inbound_invoice": ("is", "set"), "docstatus": 1},
+		or_filters={"name": ("in", list(bills)), "return_against": ("in", list(bills))},
+		fields=["name", "return_against"],
+	)
+	for name in sorted({row.return_against or row.name for row in linked} & bills):
+		bill = frappe.get_doc(PI, name, for_update=True)
+		returned = returned_stock(bill, lock=True)
+		for item in bill.items:
+			if item.name not in requested or not returned.get(item.name):
+				continue
+			left = pending_receipt_qty(item, returned)
+			if flt(requested[item.name] / item.conversion_factor - left, item.precision("qty")) > 0:
+				frappe.throw(
+					_(
+						"Only {0} {1} remains to receive on Purchase Invoice {2} row {3} after Debit Notes."
+					).format(left, item.uom, bill.name, item.idx)
+				)
 
 
 def billed_qty(invoice, item):

@@ -1,17 +1,10 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from uae_compliance.tests import get_foreign_company
 from uae_compliance.uae_compliance.einvoice import pipeline
 from uae_compliance.uae_compliance.overrides import purchase_invoice, transaction
 from uae_compliance.uae_compliance.utils.company import is_uae_company
-
-
-def get_foreign_company() -> str:
-	company = frappe.db.get_value("Company", {"country": ("!=", "United Arab Emirates")})
-	if not company:
-		raise frappe.DoesNotExistError("No non-UAE company on this site")
-
-	return company
 
 
 class TestNonUAECompanyIsUnaffected(FrappeTestCase):

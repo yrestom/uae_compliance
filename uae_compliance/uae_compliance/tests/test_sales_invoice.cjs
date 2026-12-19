@@ -16,7 +16,16 @@ function setup() {
 			set_headline_alert(message, color) {
 				assert.equal(color, "orange");
 				warnings.add(message);
-				return { remove: () => warnings.delete(message) };
+			},
+		},
+		layout: {
+			message: {
+				children: () => ({
+					last() {
+						const message = [...warnings].at(-1);
+						return { remove: () => warnings.delete(message) };
+					},
+				}),
 			},
 		},
 	};
@@ -80,13 +89,14 @@ test("one warning after defaults load, stale delivery replies cannot replace cor
 	assert.equal(warnings.size, 1);
 	assert.match([...warnings][0], /State\/Province/);
 
+	warnings.add("Unrelated invoice message");
 	frm.doc.uae_einvoice_exclusion = "Sovereign Activity";
 	events.uae_einvoice_exclusion(frm);
 	const excluded = fire();
 	await new Promise(setImmediate);
 	requests[2].reply("");
 	await excluded;
-	assert.equal(warnings.size, 0);
+	assert.deepEqual([...warnings], ["Unrelated invoice message"]);
 });
 
 test("date changes recheck eligibility and Save presents all current issues", async () => {
