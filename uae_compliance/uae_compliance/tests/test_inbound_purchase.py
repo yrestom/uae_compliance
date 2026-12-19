@@ -2,6 +2,7 @@ import frappe
 from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_purchase_receipt
 from erpnext.buying.doctype.purchase_order import purchase_order
 from erpnext.stock.doctype.purchase_receipt import purchase_receipt
+from frappe.core.doctype.user.test_user import test_user
 from frappe.tests import IntegrationTestCase
 from frappe.utils import flt, getdate
 
@@ -465,6 +466,28 @@ class TestInboundPurchase(IntegrationTestCase):
 		self.assertEqual(pi.items[0].pr_detail, pr.items[0].name)
 		pi.insert().submit()
 		self.assert_posted(source, pi.reload())
+
+	def test_bill_only_the_unreturned_receipt_quantity(self):
+		frappe.db.set_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice", 0)
+		source = make_source(qty=8, order_qty=10)
+		buyer = self.enterContext(test_user(roles=["Purchase User", "Accounts User"]))
+		self.enterContext(self.set_user(buyer.name))
+
+		receipt = purchase_order.make_purchase_receipt(source.purchase_order)
+		receipt.set_posting_time, receipt.posting_date = 1, DATE
+		receipt.insert().submit().reload()
+		self.assertEqual(receipt.items[0].qty, 10)
+		credit = purchase_receipt.make_purchase_return(receipt.name)
+		credit.set_posting_time, credit.posting_date = 1, DATE
+		credit.items[0].qty = credit.items[0].received_qty = -2
+		credit.insert().submit()
+
+		bill = draft(source, PI)
+		bill.set_posting_time, bill.posting_date = 1, DATE
+		bill.insert().submit().reload()
+		self.assertEqual((bill.items[0].pr_detail, bill.items[0].qty), (receipt.items[0].name, 8))
+		self.assertEqual((bill.net_total, bill.total_taxes_and_charges, bill.grand_total), (3600, 180, 3780))
+		self.assertEqual(source.reload().status, "Completed", source.review_reason)
 
 	def test_unbilled_order_receipts_before_fetch(self):
 		receipts = []

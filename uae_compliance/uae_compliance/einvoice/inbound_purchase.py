@@ -261,13 +261,13 @@ def _receipt_balance(receipt):
 	can consume a receipt without an invoice row pointing at it.
 	"""
 	invoiced = purchase_receipt.get_invoiced_qty_map(receipt.name)
-	returned = purchase_receipt.get_returned_qty_map(receipt.name)
+	returned = purchase_receipt.get_item_wise_returned_qty(receipt)
 	direct = purchase_receipt.get_billed_amount_against_pr([item.name for item in receipt.items])
 	bill_rejected = frappe.get_single_value(
 		"Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"
 	)
 	for item in receipt.items:
-		qty = item.received_qty if bill_rejected else item.qty - returned.get(item.name, 0)
+		qty = item.received_qty if bill_rejected else item.qty - flt(returned.get(item.name))
 		pending = qty - invoiced.get(item.name, 0)
 		indirect = flt(item.billed_amt - direct.get(item.name, 0), item.precision("amount")) > 0
 		if item.purchase_invoice_item or receipt.status == "Closed":
