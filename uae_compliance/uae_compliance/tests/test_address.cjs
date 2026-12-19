@@ -3,7 +3,12 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
+const customerEvents = {};
 const form = {
+  on(doctype, handlers) {
+    assert.equal(doctype, "Customer");
+    Object.assign(customerEvents, handlers);
+  },
   ContactAddressQuickEntryForm: class {
     render_dialog() {
       this.fields_dict = {};
@@ -44,6 +49,10 @@ vm.runInNewContext(script, {
   },
   __: (label) => label,
 });
+vm.runInNewContext(
+  fs.readFileSync(require.resolve("../../public/js/customer.js"), "utf8"),
+  { frappe: { ui: { form } } }
+);
 
 test("switching a new Address to Oman drops Dubai and keeps State", () => {
   const entry = new form.AddressQuickEntryForm();
@@ -124,15 +133,28 @@ test("Customer Quick Entry follows the buyer category, country and registration 
   assert.ok(!required("uae_tin"));
 });
 
-test("opening the full form preserves entered and saved passport countries", () => {
-  const customer = {
+test("a new Customer clears only the passport default before Link triggers", () => {
+  const doc = {
     __islocal: 1,
-    uae_legal_registration_type: "Passport",
-    uae_passport_country: "Oman",
+    country: "Oman",
+    uae_passport_country: "United Arab Emirates",
   };
-  form.CustomerQuickEntryForm.clear_passport_default(customer);
-  assert.equal(customer.uae_passport_country, "Oman");
+  customerEvents.before_load?.({ doc });
+  assert.equal(doc.uae_passport_country, "");
+  assert.equal(doc.country, "Oman");
+});
+
+test("opening the full form preserves entered and saved passport countries", () => {
+  for (const country of ["Oman", "United Arab Emirates"]) {
+    const doc = {
+      __islocal: 1,
+      uae_legal_registration_type: "Passport",
+      uae_passport_country: country,
+    };
+    customerEvents.before_load({ doc });
+    assert.equal(doc.uae_passport_country, country);
+  }
   const saved = { uae_passport_country: "Oman" };
-  form.CustomerQuickEntryForm.clear_passport_default(saved);
+  customerEvents.before_load({ doc: saved });
   assert.equal(saved.uae_passport_country, "Oman");
 });
