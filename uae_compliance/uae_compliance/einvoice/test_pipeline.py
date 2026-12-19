@@ -14,7 +14,7 @@ from uae_compliance.tests import (
 	make_uae_company,
 )
 from uae_compliance.uae_compliance.einvoice import pipeline, scope
-from uae_compliance.uae_compliance.einvoice.asp_client import SubmitResult
+from uae_compliance.uae_compliance.einvoice.asp_client import StatusResult, SubmitResult
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError, ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase, _text
 
@@ -542,8 +542,10 @@ class TestSendingAndPolling(PipelineTestCase):
 		self.assertEqual(amended.uae_einvoice_applicable, 0)
 		self.assertIsNone(self.log_of(amended))
 		log.reload()
-		self.assertEqual(log.status, "Invalid")
-		self.assertIn("cancelled", log.errors)
+		self.assertEqual(log.status, "Rejected")
+		self.assertEqual(log.errors, "Buyer unknown")
+		self.assertEqual(log.status_detail, "Rejected by the provider")
+		self.assertFalse(log.next_attempt_on)
 
 		amended.remarks = "Corrected buyer details"
 		amended.save()
@@ -582,7 +584,8 @@ class TestSendingAndPolling(PipelineTestCase):
 		self.assertEqual(new_log.status, "Submitted")
 		doc.reload()
 		log.reload()
-		self.assertEqual(log.status, "Invalid")
+		self.assertEqual(log.status, "Rejected")
+		self.assertEqual(doc.uae_einvoice_status, log.status)
 		self.assertEqual(doc.uae_einvoice_log, log.name)
 		self.assertEqual(doc.uae_einvoice_uuid, log.uuid)
 
@@ -818,13 +821,55 @@ class TestScheduler(PipelineTestCase):
 
 
 class TestCancellation(PipelineTestCase):
+	def test_cancelling_after_a_status_check_keeps_the_rejection(self):
+		frappe.db.savepoint("before_rejection")
+		self.addCleanup(frappe.db.rollback, save_point="before_rejection")
+		manager = frappe.new_doc(
+			"User",
+			email=f"cancel-{frappe.generate_hash(length=10)}@example.com",
+			first_name="Cancellation Manager",
+			send_welcome_email=0,
+		)
+		manager.append_roles("Accounts Manager")
+		manager.insert()
+		doc, _enqueue = self.submit()
+		log = self.settle(self.log_of(doc), polls=0)
+		result = StatusResult("Rejected", "Unknown participant", '{"status": "Rejected"}')
+		with patch(
+			"uae_compliance.uae_compliance.einvoice.asp_clients.mock.MockASP.get_status", return_value=result
+		):
+			pipeline.poll_log(log.name)
+
+		self.enterContext(self.set_user(manager.name))
+		doc.reload()
+		doc.cancel()
+		doc.reload()
+		log.reload()
+		self.assertEqual(doc.docstatus, 2)
+		self.assertEqual(doc.uae_einvoice_status, "Rejected")
+		self.assertEqual(log.status, "Rejected")
+		self.assertEqual(log.status_detail, result.detail)
+		self.assertEqual(log.response, result.raw_response)
+		self.assertEqual(log.provider_reference, f"MOCK-{log.idempotency_key}")
+		self.assertEqual(log.attempts, 1)
+		self.assertFalse(log.next_attempt_on)
+		log.onload()
+		self.assertFalse(log.get_onload().get("can_retry"))
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be sent again"):
+			log.retry()
+
 	def test_cancelling_an_unsent_invoice_closes_its_log(self):
 		doc, _enqueue = self.submit()
+		log = self.log_of(doc)
+		log.onload()
+		self.assertTrue(log.get_onload().get("can_retry"))
 		doc.reload()
 		doc.cancel()
 
 		log = self.log_of(doc)
 		self.assertEqual(log.status, "Invalid")
+		log.onload()
+		self.assertFalse(log.get_onload().get("can_retry"))
 		with patch("uae_compliance.uae_compliance.einvoice.asp_clients.mock.MockASP.submit") as submit:
 			pipeline.submit_log(log.name)
 		submit.assert_not_called()
