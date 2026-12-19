@@ -1,5 +1,6 @@
 frappe.ui.form.on("Customer", {
-	onload(frm) {
+	before_load(frm) {
+		// Frappe waits for before_load before triggering default Link values.
 		frappe.ui.form.CustomerQuickEntryForm.clear_passport_default(frm.doc);
 	},
 	refresh(frm) {
