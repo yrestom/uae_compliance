@@ -132,6 +132,10 @@ def guard_cancellation(doc, method=None):
 			title=_("E-Invoice Status Unknown"),
 		)
 
+	# Cancellation does not change a final rejection or the reason the provider gave.
+	if log.status == STATUS_REJECTED:
+		return
+
 	if log.status != STATUS_INVALID or not log.errors:
 		log.errors = _("The invoice was cancelled.")
 		_set_status(log, STATUS_INVALID, _("Cancelled before it was sent"))
@@ -324,6 +328,7 @@ def submit_log(log: str) -> None:
 			log.idempotency_key,
 		)
 	except ProviderRejectedError as e:
+		log.next_attempt_on = None
 		log.errors = str(e)
 		_set_status(log, STATUS_REJECTED, _("Rejected by the provider"))
 	except Exception as e:
