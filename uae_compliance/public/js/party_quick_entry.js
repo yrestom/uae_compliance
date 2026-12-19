@@ -1,7 +1,7 @@
-class UAEAddressQuickEntryForm extends frappe.ui.form.AddressQuickEntryForm {
+class UAEAddressQuickEntryForm extends frappe.ui.form.QuickEntryForm {
 	update_doc(values) {
 		const doc = super.update_doc(values);
-		if (this.is_new() && doc.country && doc.country !== "United Arab Emirates") {
+		if (doc.__islocal && doc.country && doc.country !== "United Arab Emirates") {
 			// An omitted field would get the Address default again on insert.
 			doc.uae_emirate = "";
 		}
@@ -20,7 +20,7 @@ class UAEPartyQuickEntryForm extends frappe.ui.form.ContactAddressQuickEntryForm
 			"Address",
 			"uae_emirate"
 		);
-		const in_uae = (doc) => doc.country_address === "United Arab Emirates";
+		const in_uae = (doc) => doc.country === "United Arab Emirates";
 		return [
 			...super.get_variant_fields(),
 			{
@@ -29,7 +29,8 @@ class UAEPartyQuickEntryForm extends frappe.ui.form.ContactAddressQuickEntryForm
 				label,
 				options,
 				depends_on: in_uae,
-				mandatory_depends_on: in_uae,
+				// Supplier.country can be defaulted even when no address is being created.
+				mandatory_depends_on: (doc) => in_uae(doc) && Boolean(doc.address_line1),
 			},
 		];
 	}
@@ -70,23 +71,23 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 				buyer.business(doc) && doc.uae_compliance_uae_vat_registered === "Yes",
 			uae_tin: (doc) =>
 				buyer.business(doc) && doc.uae_compliance_peppol_registered === "Yes",
-			uae_legal_registration_id: (doc) => buyer.needs_legal_id(doc, doc.country_address),
+			uae_legal_registration_id: (doc) => buyer.needs_legal_id(doc, doc.country),
 		};
 		for (const [name, mandatory_depends_on] of Object.entries(rules)) {
-			const field = this.fields_dict[name];
+			const field = this.dialog.fields_dict[name];
 			field.df = { ...field.df, mandatory_depends_on };
 		}
-		this.refresh_dependency();
+		this.dialog.refresh_dependency();
 	}
 
 	get_variant_fields() {
 		const fields = super.get_variant_fields();
 		const business = UAECustomerQuickEntryForm.business;
 		for (const field of fields) {
-			if (["address_line1", "city", "country_address"].includes(field.fieldname)) {
+			if (["address_line1", "city", "country"].includes(field.fieldname)) {
 				field.mandatory_depends_on = (doc) =>
 					(business(doc) && !doc.customer_primary_address) ||
-					Boolean(doc.address_line1 || doc.city || doc.country_address);
+					Boolean(doc.address_line1 || doc.city || doc.country);
 			}
 		}
 
@@ -109,7 +110,7 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 		return [
 			{ fieldtype: "Section Break", label: __("UAE Compliance") },
 			...buyer_fields.filter(
-				(field) => !this.docfields.some((df) => df.fieldname === field.fieldname)
+				(field) => !this.mandatory.some((df) => df.fieldname === field.fieldname)
 			),
 			...fields,
 		];

@@ -195,13 +195,14 @@ class TestItemVAT(VATReturnTestCase):
 		self.assertEqual((totals["invoiceTotalTaxAmount"], totals["amountDueForPayment"]), (0, 100))
 
 	def test_repeated_item_keeps_erpnext_rounding_per_row(self):
-		if not frappe.get_meta("Sales Invoice").has_field("item_wise_tax_details"):
-			self.skipTest("ERPNext 15 combines repeated item codes")
 		invoice = create_submitted_sales_invoice(
 			[{"item_code": "_Test Print Item", "rate": 100.08} for _ in range(2)], posting_date=self.date
 		)
 		invoice.reload()
-		expected = {d.item_row: d.amount for d in invoice.item_wise_tax_details}
+		# ERPNext 15 combines repeated codes. Their allocation must add up to posted VAT.
+		vat = invoice.taxes[0].base_tax_amount_after_discount_amount
+		share, extra = divmod(round(vat * 100), 2)
+		expected = {invoice.items[0].name: (share + extra) / 100, invoice.items[1].name: share / 100}
 		lines = get_tax_invoice_data(invoice)["lines"]
 		self.assertEqual({line["item"].name: line["vat_amount"] for line in lines}, expected)
 		rows = get_invoice_rows("Sales Invoice", self.company, self.date, self.date)

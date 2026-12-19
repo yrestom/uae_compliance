@@ -8,6 +8,7 @@ from uae_compliance.tests import (
 	configure_vat_settings,
 	create_submitted_purchase_invoice,
 	enable_einvoicing,
+	get_foreign_company,
 	get_uae_test_company,
 	get_unique_test_date,
 	make_item,
@@ -382,7 +383,7 @@ class TestActions(ReconciliationTestCase):
 		self.assertFalse(self.log_of(log).link_name)
 
 	def test_a_non_uae_company_is_refused(self):
-		india = frappe.db.get_value("Company", {"country": "India"})
+		india = get_foreign_company()
 		self.assertRaises(frappe.ValidationError, recon.run_matching, india, self.today, self.today)
 
 

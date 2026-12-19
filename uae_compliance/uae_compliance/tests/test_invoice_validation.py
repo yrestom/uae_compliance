@@ -127,9 +127,11 @@ class TestInvoiceValidation(PipelineTestCase):
 			doc.save()
 		for message in (warning, str(error.exception)):
 			for text in (
-				"/desk/customer/",
-				"/desk/address/",
-				"/desk/item/",
+				"/app/customer/",
+				'#uae_trn"',
+				"/app/address/",
+				'#uae_emirate"',
+				"/app/item/",
 				'target="_blank"',
 				"TRN",
 				"Emirate",
@@ -260,7 +262,7 @@ class TestInvoiceValidation(PipelineTestCase):
 			"Credit Note Reason Code",
 			"Reason for Credit Note",
 			"Create → Return / Credit Note",
-			'/desk/sales-invoice" target="_blank"',
+			'/app/sales-invoice" target="_blank"',
 		):
 			self.assertIn(text, message)
 		self.assertNotIn('data-field="return_against"', message)

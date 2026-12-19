@@ -1,8 +1,9 @@
+from unittest import TestCase
 from unittest.mock import patch
 
 import frappe
 from frappe.desk.query_report import run
-from frappe.tests import IntegrationTestCase, UnitTestCase
+from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.tests import (
 	configure_vat_settings,
@@ -121,7 +122,7 @@ def credit_detail(reference="credit-ref", number="CN-42", reason="DL8.61.1.A"):
 	return detail
 
 
-class TestSourceVAT(UnitTestCase):
+class TestSourceVAT(TestCase):
 	def test_required_vat_fields_by_category(self):
 		for category, amount, needs_review in (
 			("O", 0, False),
@@ -161,7 +162,7 @@ class TestSourceVAT(UnitTestCase):
 		self.assertEqual(document.model["payable"], 0)
 
 
-class TestInboundUnits(IntegrationTestCase):
+class TestInboundUnits(FrappeTestCase):
 	def test_incomplete_totals_warn_without_blocking_either_draft(self):
 		frappe.db.savepoint("missing_totals")
 		self.addCleanup(frappe.db.rollback, save_point="missing_totals")
@@ -287,7 +288,7 @@ class TestInboundUnits(IntegrationTestCase):
 			)
 
 
-class TestInboundInvoice(IntegrationTestCase):
+class TestInboundInvoice(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.savepoint("before_receipt")

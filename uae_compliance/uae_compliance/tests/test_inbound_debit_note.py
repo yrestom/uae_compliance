@@ -1,6 +1,6 @@
 import frappe
 from erpnext.accounts.doctype.purchase_invoice import purchase_invoice
-from frappe.tests import IntegrationTestCase
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils import getdate
 
 from uae_compliance.tests import get_vat_accounts, make_purchase_invoice
@@ -77,7 +77,7 @@ def debit(credit):
 	return note
 
 
-class TestInboundDebitNote(IntegrationTestCase):
+class TestInboundDebitNote(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.savepoint("inbound_debit")
@@ -178,9 +178,15 @@ class TestInboundDebitNote(IntegrationTestCase):
 		receipt.save().submit().reload()
 		note = debit(receive_credit(source)).insert()
 		self.assertEqual(source.reload().receipt_status, "Partial")
-		self.assertEqual(purchase(source, PR).items[0].qty, 1)
+		stale = purchase(source, PR)
+		self.assertEqual(stale.items[0].qty, 1)
 		note.submit().reload()
-		self.assertFalse(purchase_invoice.make_purchase_receipt(bill.name).items)
+		self.assertRaisesRegex(frappe.ValidationError, "Only 0.*remains to receive", stale.insert)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Only 0.*remains to receive",
+			purchase_invoice.make_purchase_receipt(bill.name).insert,
+		)
 		self.assertEqual((source.reload().status, source.receipt_status), ("Completed", "Submitted"))
 		self.assertRaises(frappe.ValidationError, purchase, source, PR)
 		note.cancel()
@@ -194,15 +200,45 @@ class TestInboundDebitNote(IntegrationTestCase):
 		stale = purchase(source, PR)
 		self.assertEqual(stale.items[0].qty, 2)
 		note.submit().reload()
-		self.assertEqual(purchase_invoice.make_purchase_receipt(bill.name).items[0].qty, 1)
+		self.assertEqual(purchase(source, PR).items[0].qty, 1)
 		self.assertEqual(form.check_readiness(source.name)["receipt"]["status"], "Ready")
 		self.assertRaisesRegex(frappe.ValidationError, "Only 1", stale.insert)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Only 1.*remains to receive",
+			purchase_invoice.make_purchase_receipt(bill.name).insert,
+		)
 		receipt = purchase(source, PR).insert().submit().reload()
 		self.assertEqual((receipt.items[0].qty, receipt.items[0].received_qty), (1, 1))
 		self.assertEqual((source.reload().status, source.receipt_status), ("Completed", "Submitted"))
 		order = frappe.get_doc("Purchase Order", source.purchase_order).items[0]
 		self.assertEqual((order.received_qty, order.billed_amt), (1, 900))
 		self.assertEqual((bill.reload().outstanding_amount, note.paid_amount), (945, 0))
+
+	def test_direct_receipt_for_manual_bill_accounts_for_inbound_credit(self):
+		source = make_source(order=False)
+		bill = (
+			make_purchase_invoice(
+				rows=[dict(item_code=source.items[0].item_code, qty=2, rate=450)],
+				taxes=[(get_vat_accounts(source.company)[1], 5, "Add")],
+				company=source.company,
+				supplier=source.supplier,
+				bill_no="INV-42",
+				bill_date=DATE,
+				posting_date=DATE,
+			)
+			.insert()
+			.submit()
+		)
+		self.assertFalse(bill.uae_inbound_invoice)
+		debit(receive_credit(source)).insert().submit()
+		receipt = purchase_invoice.make_purchase_receipt(bill.name)
+		self.assertRaisesRegex(frappe.ValidationError, "Only 1.*remains to receive", receipt.insert)
+		receipt = purchase_invoice.make_purchase_receipt(bill.name)
+		receipt.items[0].qty = receipt.items[0].received_qty = 1
+		receipt.insert().submit().reload()
+		self.assertEqual((receipt.items[0].purchase_invoice, receipt.items[0].qty), (bill.name, 1))
+		self.assertEqual(source.reload().status, "Completed", source.review_reason)
 
 	def test_service_cancellation_waits_for_paid_original_and_does_not_refund(self):
 		def zero_rate(order, document):

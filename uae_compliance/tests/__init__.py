@@ -364,6 +364,14 @@ def get_unique_test_date():
 
 def make_uae_company(name: str, abbr: str) -> str:
 	"""A second UAE company, for tests involving more than one."""
+	return _make_company(name, abbr, "United Arab Emirates")
+
+
+def get_foreign_company() -> str:
+	return _make_company("_Test Foreign Company", "TFOR", "India")
+
+
+def _make_company(name: str, abbr: str, country: str) -> str:
 	if frappe.db.exists("Company", name):
 		return name
 
@@ -374,7 +382,7 @@ def make_uae_company(name: str, abbr: str) -> str:
 				"company_name": name,
 				"abbr": abbr,
 				"default_currency": "AED",
-				"country": "United Arab Emirates",
+				"country": country,
 				"create_chart_of_accounts_based_on": "Standard Template",
 				"chart_of_accounts": "Standard",
 			}

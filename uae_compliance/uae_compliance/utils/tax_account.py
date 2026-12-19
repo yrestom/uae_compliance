@@ -3,6 +3,8 @@ from collections import defaultdict
 import frappe
 from frappe.utils import flt
 
+from uae_compliance.uae_compliance.utils.margin import share_in_cents
+
 
 def get_output_vat_account(company: str | None) -> str | None:
 	"""The company's configured Output VAT account (UAE Compliance Settings, one row per company)."""
@@ -72,7 +74,7 @@ def get_item_wise_vat(doc) -> dict:
 		# ERPNext inserts a zero placeholder when the item template supplies the tax row.
 		if (
 			tax.charge_type == "On Net Total"
-			and not tax.get("set_by_item_tax_template")
+			and not tax.get("uae_compliance_from_item_tax_template")
 			and not flt(tax.rate)
 			and flt(rate)
 		):
@@ -110,12 +112,24 @@ def legacy_item_tax_details(items, taxes):
 		by_code[item.item_code or item.item_name].append(item)
 
 	for tax in taxes:
+		# ERPNext 15 can store unrounded FX amounts by item code. Allocate the posted
+		# tax once in whole cents for the invoice, print data and VAT registers.
+		allocations = []
 		for code, (rate, amount) in frappe.parse_json(tax.item_wise_tax_detail or "{}").items():
 			rows = by_code.get(code, [])
 			net = sum(flt(item.base_net_amount) for item in rows)
 			for item in rows:
 				share = flt(item.base_net_amount) / net if net else 0
-				yield item, tax, rate, flt(amount) * share
+				allocations.append((item, rate, flt(amount) * share))
+
+		total = flt(tax.base_tax_amount_after_discount_amount)
+		weights = [abs(amount) for _, _, amount in allocations]
+		if any(amount * total < 0 for _, _, amount in allocations):
+			amounts = [flt(amount, 2) for _, _, amount in allocations]
+		else:
+			amounts = share_in_cents(total, weights)
+		for (item, rate, _), amount in zip(allocations, amounts, strict=True):
+			yield item, tax, rate, amount
 
 
 def is_einvoicing_company(company: str | None) -> bool:

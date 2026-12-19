@@ -255,7 +255,7 @@ class UAEVATAdjustment(Document):
 				"docstatus": 1,
 				"name": ["!=", self.name],
 			},
-			fields=[{"SUM": "vat_amount", "as": "total"}],
+			fields=["sum(vat_amount) as total"],
 		)
 		already = abs(flt(relieved[0].total)) if relieved else 0
 

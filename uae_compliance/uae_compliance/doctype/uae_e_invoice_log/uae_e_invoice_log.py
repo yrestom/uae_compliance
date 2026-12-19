@@ -3,10 +3,27 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, nowdate
 
+from uae_compliance.uae_compliance.constants.einvoice import (
+	DIRECTION_OUTBOUND,
+	STATUS_FAILED,
+	STATUS_GENERATED,
+	STATUS_INVALID,
+)
+
 
 class UAEEInvoiceLog(Document):
 	"""The record of one e-invoice: the XML sent, the provider's answers and where it stands. E-invoices
 	have to be kept for five years, so a log cannot be deleted before its retention date."""
+
+	def onload(self):
+		self.set_onload(
+			"can_retry",
+			self.direction == DIRECTION_OUTBOUND
+			and self.status in (STATUS_INVALID, STATUS_FAILED, STATUS_GENERATED)
+			and self.reference_doctype == "Sales Invoice"
+			and bool(self.reference_name)
+			and frappe.db.get_value("Sales Invoice", self.reference_name, "docstatus") == 1,
+		)
 
 	def on_trash(self):
 		if self.retain_until and getdate(self.retain_until) >= getdate(nowdate()):

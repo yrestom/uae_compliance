@@ -5,6 +5,7 @@ from time import monotonic
 
 import frappe
 from frappe import _
+from frappe.handler import check_write_permission
 from frappe.model.document import Document
 from frappe.utils import escape_html
 from frappe.utils.background_jobs import get_queues_timeout, is_job_enqueued
@@ -142,7 +143,8 @@ class UAEComplianceSettings(Document):
 
 def _saved_company(setting: str, company: str, provider: str, environment: str):
 	"""Check the selection against the saved form, including when a worker picks up the job."""
-	settings = frappe.get_doc("UAE Compliance Settings", check_permission="write")
+	settings = frappe.get_doc("UAE Compliance Settings")
+	check_write_permission(settings.doctype, settings.name)
 	settings.apply_fieldlevel_read_permissions()
 	selection = (setting, company, provider, environment)
 	for row in settings.get("companies") or []:

@@ -1,12 +1,11 @@
 from itertools import product
-
-from frappe.tests import UnitTestCase
+from unittest import TestCase
 
 from uae_compliance.uae_compliance.overrides.party import customer_issues
 from uae_compliance.uae_compliance.utils.company import UAE
 
 
-class TestBuyerRequirements(UnitTestCase):
+class TestBuyerRequirements(TestCase):
 	def test_business_buyer_matrix(self):
 		for category, country, vat, peppol in product(
 			("B2B", "B2G"), (UAE, "Oman"), ("Yes", "No"), ("Yes", "No")

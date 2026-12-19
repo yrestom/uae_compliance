@@ -20,7 +20,7 @@ def _issue(field, reason, doctype=None, name=None, row=None):
 	"""Open linked records separately. Keep navigation within an unsaved invoice local to the form."""
 	row_label = _("Row {0}").format(cint(row)) if row else ""
 	if doctype:
-		url = get_url_to_form(doctype, name) + f"?scroll_to={field}" if name else get_url_to_list(doctype)
+		url = get_url_to_form(doctype, name) + f"#{field}" if name else get_url_to_list(doctype)
 		label = " · ".join(filter(None, (row_label, _(doctype), name)))
 		link = f'<a href="{escape(url)}" target="_blank" rel="noopener">{escape(label)}</a>'
 	else:
