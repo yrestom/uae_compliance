@@ -2,9 +2,10 @@ import frappe
 from erpnext import get_company_currency
 from erpnext.stock.get_item_details import NOT_APPLICABLE_TAX
 from frappe import _
-from frappe.utils import fmt_money
+from frappe.utils import flt, fmt_money
 
 from uae_compliance.uae_compliance.constants import NO_TAX_VAT_CATEGORIES, STANDARD_VAT_RATE
+from uae_compliance.uae_compliance.utils.company import is_uae_company
 from uae_compliance.uae_compliance.utils.tax_account import (
 	get_input_vat_account,
 	get_item_tax_details,
@@ -14,9 +15,30 @@ from uae_compliance.uae_compliance.utils.tax_account import (
 from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_template_category
 
 
+def keep_item_tax_source(doc, method=None):
+	"""Preserve automatic VAT rows on reload and when orders are mapped to invoices."""
+	if not doc.taxes or not is_uae_company(doc.company):
+		return
+
+	# ERPNext 15 sets this flag in memory only. Keep it across saves so its zero-rate
+	# placeholder stays distinct from an explicitly configured zero-rate VAT row.
+	previous = doc.get_doc_before_save()
+	accounts = {row.name: row.account_head for row in previous.taxes} if previous else {}
+	for tax in doc.taxes:
+		if (
+			tax.charge_type != "On Net Total"
+			or flt(tax.rate)
+			or accounts.get(tax.name, tax.account_head) != tax.account_head
+		):
+			tax.uae_compliance_from_item_tax_template = 0
+		elif tax.get("set_by_item_tax_template"):
+			tax.uae_compliance_from_item_tax_template = 1
+
+
 def validate_vat_category_tax_consistency(doc) -> dict:
 	"""A Zero Rated / Exempt / Out of Scope row must not carry VAT, and a row's category must agree
 	with its Item Tax Template. Standard Rated at a net 0% can be valid outside e-invoicing."""
+	keep_item_tax_source(doc)
 	vat = get_item_wise_vat(doc)
 	purchase = doc.doctype == "Purchase Invoice"
 	reverse_charge = purchase and doc.get("uae_is_reverse_charge")

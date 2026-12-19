@@ -1,4 +1,6 @@
 import frappe
+from erpnext.buying.doctype.supplier.supplier import Supplier
+from erpnext.selling.doctype.customer.customer import Customer
 from erpnext.utilities.regional import temporary_flag
 from frappe import _
 
@@ -13,6 +15,14 @@ class PrimaryAddressMixin:
 			super().create_primary_address()
 		if self.doctype == "Customer" and is_business_buyer(self) and not self.customer_primary_address:
 			frappe.throw(_("Set Customer Primary Address for a B2B or B2G customer."))
+
+
+class UAECustomer(PrimaryAddressMixin, Customer):
+	pass
+
+
+class UAESupplier(PrimaryAddressMixin, Supplier):
+	pass
 
 
 def set_primary_address_emirate(doc, method=None):

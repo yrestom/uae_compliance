@@ -1,7 +1,7 @@
 import frappe
 from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_purchase_receipt
 from erpnext.buying.report.purchase_order_analysis.purchase_order_analysis import get_billed_qty_data
-from frappe.tests import IntegrationTestCase
+from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.tests import get_vat_accounts, make_purchase_invoice
 from uae_compliance.uae_compliance.einvoice import reconciliation
@@ -9,7 +9,7 @@ from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_tran
 from uae_compliance.uae_compliance.tests.test_inbound_purchase import DATE, PI, PR, draft, make_source
 
 
-class TestInboundTransactions(IntegrationTestCase):
+class TestInboundTransactions(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.savepoint("inbound_transactions")

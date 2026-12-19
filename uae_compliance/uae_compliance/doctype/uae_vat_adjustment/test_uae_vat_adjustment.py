@@ -281,7 +281,7 @@ class TestUAEVATAdjustment(VATReturnTestCase):
 		self.assertEqual(_boxes(doc)["7"].vat_amount, 50)
 
 	def test_residual_import_adjustment_recovers_at_the_ratio_and_joins_the_annual_figures(self):
-		date = add_months(self.date, 12)
+		date = self.date
 		# Sales in the period: 600 taxable, 400 exempt -> 60%.
 		self.sale_on(date, rate=600)
 		self.sale_on(date, item="_Test Exempt Item", rate=400, vat_rate=0)

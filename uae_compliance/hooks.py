@@ -16,6 +16,8 @@ add_to_apps_screen = [
 		"name": "uae_compliance",
 		"logo": "/assets/uae_compliance/images/uae-compliance-logo.svg",
 		"title": "UAE Compliance",
+		# v15 redirects /desk to /app. Its app picker matches /app slugs against unmodified
+		# workspace names, so /app/uae-compliance would open the first workspace instead.
 		"route": "/desk/uae-compliance",
 		"has_permission": "uae_compliance.app_permission.has_app_permission",
 	}
@@ -265,23 +267,38 @@ before_tests = "uae_compliance.tests.before_tests"
 
 doctype_js = {
 	"Customer": "public/js/customer.js",
-	"Purchase Invoice": "public/js/purchase_invoice.js",
+	"Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/item_tax_source.js"],
 	"Item Tax Template": "uae_compliance/client_scripts/item_tax_template.js",
-	"Sales Order": "uae_compliance/client_scripts/transaction_tab.js",
-	"Delivery Note": "uae_compliance/client_scripts/transaction_tab.js",
+	"Supplier Quotation": "public/js/item_tax_source.js",
+	"Purchase Order": "public/js/item_tax_source.js",
+	"Purchase Receipt": "public/js/item_tax_source.js",
+	"Quotation": "public/js/item_tax_source.js",
+	"Sales Order": ["uae_compliance/client_scripts/transaction_tab.js", "public/js/item_tax_source.js"],
+	"Delivery Note": ["uae_compliance/client_scripts/transaction_tab.js", "public/js/item_tax_source.js"],
 	"Sales Invoice": [
 		"uae_compliance/client_scripts/transaction_tab.js",
 		"uae_compliance/client_scripts/sales_invoice.js",
 		"public/js/sales_invoice.js",
+		"public/js/item_tax_source.js",
 	],
 }
 
-extend_doctype_class = {
-	"Customer": "uae_compliance.uae_compliance.overrides.address.PrimaryAddressMixin",
-	"Supplier": "uae_compliance.uae_compliance.overrides.address.PrimaryAddressMixin",
+override_doctype_class = {
+	"Customer": "uae_compliance.uae_compliance.overrides.address.UAECustomer",
+	"Supplier": "uae_compliance.uae_compliance.overrides.address.UAESupplier",
 }
 
 doc_events = {
+	(
+		"Quotation",
+		"Sales Order",
+		"Delivery Note",
+		"Supplier Quotation",
+		"Purchase Order",
+		"Purchase Receipt",
+	): {
+		"validate": "uae_compliance.uae_compliance.overrides.vat_checks.keep_item_tax_source",
+	},
 	"Company": {
 		"validate": "uae_compliance.uae_compliance.overrides.company.validate",
 		"on_update": "uae_compliance.uae_compliance.overrides.company.hide_erpnext_regional_fields",

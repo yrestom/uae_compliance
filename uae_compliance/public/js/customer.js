@@ -3,11 +3,6 @@ frappe.ui.form.on("Customer", {
 		frappe.ui.form.CustomerQuickEntryForm.clear_passport_default(frm.doc);
 	},
 	refresh(frm) {
-		if (frm.is_new() && frm.doc.country_address) {
-			// Edit Full Form keeps Quick Entry values before ERPNext renames the country.
-			frm.doc.country = frm.doc.country_address;
-			delete frm.doc.country_address;
-		}
 		return frm.trigger("uae_buyer_requirements");
 	},
 	customer_type: (frm) => frm.trigger("uae_buyer_requirements"),

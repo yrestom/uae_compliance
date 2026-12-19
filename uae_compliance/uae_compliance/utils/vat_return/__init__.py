@@ -184,7 +184,12 @@ def _get_item_vat_amounts(doctype, invoices, items, output, input_account):
 		for tax in frappe.get_all(
 			tax_doctype,
 			filters={"parenttype": doctype, "parent": ["in", parents], "account_head": ["in", accounts]},
-			fields=["parent", "account_head", "item_wise_tax_detail"],
+			fields=[
+				"parent",
+				"account_head",
+				"item_wise_tax_detail",
+				"base_tax_amount_after_discount_amount",
+			],
 		):
 			for item, _, _, amount in legacy_item_tax_details(by_parent[tax.parent], [tax]):
 				amounts[item.parent, item.name, tax.account_head] += amount

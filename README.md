@@ -16,19 +16,20 @@ same site are not affected.
 
 ## Requirements
 
-- Frappe and ERPNext, version 15 or later.
-- Python 3.10 or later.
+- For the `version-15` branch, use Frappe 15.116.0 or later 15.x and ERPNext 15.129.1 or later 15.x.
+  Earlier ERPNext releases can miscount returns recorded in a different unit of measure.
+- Use the Python version supported by your Frappe release. Tested with Python 3.12, Frappe 15.131.1 and ERPNext 15.129.3.
 - For e-invoicing: an account with Microvista, ClearTax or Omega One, and the company's TIN, TRN and legal registration.
 
 ## Install
 
 ```bash
-bench get-app https://github.com/wahni-green/uae_compliance
+bench get-app --branch version-15 https://github.com/yrestom/uae_compliance
 bench --site <site> install-app uae_compliance
 bench --site <site> migrate
 ```
 
-Run `bench migrate` again after each update. It creates the custom fields and fills the starting data (designated zones, excise rates, exemption reasons, unit codes).
+Installation creates the custom fields and fills the starting data (designated zones, excise rates, exemption reasons, unit codes). Run `bench --site <site> migrate` after each update.
 
 ## First steps
 
@@ -53,11 +54,11 @@ The [user guide](docs/UAE_COMPLIANCE_USER_GUIDE.md) describes each step in full.
 ## Development
 
 ```bash
-bench --site <site> set-config allow_tests true
-bench --site <site> run-tests --app uae_compliance
+bench --site <site> set-config allow_tests 1 --parse
+bench --site <site> run-tests --app uae_compliance --skip-test-records
 ```
 
-The tests need a site with Frappe, ERPNext and this app installed. Some e-invoice tests run the
+Use a disposable site with Frappe, ERPNext and this app installed. The suite creates its own fixtures. Some e-invoice tests run the
 official PINT AE Schematron and are skipped unless it is set up (see the architecture guide).
 
 The app uses `pre-commit` (ruff, eslint, prettier). Run `pre-commit install` in the app directory.

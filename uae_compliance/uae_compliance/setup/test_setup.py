@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from uae_compliance.patches import fix_uae_form_positions
+from uae_compliance.patches import fix_uae_form_positions, restore_v15_tax_sections
 from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS
 from uae_compliance.uae_compliance.constants.erpnext_uae_fields import ERPNEXT_UAE_FIELDS
 from uae_compliance.uae_compliance.setup import create_custom_fields, fill_unit_codes, hide_erpnext_uae_fields
@@ -85,23 +85,22 @@ class TestSetup(FrappeTestCase):
 		self.assertTrue(checked)
 
 	def test_uae_form_sections(self):
-		for doctype in ("Customer", "Supplier"):
+		for doctype, before, after in (
+			("Customer", "tax_tab", "taxation_section"),
+			("Supplier", "tax_withholding_category", "contact_and_address_tab"),
+			("Purchase Invoice", "base_tax_withholding_net_total", "taxes_section"),
+		):
 			fields = [f.fieldname for f in frappe.get_meta(doctype, cached=False).fields]
 			expected = [f["fieldname"] for f in CUSTOM_FIELDS[doctype]]
 			self.assertEqual(
-				fields[fields.index("tax_tab") + 1 : fields.index("taxation_section")],
+				fields[fields.index(before) + 1 : fields.index(after)],
 				expected[expected.index("uae_vat_section") :],
 				doctype,
 			)
-			withholding = fields[fields.index("taxation_section") : fields.index("items_tab")]
-			self.assertIn("tax_withholding_category", withholding)
-			self.assertIn("tax_withholding_group", withholding)
-
-		fields = [f.fieldname for f in frappe.get_meta("Purchase Invoice", cached=False).fields]
-		self.assertEqual(
-			fields[fields.index("net_total") + 1 : fields.index("taxes_section")],
-			[f["fieldname"] for f in CUSTOM_FIELDS["Purchase Invoice"]],
-		)
+			if doctype == "Customer":
+				self.assertIn(
+					"tax_withholding_category", fields[fields.index(after) : fields.index("accounting_tab")]
+				)
 
 		sales = frappe.get_meta("Sales Invoice", cached=False)
 		fields = [f.fieldname for f in sales.fields]
@@ -133,6 +132,20 @@ class TestSetup(FrappeTestCase):
 		fix_uae_form_positions.execute()
 		self.assertEqual(frappe.db.get_value("Custom Field", name, "insert_after"), "accounting_tab")
 		self.assertEqual(frappe.db.get_value("Custom Field", name, "label"), "Local Registration")
+
+	def test_v15_tax_sections_restore_only_the_shipped_positions(self):
+		frappe.db.savepoint("before_v15_tax_sections")
+		self.addCleanup(frappe.db.rollback, save_point="before_v15_tax_sections")
+		for name, old, new in (
+			("Supplier-uae_vat_section", "tax_tab", "tax_withholding_category"),
+			("Purchase Invoice-uae_vat_section", "net_total", "base_tax_withholding_net_total"),
+		):
+			frappe.db.set_value("Custom Field", name, "insert_after", old)
+			restore_v15_tax_sections.execute()
+			self.assertEqual(frappe.db.get_value("Custom Field", name, "insert_after"), new)
+			frappe.db.set_value("Custom Field", name, "insert_after", "tax_id")
+			restore_v15_tax_sections.execute()
+			self.assertEqual(frappe.db.get_value("Custom Field", name, "insert_after"), "tax_id")
 
 	def test_emirate_is_read_only_after_upgrade(self):
 		"""An existing site stored the VAT Emirate with fetch_if_empty; the upgrade must clear it."""

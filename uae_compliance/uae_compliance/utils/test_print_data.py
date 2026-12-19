@@ -1,14 +1,15 @@
 import datetime
+from unittest import TestCase
 
 import frappe
-from frappe.tests import IntegrationTestCase, UnitTestCase
+from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.uae_compliance.utils.print_data import get_issue_order, get_value_before_credit_note
 
 
-class TestCreditNoteValue(IntegrationTestCase):
+class TestCreditNoteValue(FrappeTestCase):
 	def test_backfill_sums_only_earlier_submitted_credit_notes(self):
-		# Exercise the real SELECT so Frappe v16 validates the fields and returns the aliased amounts.
+		# Exercise the real SELECT so Frappe validates the fields and returns the aliased amounts.
 		original = "_Test Original Invoice"
 		frappe.db.bulk_insert(
 			"Sales Invoice",
@@ -28,7 +29,7 @@ class TestCreditNoteValue(IntegrationTestCase):
 		self.assertEqual(get_value_before_credit_note(note), 365)
 
 
-class TestIssueOrder(UnitTestCase):
+class TestIssueOrder(TestCase):
 	def test_times_are_compared_as_times_not_strings(self):
 		"""'9:00:00' sorts after '10:00:00' as text, which is what a database timedelta prints as."""
 		nine = frappe._dict(

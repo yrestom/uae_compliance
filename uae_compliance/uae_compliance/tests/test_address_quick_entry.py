@@ -2,25 +2,24 @@ from unittest.mock import patch
 
 import frappe
 from frappe.client import save
-from frappe.tests import IntegrationTestCase
+from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.tests import get_customer_group
 from uae_compliance.uae_compliance.utils.company import UAE
 
 
-class TestAddressQuickEntry(IntegrationTestCase):
+class TestAddressQuickEntry(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		with cls.set_user("Administrator"):
-			user = frappe.new_doc(
-				"User",
-				email=f"quick-entry-{frappe.generate_hash(length=10)}@example.com",
-				first_name="Quick Entry",
-				send_welcome_email=0,
-			)
-			user.append_roles("Sales User", "Purchase Master Manager")
-			cls.user = user.insert().name
+		user = frappe.new_doc(
+			"User",
+			email=f"quick-entry-{frappe.generate_hash(length=10)}@example.com",
+			first_name="Quick Entry",
+			send_welcome_email=0,
+		)
+		user.append_roles("Sales User", "Purchase Master Manager")
+		cls.user = user.insert().name
 
 	def setUp(self):
 		super().setUp()

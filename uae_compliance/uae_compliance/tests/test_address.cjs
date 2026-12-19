@@ -6,28 +6,26 @@ const vm = require("node:vm");
 const form = {
   ContactAddressQuickEntryForm: class {
     render_dialog() {
-      this.fields_dict = {};
-      for (const df of [...this.docfields, ...this.get_variant_fields()]) {
+      this.dialog = {
+        fields_dict: {},
+        refresh_dependency() {
+          this.refreshed = true;
+        },
+      };
+      for (const df of [...this.mandatory, ...this.get_variant_fields()]) {
         // Frappe attaches Customer's original DocField in place of the dialog descriptor.
-        this.fields_dict[df.fieldname] = {
+        this.dialog.fields_dict[df.fieldname] = {
           df: this.metadata[df.fieldname] || df,
         };
       }
     }
-    refresh_dependency() {
-      this.refreshed = true;
-    }
     get_variant_fields() {
-      return ["address_line1", "city", "country_address"].map((fieldname) => ({
+      return ["address_line1", "city", "country"].map((fieldname) => ({
         fieldname,
       }));
     }
   },
-  AddressQuickEntryForm: class {
-    is_new() {
-      return this.doc.__islocal;
-    }
-
+  QuickEntryForm: class {
     update_doc(values) {
       return Object.assign(this.doc, values);
     }
@@ -79,6 +77,18 @@ test("editing a saved foreign Address preserves its existing Emirate", () => {
   assert.equal(doc.uae_emirate, "Dubai");
 });
 
+test("a default Supplier country alone does not require an Emirate", () => {
+  const entry = new form.SupplierQuickEntryForm();
+  const emirate = entry.get_variant_fields().find((df) => df.fieldname === "uae_emirate");
+  const doc = { country: "United Arab Emirates" };
+  assert.ok(!emirate.mandatory_depends_on(doc));
+  doc.address_line1 = "1 Test Street";
+  assert.ok(emirate.mandatory_depends_on(doc));
+  doc.country = "Oman";
+  assert.ok(!emirate.depends_on(doc));
+  assert.ok(!emirate.mandatory_depends_on(doc));
+});
+
 test("Customer Quick Entry follows the buyer category, country and registration answers", () => {
   const entry = new form.CustomerQuickEntryForm();
   entry.doc = { __islocal: 1, uae_passport_country: "United Arab Emirates" };
@@ -90,15 +100,15 @@ test("Customer Quick Entry follows the buyer category, country and registration 
       "uae_legal_registration_id",
     ].map((fieldname) => [fieldname, Object.freeze({ fieldname })])
   );
-  entry.docfields = [entry.metadata.uae_buyer_category];
+  entry.mandatory = [entry.metadata.uae_buyer_category];
   entry.render_dialog();
-  assert.ok(entry.refreshed);
+  assert.ok(entry.dialog.refreshed);
   assert.equal(entry.doc.uae_passport_country, "");
-  const fields = entry.fields_dict;
+  const fields = entry.dialog.fields_dict;
   const buyer = {
     customer_type: "Company",
     uae_buyer_category: "B2B",
-    country_address: "Oman",
+    country: "Oman",
     uae_compliance_uae_vat_registered: "No",
     uae_compliance_peppol_registered: "No",
   };
@@ -109,7 +119,7 @@ test("Customer Quick Entry follows the buyer category, country and registration 
   assert.ok(fields.uae_compliance_non_applicability_reason);
   assert.ok(fields.uae_compliance_mandatory_from);
   assert.ok(!required("uae_legal_registration_id"));
-  buyer.country_address = "United Arab Emirates";
+  buyer.country = "United Arab Emirates";
   assert.ok(required("uae_legal_registration_id"));
   buyer.uae_compliance_uae_vat_registered = "Yes";
   assert.ok(required("uae_trn"));
@@ -118,7 +128,7 @@ test("Customer Quick Entry follows the buyer category, country and registration 
   assert.ok(required("uae_tin"));
   assert.ok(required("uae_legal_registration_id"));
   buyer.uae_buyer_category = "B2C";
-  buyer.country_address = "";
+  buyer.country = "";
   assert.ok(!required("address_line1"));
   assert.ok(!required("uae_trn"));
   assert.ok(!required("uae_tin"));

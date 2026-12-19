@@ -334,6 +334,23 @@ class TestPurchaseInvoice(FrappeTestCase):
 			self.assertEqual(boxes["reverse_charge_supplies"]["vat_amount"], expected)
 			self.assertEqual(boxes["reverse_charge_expenses"]["vat_amount"], expected)
 
+	def test_manual_tax_rate_replaces_the_item_template_placeholder(self):
+		frappe.db.savepoint("edit_item_vat")
+		self.addCleanup(frappe.db.rollback, save_point="edit_item_vat")
+		configure_vat_settings(self.company)
+		doc = self._invoice(bill_no="EDIT-ITEM-VAT")
+		doc.items[0].item_tax_template = get_rate_template(self.company, self.input, 5)
+		with change_settings("Accounts Settings", {"add_taxes_from_item_tax_template": 1}):
+			doc.insert().reload()
+		self.assertTrue(doc.taxes[0].uae_compliance_from_item_tax_template)
+		doc.taxes[0].rate = 5
+		doc.save().reload()
+		self.assertFalse(doc.taxes[0].uae_compliance_from_item_tax_template)
+		self.assertEqual(doc.grand_total, 105)
+		doc.taxes[0].rate = 0
+		with self.assertRaisesRegex(frappe.ValidationError, "charges 0% VAT"):
+			doc.save()
+
 	def test_item_template_can_supply_the_input_vat_row(self):
 		frappe.db.savepoint("item_input_vat")
 		self.addCleanup(frappe.db.rollback, save_point="item_input_vat")
@@ -350,7 +367,9 @@ class TestPurchaseInvoice(FrappeTestCase):
 		doc.submit()
 		doc.reload()
 		tax = doc.taxes[0]
-		self.assertEqual((tax.account_head, tax.set_by_item_tax_template, tax.rate), (self.input, 1, 0))
+		self.assertEqual(
+			(tax.account_head, tax.uae_compliance_from_item_tax_template, tax.rate), (self.input, 1, 0)
+		)
 		self.assertEqual((tax.tax_amount, doc.grand_total), (5, 105))
 
 	def test_item_cannot_raise_zero_input_vat(self):
