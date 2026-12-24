@@ -9,6 +9,12 @@
 	-webkit-print-color-adjust: exact;
 	print-color-adjust: exact;
 }
+/* Reduce the v15 desktop preview's 0.75in side padding to about 15mm. */
+@media screen and (min-width: 768px) {
+	.uae-ei {
+		margin-inline: -15px;
+	}
+}
 /* Bootstrap resets every element to black in print. Keep the invoice palette. */
 .uae-ei * {
 	color: inherit;
