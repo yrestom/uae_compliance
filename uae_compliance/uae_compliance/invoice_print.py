@@ -1,0 +1,183 @@
+"""Read-only presentation data for UAE Electronic Tax Invoice."""
+
+import json
+
+import frappe
+from frappe import _
+from frappe.core.utils import html2text
+from frappe.utils import flt
+
+from uae_compliance.uae_compliance.constants import pint_ae as ae
+from uae_compliance.uae_compliance.einvoice.pint_ae_builder import PintAEBuilder
+from uae_compliance.uae_compliance.utils.print_data import get_tax_invoice_data
+from uae_compliance.uae_compliance.utils.vat_return import CategoryResolver
+
+
+def uae_invoice_print(doc) -> dict:
+	"""Use the linked document as prepared at issue, never regenerate XML or a UUID on print."""
+	payload = None
+	if doc.get("docstatus") and doc.get("uae_einvoice_log"):
+		payload = frappe.db.get_value(
+			"UAE E-Invoice Log",
+			{"name": doc.uae_einvoice_log, "reference_doctype": "Sales Invoice", "reference_name": doc.name},
+			"payload",
+		)
+
+	model = json.loads(payload) if payload else _invoice_data(doc)
+	company_currency = "AED" if payload else model["company_currency"]
+	model.update(
+		title={
+			ae.INVOICE_TYPE_CODE: _("Tax Invoice"),
+			ae.CREDIT_NOTE_TYPE_CODE: _("Tax Credit Note"),
+			ae.OUT_OF_SCOPE_INVOICE_TYPE_CODE: _("Commercial Invoice"),
+			ae.OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE: _("Commercial Credit Note"),
+		}[model["type_code"]],
+		issued=bool(payload),
+		company_currency=company_currency,
+		is_aed_company=company_currency == "AED",
+		is_margin=bool(doc.get("uae_is_margin_scheme")),
+		is_reverse_charge=bool(doc.get("uae_is_reverse_charge")),
+		has_discount=any(line["discount"] for line in model["lines"]),
+		endpoint_scheme=ae.ENDPOINT_SCHEME,
+		profile_id=ae.PROFILE_ID,
+		customization_id=ae.CUSTOMIZATION_ID,
+	)
+
+	for key, display in (("seller", "company_address_display"), ("buyer", "address_display")):
+		party = model[key]
+		address = party["address"]
+		party["address_text"] = ", ".join(
+			filter(None, (address.get(field) for field in ("street", "city", "subdivision", "country")))
+		)
+		if not payload and doc.get(display):
+			party["address_text"] = " ".join(html2text(doc.get(display), strip_links=True).split())
+
+	labels = {
+		"S": _("Standard Rated"),
+		"Z": _("Zero Rated"),
+		"E": _("Exempt"),
+		"O": _("Out of Scope"),
+		ae.REVERSE_CHARGE_CODE: _("Reverse Charge"),
+		ae.MARGIN_SCHEME_CODE: _("Profit Margin Scheme"),
+	}
+	units = {item.idx: item.uom for item in doc.items}
+	rate = model.get("exchange_rate") or 1
+	for line in model["lines"]:
+		line["uom"] = units.get(line["id"]) or line.get("unit_code")
+		line["category_label"] = labels.get(line["category_code"], line["category_code"])
+		line["unit_price_aed"] = flt(line["gross_price"] * rate, 6)
+		line["discount_aed"] = flt(line["discount"] * rate, 6)
+		line.setdefault("net_amount_aed", flt(line["net_amount"] * rate, 2))
+	for row in model["breakdown"]:
+		row["category_label"] = labels.get(row["code"], row["code"])
+
+	totals = model["totals"]
+	totals.setdefault("charges", 0)
+	totals.setdefault("tax_exclusive_aed", flt(totals["tax_exclusive"] * rate, 2))
+	return model
+
+
+def _invoice_data(doc) -> dict:
+	"""Drafts and sales outside the electronic pipeline use ERPNext's posted lines and VAT allocations."""
+	builder = PintAEBuilder(doc)
+	seller, buyer = builder._collect_parties()
+	data = get_tax_invoice_data(doc)
+	resolver = CategoryResolver()
+	lines = []
+	breakdown = {}
+	sign = builder.sign
+	for detail in data["lines"]:
+		item = detail["item"]
+		code = ae.CATEGORY_CODES.get(resolver.resolve(item), "")
+		if builder._is_margin_scheme:
+			code = ae.MARGIN_SCHEME_CODE
+		elif builder._is_reverse_charge and code == "S":
+			code = ae.REVERSE_CHARGE_CODE
+
+		qty = sign * item.qty
+		total = flt(sign * detail["total"], 2)
+		net = total if builder._is_margin_scheme else flt(sign * item.net_amount, 2)
+		price = flt(net / qty, 6) if qty else 0
+		# Invoice discounts are already allocated to the lines. Item discounts are in
+		# the same units as the quoted rate, which can include VAT.
+		allocated = flt(item.get("distributed_discount_amount")) * sign / qty if qty else 0
+		discount = flt(item.discount_amount)
+		if discount and item.rate and any(tax.included_in_print_rate for tax in doc.taxes):
+			discount *= (price + allocated) / item.rate
+		discount = flt(discount + allocated, 6)
+		vat = 0 if builder._is_margin_scheme else sign * detail["vat_amount"]
+		rate = detail["vat_rate"]
+		lines.append(
+			{
+				"id": item.idx,
+				"name": item.item_name or item.item_code,
+				"description": item.description,
+				"quantity": qty,
+				"gross_price": price + discount,
+				"discount": discount,
+				"net_price": price,
+				"net_amount": net,
+				"category_code": code,
+				"exemption_reason_code": item.get("uae_exemption_reason_code") if code == "E" else None,
+				"rate": rate,
+				"vat_amount": vat,
+				"total": total,
+				"net_amount_aed": sign * item.base_net_amount,
+				"vat_amount_aed": sign * detail["base_vat_amount"],
+				"amount_aed": sign * detail["base_total"],
+			}
+		)
+		row = breakdown.setdefault(
+			(code, rate),
+			{
+				"code": code,
+				"rate": rate,
+				"taxable": 0,
+				"tax": 0,
+				"reason": item.get("uae_exemption_reason_code"),
+			},
+		)
+		row["taxable"] += net
+		row["tax"] += vat
+
+	commercial = bool(lines) and all(line["category_code"] in ae.NO_VAT_CATEGORY_CODES for line in lines)
+	if builder.is_credit_note:
+		type_code = ae.OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE if commercial else ae.CREDIT_NOTE_TYPE_CODE
+	else:
+		type_code = ae.OUT_OF_SCOPE_INVOICE_TYPE_CODE if commercial else ae.INVOICE_TYPE_CODE
+
+	total = sign * doc.grand_total
+	vat = sign * data["vat"] if data["vat"] is not None else None
+	prepaid = builder.prepaid + sign * flt(doc.get("paid_amount"))
+	rounding = sign * flt(doc.get("rounding_adjustment"))
+	return {
+		"company_currency": builder.company_currency,
+		"seller": seller,
+		"buyer": buyer,
+		"number": doc.name,
+		"type_code": type_code,
+		"issue_date": doc.posting_date,
+		"due_date": None if builder.is_credit_note or builder._is_deemed_supply else doc.due_date,
+		"vat_point_date": doc.get("uae_supply_date"),
+		"currency": doc.currency,
+		"tax_currency": builder.company_currency,
+		"exchange_rate": builder.rate if data["is_foreign_currency"] else None,
+		"buyer_reference": doc.get("po_no"),
+		"invoice_period": builder._invoice_period,
+		"payment_means_code": None,
+		"lines": lines,
+		"breakdown": list(breakdown.values()),
+		"totals": {
+			"line_total": sign * doc.net_total,
+			"charges": flt(total - vat - sign * doc.net_total, 2) if vat is not None else None,
+			"tax_exclusive": total - vat if vat is not None else sign * doc.net_total,
+			"tax_exclusive_aed": sign * (doc.base_grand_total - flt(data["base_vat"])),
+			"tax_total": vat,
+			"tax_total_aed": sign * data["base_vat"] if data["base_vat"] is not None else None,
+			"tax_inclusive": total,
+			"tax_inclusive_aed": sign * doc.base_grand_total,
+			"prepaid": prepaid,
+			"rounding": rounding,
+			"payable": flt(total + rounding - prepaid, 2),
+		},
+	}

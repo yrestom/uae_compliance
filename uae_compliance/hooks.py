@@ -336,6 +336,7 @@ jinja = {
 		"uae_compliance.uae_compliance.utils.currency.get_exchange_rate_disclosure",
 		"uae_compliance.uae_compliance.utils.qr_code.get_tax_invoice_qr_code",
 		"uae_compliance.uae_compliance.utils.print_data.get_tax_invoice_data",
+		"uae_compliance.uae_compliance.invoice_print.uae_invoice_print",
 		"uae_compliance.uae_compliance.utils.print_data.get_print_buyer_trn",
 		"uae_compliance.uae_compliance.utils.print_data.get_credit_note_values",
 	]
