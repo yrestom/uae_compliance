@@ -52,7 +52,7 @@ def buyer_endpoint(customer, *, is_export, is_deemed, posting_date) -> str:
 
 
 def buyer_issues(
-	customer, *, is_export, is_deemed, is_commercial, posting_date, is_microvista
+	customer, *, is_export, is_deemed, is_commercial, posting_date, is_microvista, is_credit_note=False
 ) -> list[tuple[str, str]]:
 	"""Invoice-specific buyer requirements in addition to the Customer master rules."""
 	issues = []
@@ -93,6 +93,9 @@ def buyer_issues(
 			microvista_identity_issues(
 				is_export=is_export,
 				is_commercial=is_commercial,
+				is_credit_note=is_credit_note,
+				endpoint=endpoint,
+				tin=tin,
 				trn=trn,
 				legal_id=customer.get("uae_legal_registration_id"),
 			)
@@ -100,7 +103,9 @@ def buyer_issues(
 	return issues
 
 
-def microvista_identity_issues(*, is_export, is_commercial, trn, legal_id) -> list[tuple[str, str]]:
+def microvista_identity_issues(
+	*, is_export, is_commercial, is_credit_note, endpoint, tin, trn, legal_id
+) -> list[tuple[str, str]]:
 	"""Check the same buyer identity on drafts and on rebuilt outgoing documents."""
 	issues = []
 	if is_commercial and not (legal_id or "").strip():
@@ -108,6 +113,22 @@ def microvista_identity_issues(*, is_export, is_commercial, trn, legal_id) -> li
 			(
 				"uae_legal_registration_id",
 				_("Enter Legal Registration ID for a commercial invoice or commercial credit note."),
+			)
+		)
+	if (
+		is_export is False
+		and is_commercial
+		and not is_credit_note
+		and endpoint == ENDPOINT_BUYER_NOT_ON_NETWORK
+		and not tin
+	):
+		issues.append(
+			(
+				"uae_tin",
+				_(
+					"Enter the buyer's verified TIN (Peppol) on Customer for this domestic Microvista "
+					"commercial invoice (480). Keep Peppol Registered set to No for an unregistered buyer."
+				),
 			)
 		)
 	# Microvista rejected non-exports even with a genuine TIN. Delivery can still be unset in preview.

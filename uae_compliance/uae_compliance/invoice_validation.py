@@ -44,6 +44,7 @@ def invoice_issues(doc, setting) -> str:
 		is_export=bool(doc.uae_is_export) if doc.get("shipping_address_name") else None,
 		is_deemed=bool(doc.get("uae_is_deemed_supply")),
 		is_commercial=commercial,
+		is_credit_note=bool(cint(doc.get("is_return"))),
 		is_microvista=setting.provider == "Microvista",
 		posting_date=doc.posting_date,
 	):
