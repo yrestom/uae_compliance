@@ -217,6 +217,8 @@
 						{{ amount_row(_("Total including VAT"), totals.tax_inclusive, totals.tax_inclusive_aed, "ei-gross") }}
 					{% endif %}
 					{% if totals.prepaid %}{{ amount_row(_("Less prepaid"), totals.prepaid) }}{% endif %}
+					{% if totals.get("paid") %}{{ amount_row(_("Less paid"), totals.paid) }}{% endif %}
+					{% if totals.get("write_off") %}{{ amount_row(_("Less write-off"), totals.write_off) }}{% endif %}
 					{% if totals.rounding %}{{ amount_row(_("Rounding"), totals.rounding) }}{% endif %}
 					<tr class="ei-payable">
 						<td colspan="{{ 2 if fx else 1 }}">{{ _("Credit amount") if credit else _("Total payable") }}</td>
