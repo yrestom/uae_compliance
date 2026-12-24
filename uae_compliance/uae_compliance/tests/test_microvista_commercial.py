@@ -15,7 +15,7 @@ class TestCommercialInvoice(EInvoiceTestCase):
 		self.provider = MicrovistaASP(ProviderConfig(company=self.company, environment="Sandbox"))
 		self.exempt = {"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}
 
-	def test_only_480_omits_the_seller_vat_identifier(self):
+	def test_commercial_documents_send_a_blank_seller_vat_identifier(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 		make_einvoice_item("_Test EInv OOS", "Out of Scope")
@@ -24,7 +24,11 @@ class TestCommercialInvoice(EInvoiceTestCase):
 			model = build_document(doc)[2]
 			payload = to_payload(model)
 			self.assertEqual(payload["invoice"]["invoiceTypeCode"], "480")
-			self.assertNotIn("vatIdentifier", payload["seller"])
+			self.assertEqual(payload["seller"]["vatIdentifier"], "")
+			self.assertEqual(
+				payload["payment"], [{"paymentMeansTypeCode": "1", "paymentDueDate": str(self.date)}]
+			)
+			self.assertEqual(payload["buyer"]["vatIdentifier"], model["buyer"]["trn"])
 			self.assertEqual(payload["seller"]["tin"], model["seller"]["endpoint"])
 			self.assertEqual(payload["invoiceDetail"]["invoiceTotalAmountWithTax"], 600)
 
@@ -37,7 +41,13 @@ class TestCommercialInvoice(EInvoiceTestCase):
 			model = build_document(doc)[2]
 			payload = to_payload(model)
 			self.assertEqual(payload["invoice"]["invoiceTypeCode"], expected)
-			self.assertEqual(payload["seller"]["vatIdentifier"], model["seller"]["trn"])
+			self.assertTrue(model["seller"]["trn"])
+			self.assertEqual(
+				payload["seller"]["vatIdentifier"], "" if expected == "81" else model["seller"]["trn"]
+			)
+			self.assertEqual(payload["seller"]["tin"], model["seller"]["endpoint"])
+			if expected == "81":
+				self.assertEqual(payload["payment"], [])
 			self.assertEqual(payload["items"][0]["taxExemptionReasonCode"], "DL8.46.1")
 			self.assertEqual(payload["items"][0]["taxExemptionReasonText"], "Financial services")
 		self.assertNotIn("taxExemptionReasonText", payload["items"][1])
