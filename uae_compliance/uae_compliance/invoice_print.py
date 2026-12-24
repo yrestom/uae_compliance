@@ -148,7 +148,10 @@ def _invoice_data(doc) -> dict:
 
 	total = sign * doc.grand_total
 	vat = sign * data["vat"] if data["vat"] is not None else None
-	prepaid = builder.prepaid + sign * flt(doc.get("paid_amount"))
+	paid = sign * flt(doc.get("paid_amount"))
+	if not builder.is_credit_note:
+		paid -= flt(doc.get("change_amount"))
+	write_off = sign * flt(doc.get("write_off_amount"))
 	rounding = sign * flt(doc.get("rounding_adjustment"))
 	return {
 		"company_currency": builder.company_currency,
@@ -176,8 +179,10 @@ def _invoice_data(doc) -> dict:
 			"tax_total_aed": sign * data["base_vat"] if data["base_vat"] is not None else None,
 			"tax_inclusive": total,
 			"tax_inclusive_aed": sign * doc.base_grand_total,
-			"prepaid": prepaid,
+			"prepaid": builder.prepaid,
+			"paid": paid,
+			"write_off": write_off,
 			"rounding": rounding,
-			"payable": flt(total + rounding - prepaid, 2),
+			"payable": flt(total + rounding - builder.prepaid - paid - write_off, 2),
 		},
 	}
