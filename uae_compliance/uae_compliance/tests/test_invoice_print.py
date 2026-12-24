@@ -113,6 +113,36 @@ class TestInvoicePrint(MarginTestCase):
 		self.assertEqual(reprint["totals"]["tax_inclusive"], 600)
 		self.assertFalse(reprint["due_date"])
 
+	def test_fixed_vat_inconsistent_with_standard_rate_is_left_unlabelled(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service", "rate": 100}],
+			taxes=[
+				{"charge_type": "Actual", "account_head": self.output, "description": "VAT", "tax_amount": 4}
+			],
+		)
+		data = uae_invoice_print(doc.reload())
+		self.assertIsNone(data["lines"][0]["rate"])
+		self.assertIsNone(data["breakdown"][0]["rate"])
+		self.assertEqual(data["totals"]["tax_total"], 4)
+
+	def test_foreign_cash_discount_uses_posted_base_amount_and_keeps_advance(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service", "rate": 100}],
+			currency="USD",
+			conversion_rate=3.6725,
+			apply_discount_on="Grand Total",
+			is_cash_or_non_trade_discount=1,
+			discount_amount=10,
+		)
+		doc.reload()
+		doc.total_advance = 5
+		doc.party_account_currency = doc.currency
+		totals = uae_invoice_print(doc)["totals"]
+		self.assertEqual(totals["cash_discount_aed"], doc.base_discount_amount)
+		self.assertAlmostEqual(totals["tax_inclusive_aed"], doc.base_grand_total + doc.base_discount_amount)
+		self.assertAlmostEqual(totals["tax_exclusive_aed"], doc.base_net_total)
+		self.assertEqual((totals["prepaid"], totals["payable"]), (5, 90))
+
 	def test_foreign_currency_and_document_discount(self):
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Service", "rate": 100, "qty": 2}],

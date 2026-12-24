@@ -259,6 +259,9 @@
 					{% else %}
 						{{ amount_row(_("Gross amount"), totals.tax_inclusive, totals.tax_inclusive_aed, ar="الإجمالي") }}
 					{% endif %}
+					{% if totals.get("cash_discount") %}
+						{{ amount_row(_("Less cash discount"), totals.cash_discount, totals.cash_discount_aed, ar="الخصم النقدي") }}
+					{% endif %}
 					{% if totals.prepaid %}{{ amount_row(_("Less prepaid"), totals.prepaid) }}{% endif %}
 					{% if totals.get("paid") %}{{ amount_row(_("Less paid"), totals.paid) }}{% endif %}
 					{% if totals.get("write_off") %}{{ amount_row(_("Less write-off"), totals.write_off) }}{% endif %}
