@@ -31,7 +31,7 @@ class TestDeemedSupply(EInvoiceTestCase):
 				self.assertEqual(buyer.get("buyerSchemeIdentifier"), "0235" if tin else None)
 				self.assertEqual(buyer["vatIdentifier"], "134567890123003")
 				self.assertEqual(buyer["legalRegistrationIdentifier"], "112345679000001")
-				self.assertEqual(payload["payment"], {})
+				self.assertEqual(payload["payment"], [])
 				self.assertEqual(payload["invoiceDetail"]["invoiceTotalAmountWithTax"], 7875)
 				self.assertEqual(frappe.db.get_value("Customer", doc.customer, "uae_tin"), tin)
 
