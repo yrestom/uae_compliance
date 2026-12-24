@@ -70,15 +70,16 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
 - **Profit margin scheme:** tick **Profit Margin Scheme** and enter the **Margin Scheme Purchase Price**; VAT is charged on the margin only. Since 1 October 2026 the purchase price includes costs and fees only where the input VAT on them is not recoverable (Cabinet Decision 149/2026); the app takes the figure as you enter it, so apply this when you enter it. On an e-invoice every line shows the price (the amount plus the VAT on its margin) with no VAT stated, as the specification requires; every row must be standard rated.
 - **Bundles (composite supplies):** since 1 October 2026 a supply of interconnected components that cannot be separated, such as a software licence with support and hosting, is one composite supply taxed by its principal component (Cabinet Decision 149/2026). Sell it as a **Product Bundle**: the invoice then has one row, for the bundle item, and that item carries the one VAT category. Give the bundle item the **VAT Category**, **Item Tax Template** and VAT rate of the principal component (all three must agree, or the invoice is refused), and name the principal component in the bundle's **Principal Component** field: you are warned if the bundle item's category differs from it. The components keep their own categories for when they are sold separately. The app cannot tell whether components really are inseparable: that is your judgement.
 - **Medical products:** a supply of medical products specified by a Cabinet decision, and the goods that are necessary for supplying zero rated healthcare services, are zero rated. Give such items the **Zero Rated** VAT Category with a template at 0%; the app does not check which products qualify.
-- **Print:** use the print formats **UAE Tax Invoice**, **UAE Simplified Tax Invoice** and **UAE Tax Credit Note**.
 
-### Print an electronic invoice
+### Print an invoice or credit note
 
-1. Open the **Sales Invoice** and choose **Print**. In **Print Format**, select **UAE Electronic Tax Invoice**.
-2. Check the seller and buyer, dates and currency. Each standard line shows the net amount, VAT and gross amount. For example, AED 14.29 plus AED 0.71 VAT gives AED 15.00 gross. **Total payable** includes rounding and deducts prepayments recorded at issue.
-3. Preview the A4 page and choose **Download PDF** or **Print**. Use the letterhead option if you want company branding.
+1. Open the **Sales Invoice** and choose **Print**. In **Print Format**, select **UAE Tax Invoice**.
+2. Check the heading, parties, dates and amounts. The saved invoice determines whether you see a full or simplified tax invoice, a commercial invoice or a credit note. The **UAE Simplified Tax Invoice** and **UAE Tax Credit Note** shortcuts follow the same rules, even when a previous selection is still active.
+3. Preview the A4 page and choose **Download PDF** or **Print**. Use the letterhead option for company branding.
 
-The heading reflects the document type, including commercial invoices and credit notes. When a linked e-invoice log contains the prepared invoice, the print uses those amounts and identifiers. Otherwise it uses the Sales Invoice and available party information. Printing does not send the invoice or confirm acceptance by the provider.
+On a full tax invoice, each line shows net, VAT and gross amounts. **Total Payable** reflects rounding, advances and payments recorded at issue. For example, AED 418.00 plus AED 20.90 VAT and AED 0.10 rounding gives AED 439.00 payable. A credit note shows the credit amount, reason and original invoice reference when available.
+
+When a linked e-invoice log contains the prepared invoice, the print uses its amounts and identifiers. Otherwise it uses the Sales Invoice and available party information. Printing does not send the invoice or confirm acceptance by the provider.
 
 ### Credit notes
 Open the original submitted **Sales Invoice** and choose **Create** → **Return / Credit Note**. ERPNext fills **Return Against** so the e-invoice can include the original issue date. Enter **Reason for Credit Note**. For an e-invoice, also choose a **Credit Note Reason Code**. Only a volume discount (`VD`) can omit the original invoice reference. A tax credit note should be issued within 14 days of the event that changes the supply; track this deadline yourself, as the app does not warn about late credit notes. Credit notes reduce the amount and VAT of the period they are issued in, in the same box as the original.
