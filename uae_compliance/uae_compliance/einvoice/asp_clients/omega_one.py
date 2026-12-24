@@ -30,6 +30,7 @@ from uae_compliance.exceptions import (
 )
 from uae_compliance.uae_compliance.constants.einvoice import (
 	DIRECTION_OUTBOUND,
+	STATUS_PENDING_SUBMISSION,
 	STATUS_SUBMITTED,
 	SUBMIT_PENDING_STATUSES,
 )
@@ -185,7 +186,7 @@ class OmegaOneASP(ASPClient):
 					"direction": DIRECTION_OUTBOUND,
 					"reference_doctype": "Sales Invoice",
 					"reference_name": number,
-					"status": ["in", SUBMIT_PENDING_STATUSES],
+					"status": ["in", (*SUBMIT_PENDING_STATUSES, STATUS_PENDING_SUBMISSION)],
 				},
 			)
 		)

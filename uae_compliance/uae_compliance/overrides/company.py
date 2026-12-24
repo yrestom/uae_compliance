@@ -16,6 +16,7 @@ UAE_FIELDS = (
 	"uae_legal_registration_id",
 	"uae_licence_authority",
 	"uae_passport_country",
+	"uae_compliance_manual_einvoice_submission",
 )
 
 

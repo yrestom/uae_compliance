@@ -118,3 +118,43 @@ test("date changes recheck eligibility and Save presents all current issues", as
 	events.customer(frm);
 	assert.equal(warnings.size, 0);
 });
+
+test("Send E-Invoice is available only while a submitted invoice awaits its first send", async () => {
+	const { events, frm, frappe } = setup();
+	const script = fs.readFileSync(require.resolve("../client_scripts/sales_invoice.js"), "utf8");
+	vm.runInNewContext(script, { frappe, __: (s) => s });
+
+	const calls = [];
+	const buttons = new Map();
+	frm.doc.name = "SINV-001";
+	frm.is_new = () => false;
+	frm.has_perm = (permission) => permission === "submit";
+	frm.add_custom_button = (label, action) => buttons.set(label, action);
+	frm.dashboard.clear_headline = () => {};
+	frm.dashboard.set_headline_alert = (text, color) => {
+		frm.headline = { text, color };
+	};
+	frappe.call = ({ method, args }) => calls.push([method, args.invoice]);
+	frm.reload_doc = () => {
+		frm.doc.uae_einvoice_status = "Generated";
+		buttons.clear();
+		events.refresh(frm);
+	};
+
+	frm.doc.uae_einvoice_status = "Pending Submission";
+	for (const docstatus of [0, 2]) {
+		frm.doc.docstatus = docstatus;
+		events.refresh(frm);
+		assert.equal(buttons.size, 0);
+	}
+
+	frm.doc.docstatus = 1;
+	events.refresh(frm);
+	assert.match(frm.headline.text, /Pending Submission/);
+	assert.equal(frm.headline.color, "orange");
+	assert.equal(calls.length, 0);
+	await buttons.get("Send E-Invoice")();
+	assert.deepEqual(calls, [["uae_compliance.uae_compliance.einvoice.pipeline.send_einvoice", "SINV-001"]]);
+	assert.match(frm.headline.text, /Generated/);
+	assert.equal(buttons.size, 0);
+});
