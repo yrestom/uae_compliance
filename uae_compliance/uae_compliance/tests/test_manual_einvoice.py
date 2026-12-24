@@ -48,7 +48,11 @@ class TestManualEInvoice(PipelineTestCase):
 
 		with patch("frappe.enqueue") as enqueue:
 			pipeline.send_einvoice(doc.name)
-			self.assertRaises(frappe.ValidationError, pipeline.send_einvoice, doc.name)
+			# The worker may already hold the log while it waits for the provider.
+			with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.assertRaises(frappe.ValidationError, pipeline.send_einvoice, doc.name)
+			for query in sql.call_args_list:
+				self.assertNotIn("tabUAE E-Invoice Log", str(query))
 			enqueue.assert_called_once_with(
 				"uae_compliance.uae_compliance.einvoice.pipeline.submit_log",
 				log=log.name,
