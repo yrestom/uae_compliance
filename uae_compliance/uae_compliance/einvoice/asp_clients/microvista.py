@@ -42,6 +42,7 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 from uae_compliance.uae_compliance.constants.pint_ae import (
 	ENDPOINT_SCHEME,
 	LEGAL_REGISTRATION_TYPES,
+	OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE,
 	OUT_OF_SCOPE_INVOICE_TYPE_CODE,
 )
 from uae_compliance.uae_compliance.einvoice.asp_client import (
@@ -70,6 +71,7 @@ MAX_PURCHASE_PAGE_SIZE = 2000
 FAILED_CODES = (3, 4, 5, 6)
 DELIVERED_CODE = 200
 DUPLICATE_MESSAGE = "already exists"
+COMMERCIAL_TYPES = (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE)
 
 
 @register_provider
@@ -361,13 +363,13 @@ class MicrovistaASP(ASPClient):
 		if (
 			row.get("sellerTRN")
 			or row.get("sellerElectronicID")
-			or model["type_code"] != OUT_OF_SCOPE_INVOICE_TYPE_CODE
+			or model["type_code"] not in COMMERCIAL_TYPES
 		):
 			if seller["trn"]:
 				return row.get("sellerTRN") == seller["trn"]
 			return _tin(row.get("sellerElectronicID")) == seller["endpoint"]
 
-		# Microvista omits both seller identifiers from its sales list for type 480.
+		# Microvista omits both seller identifiers from its sales list for commercial documents.
 		endpoint = seller["endpoint"]
 
 		reference = row["invoiceMasterId"]
@@ -383,7 +385,7 @@ class MicrovistaASP(ASPClient):
 		return (
 			invoice.get("invoicemasterid") == reference
 			and invoice.get("invoicenumber") == model["number"]
-			and invoice.get("invoicetypecode") == OUT_OF_SCOPE_INVOICE_TYPE_CODE
+			and invoice.get("invoicetypecode") == model["type_code"]
 			and party.get("tin") == endpoint
 			and _tin(party.get("electronicaddress")) == endpoint
 			and (not party.get("vatidentifier") or party["vatidentifier"] == seller["trn"])
@@ -652,7 +654,7 @@ def _build_payload(model: dict) -> dict:
 			"legalRegistrationIdentifierType": LEGAL_REGISTRATION_TYPES.get(seller["legal_type"]),
 			"authorityName": seller["authority"],
 			"passportIssuingCountryCode": seller.get("passport_country"),
-			"vatIdentifier": None if model["type_code"] == OUT_OF_SCOPE_INVOICE_TYPE_CODE else seller["trn"],
+			"vatIdentifier": "" if model["type_code"] in COMMERCIAL_TYPES else seller["trn"],
 			"tin": seller["endpoint"],
 			"electronicaddressScheme": ENDPOINT_SCHEME,
 			"electronicAddress": seller["endpoint"],
@@ -695,10 +697,11 @@ def _build_payload(model: dict) -> dict:
 			**_vat_breakdown(model["breakdown"]),
 		},
 		"delivery": _delivery(model.get("delivery")),
-		"payment": {
-			"paymentMeansTypeCode": model.get("payment_means_code"),
-			"paymentDueDate": model.get("due_date"),
-		},
+		"payment": [
+			{"paymentMeansTypeCode": model["payment_means_code"], "paymentDueDate": model.get("due_date")}
+		]
+		if model.get("payment_means_code")
+		else [],
 		"items": [
 			{
 				"invoiceLineIdentifier": str(line["id"]),
@@ -736,6 +739,7 @@ def _build_payload(model: dict) -> dict:
 # Microvista refuses a request in which one of these fields is absent ("Field Is Missing"), even when
 # it is empty, so they are always sent. Found with the sandbox; extend the list if it names more.
 ALWAYS_SENT = {
+	"seller": ("vatIdentifier",),
 	"buyer": ("emailID", "postCode", "buyerCode", "contactNo", "addressLine2", "passportIssuingCountryCode"),
 }
 

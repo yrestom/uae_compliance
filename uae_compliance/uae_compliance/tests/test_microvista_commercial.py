@@ -15,39 +15,57 @@ class TestCommercialInvoice(EInvoiceTestCase):
 		self.provider = MicrovistaASP(ProviderConfig(company=self.company, environment="Sandbox"))
 		self.exempt = {"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}
 
-	def test_only_480_omits_the_seller_vat_identifier(self):
+	def _credit(self, original):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
+		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_credit_note_reason = "Cancelled"
+		credit.uae_credit_note_reason_code = "DL8.61.1.A"
+		return credit.insert()
+
+	def test_commercial_documents_send_a_blank_seller_vat_identifier(self):
 		make_einvoice_item("_Test EInv OOS", "Out of Scope")
 		original = self.invoice([self.exempt], submit=True)
 		for doc in (original, self.invoice([dict(self.exempt, item_code="_Test EInv OOS")])):
 			model = build_document(doc)[2]
 			payload = to_payload(model)
 			self.assertEqual(payload["invoice"]["invoiceTypeCode"], "480")
-			self.assertNotIn("vatIdentifier", payload["seller"])
+			self.assertEqual(payload["seller"]["vatIdentifier"], "")
+			self.assertEqual(
+				payload["payment"], [{"paymentMeansTypeCode": "1", "paymentDueDate": str(self.date)}]
+			)
+			self.assertEqual(payload["buyer"]["vatIdentifier"], model["buyer"]["trn"])
 			self.assertEqual(payload["seller"]["tin"], model["seller"]["endpoint"])
 			self.assertEqual(payload["invoiceDetail"]["invoiceTotalAmountWithTax"], 600)
 
-		credit = make_return_doc("Sales Invoice", original.name)
-		credit.uae_credit_note_reason = "Cancelled"
-		credit.uae_credit_note_reason_code = "DL8.61.1.A"
-		credit.insert()
+		credit = self._credit(original)
 		mixed = self.invoice([self.exempt, {"item_code": "_Test EInv Service", "rate": 100}])
 		for doc, expected in ((credit, "81"), (mixed, "380")):
 			model = build_document(doc)[2]
 			payload = to_payload(model)
 			self.assertEqual(payload["invoice"]["invoiceTypeCode"], expected)
-			self.assertEqual(payload["seller"]["vatIdentifier"], model["seller"]["trn"])
+			self.assertTrue(model["seller"]["trn"])
+			self.assertEqual(
+				payload["seller"]["vatIdentifier"], "" if expected == "81" else model["seller"]["trn"]
+			)
+			self.assertEqual(payload["seller"]["tin"], model["seller"]["endpoint"])
+			if expected == "81":
+				self.assertEqual(payload["payment"], [])
 			self.assertEqual(payload["items"][0]["taxExemptionReasonCode"], "DL8.46.1")
 			self.assertEqual(payload["items"][0]["taxExemptionReasonText"], "Financial services")
 		self.assertNotIn("taxExemptionReasonText", payload["items"][1])
 
-	def test_retry_verifies_the_only_matching_480_by_id(self):
-		doc = self.invoice([self.exempt], submit=True)
+	def test_retry_verifies_the_only_matching_commercial_document_by_id(self):
+		original = self.invoice([self.exempt], submit=True)
+		for doc, code in ((original, "480"), (self._credit(original), "81")):
+			with self.subTest(type_code=code):
+				self._check_retry(doc, code)
+
+	def _check_retry(self, doc, code):
 		xml, summary, model = build_document(doc)
 		document = OutgoingDocument(doc.name, summary["uuid"], xml, model)
 		row = sales_row(model, sellerTRN=None, sellerElectronicID=None)
-		number = {"InvoiceMasterId": "inv-9", "InvoiceNumber": doc.name, "InvoiceTypeCode": "480"}
+		number = {"InvoiceMasterId": "inv-9", "InvoiceNumber": doc.name, "InvoiceTypeCode": code}
 		tin = model["seller"]["endpoint"]
 		party = {"TIN": tin, "ElectronicAddress": tin}
 		details = {"success": True, "data": {"Invoice": number, "Seller": party}}
@@ -65,10 +83,12 @@ class TestCommercialInvoice(EInvoiceTestCase):
 		)
 		self.assertEqual(call.call_args_list[2].kwargs["params"], {"invoiceId": "inv-9"})
 
+		wrong_type = dict(number, InvoiceTypeCode="480" if code == "81" else "81")
 		for bad_detail in (
 			GatewayTimeoutError(),
 			{"success": False},
 			{"success": True, "data": {"Invoice": number}},
+			{"success": True, "data": {"Invoice": wrong_type, "Seller": party}},
 			{"success": True, "data": {"Invoice": dict(number, InvoiceMasterId="other"), "Seller": party}},
 			{"success": True, "data": {"Invoice": number, "Seller": dict(party, TIN="different")}},
 			{

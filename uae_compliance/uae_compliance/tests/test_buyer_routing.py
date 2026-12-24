@@ -75,6 +75,28 @@ class TestBuyerRouting(TestCase):
 				)
 				self.assertEqual([key for key, _ in issues], expected)
 
+	def test_microvista_tin_for_domestic_off_network_480_only(self):
+		self.buyer["uae_legal_registration_id"] = "TL-123"
+		flags = dict(
+			is_commercial=True,
+			is_deemed=False,
+			is_microvista=True,
+			is_export=False,
+			posting_date="2027-06-30",
+		)
+		self.assertEqual([key for key, _ in buyer_issues(self.buyer, **flags)], ["uae_tin"])
+		for override in (
+			{"is_microvista": False},
+			{"is_export": True},
+			{"is_export": None},
+			{"is_commercial": False},
+			{"is_credit_note": True},
+		):
+			with self.subTest(override=override):
+				self.assertFalse(buyer_issues(self.buyer, **(flags | override)))
+		self.buyer["uae_tin"] = "9900000098"
+		self.assertIn("reporting address", buyer_issues(self.buyer, **flags)[0][1])
+
 	def test_microvista_non_exports_need_a_trn_even_with_a_tin_and_licence(self):
 		self.buyer.update(uae_tin="1987654321", uae_trn="", uae_legal_registration_id="TL-123")
 		for peppol in ("No", "Yes"):
@@ -230,7 +252,17 @@ class TestMicrovistaBuyerRetry(EInvoiceTestCase):
 		self.assertEqual(frappe.db.get_value("Customer", doc.customer, "uae_trn"), "134567890123003")
 		self.assertNotIn("134567890123003", log.reload().xml)
 
+	def test_manual_rebuild_rechecks_off_network_tin(self):
+		self.set_off_network_buyer(uae_tin="1987654321")
+		doc, log = self.submit_to_queue(rows=[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}])
+		self.set_off_network_buyer()
+		with patch.object(pipeline, "submit_log") as send:
+			with self.assertRaisesRegex(EInvoiceError, "TIN .*480"):
+				pipeline.retry_log(log.name)
+			send.assert_not_called()
+
 	def test_manual_rebuild_rechecks_commercial_legal_id(self):
+		self.set_off_network_buyer(uae_tin="1987654321")
 		doc, log = self.submit_to_queue(rows=[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}])
 		frappe.db.set_value("Customer", doc.customer, "uae_legal_registration_id", "")
 		with patch.object(pipeline, "submit_log") as send:

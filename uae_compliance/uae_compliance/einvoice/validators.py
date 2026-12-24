@@ -31,7 +31,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	PROFILE_ID,
 	REVERSE_CHARGE_NATURE_CODES,
 )
-from uae_compliance.uae_compliance.einvoice.buyer import microvista_identity_issues
+from uae_compliance.uae_compliance.einvoice.buyer import microvista_identity_issues, valid_uae_tin
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS
 from uae_compliance.uae_compliance.utils.company import UAE
 
@@ -144,6 +144,9 @@ def _check_parties(xml, customer, provider) -> list[str]:
 				is_export=_text(xml, "cbc:ProfileExecutionID").endswith("1"),
 				is_commercial=type_code
 				in (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE),
+				is_credit_note=type_code in (CREDIT_NOTE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE),
+				endpoint=endpoint,
+				tin=valid_uae_tin(_text(xml, f"{base}/cac:PartyIdentification/cbc:ID")),
 				trn=trn,
 				legal_id=legal_id,
 			)

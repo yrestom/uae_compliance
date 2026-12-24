@@ -19,6 +19,9 @@ class TestInvoiceValidation(PipelineTestCase):
 		self.addCleanup(frappe.clear_document_cache, "UAE Compliance Settings", "UAE Compliance Settings")
 		self.addCleanup(frappe.db.rollback, save_point="invoice_fields")
 		self.doc = self.invoice()
+		self.enable_microvista()
+
+	def enable_microvista(self):
 		enable_einvoicing(
 			self.company,
 			provider="Microvista",
@@ -309,6 +312,39 @@ class TestInvoiceValidation(PipelineTestCase):
 		self.assertIn('data-field="item_code" data-row="1"', message)
 		enable_einvoicing(self.company)
 		self.assertIn("TRN for the reverse charge recipient", preview(doc.as_json()))
+
+	def test_domestic_commercial_invoice_needs_off_network_tin_but_its_credit_does_not(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		make_einvoice_item("_Test EInv OOS", "Out of Scope")
+		doc = self.invoice(
+			[
+				{"item_code": "_Test EInv OOS", "rate": 200, "vat_rate": 0},
+				{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0},
+			]
+		)
+		self.enable_microvista()
+		self.set_off_network_buyer()
+		warning = preview(doc.as_json())
+		with self.assertRaises(EInvoiceError) as error:
+			doc.save()
+		for message in (warning, str(error.exception)):
+			self.assertIn("TIN (Peppol)", message)
+			self.assertIn('uae_tin" target="_blank"', message)
+
+		self.set_off_network_buyer(uae_tin="1987654321")
+		self.assertFalse(preview(doc.as_json()))
+		doc.reload()
+		doc.save().reload()
+		with patch("frappe.enqueue"):
+			doc.submit()
+			self.assertEqual(json.loads(self.log_of(doc).payload)["type_code"], "480")
+			self.set_off_network_buyer()
+			credit = make_return_doc("Sales Invoice", doc.name)
+			credit.uae_credit_note_reason = "Returned"
+			credit.uae_credit_note_reason_code = "DL8.61.1.D"
+			credit.insert().submit()
+			self.assertEqual(json.loads(self.log_of(credit).payload)["type_code"], "81")
 
 	def test_commercial_documents_check_legal_id_and_incompatible_flags(self):
 		doc = self.doc
