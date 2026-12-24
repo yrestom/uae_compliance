@@ -127,6 +127,9 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(result.status, STATUS_SUBMITTED)
 		sent = post.call_args.kwargs["json"]
 		self.assertEqual(sent["invoice"]["invoiceNumber"], document.number)
+		self.assertEqual(sent["invoice"]["invoiceTypeCode"], "380")
+		self.assertEqual(sent["seller"]["vatIdentifier"], document.model["seller"]["trn"])
+		self.assertEqual(sent["payment"], [{"paymentMeansTypeCode": "1", "paymentDueDate": str(self.date)}])
 
 	def test_a_validation_failure_is_a_rejection(self):
 		failed = {
@@ -298,6 +301,11 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(
 			[c.args[0] for c in call.call_args_list],
 			["get-invoice-details", "get-invoice-details", "generate-invoice"],
+		)
+
+		self.assertEqual(
+			call.call_args.kwargs["json"]["payment"],
+			[{"paymentMeansTypeCode": "1", "paymentDueDate": str(self.date)}],
 		)
 
 	def test_retry_requires_one_consistent_match_before_accepting_a_reference(self):
@@ -643,6 +651,10 @@ class TestMicrovista(EInvoiceTestCase):
 
 		invoice = payload["invoice"]
 		self.assertEqual(invoice["invoiceTypeCode"], "381")
+		self.assertEqual(payload["payment"], [])
+		self.assertEqual(
+			payload["seller"]["vatIdentifier"], frappe.db.get_value("Company", self.company, "uae_trn")
+		)
 		self.assertEqual(invoice["creditNoteReasonCode"], "DL8.61.1.D")
 		self.assertEqual(
 			invoice["precedingInvoices"],
@@ -658,6 +670,22 @@ class TestMicrovista(EInvoiceTestCase):
 		# Amounts are positive, as the provider requires.
 		self.assertGreater(payload["items"][0]["invoicedQuantity"], 0)
 		self.assertGreater(payload["invoiceDetail"]["invoiceTotalAmountWithTax"], 0)
+
+	def test_free_zone_export_keeps_both_transaction_flags(self):
+		from uae_compliance.tests import make_address
+
+		abroad = make_address(
+			"_Test Export Addr", "India", customer="_Test UAE Customer", state="Maharashtra"
+		)
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Zero", "rate": 500, "vat_rate": 0}],
+			shipping_address_name=abroad.name,
+			uae_is_free_zone_supply=1,
+			uae_free_zone_beneficiary_id="189098765401003",
+		)
+		payload = to_payload(build_document(doc)[2])
+		self.assertEqual(payload["invoice"]["invoiceTransactionTypeCode"], "10000001")
+		self.assertEqual(payload["buyer"]["beneficiaryID"], "189098765401003")
 
 	def test_an_invoice_has_no_preceding_invoices(self):
 		_xml, _summary, model = build_document(self.invoice(submit=True))
@@ -702,7 +730,7 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(zone["invoice"]["invoiceTransactionTypeCode"], "10000000")
 
 		deemed = to_payload(build_document(self.invoice(uae_is_deemed_supply=1))[2])
-		self.assertEqual(deemed["payment"], {})
+		self.assertEqual(deemed["payment"], [])
 
 		ecommerce = to_payload(build_document(self.invoice(uae_is_ecommerce_supply=1))[2])
 		self.assertEqual(ecommerce["delivery"]["uaeStateCodes"], "AUH")

@@ -114,6 +114,8 @@ The app checks invoices for enabled UAE sellers from **E-Invoice From** in **UAE
 
 **Commercial documents.** The app currently uses type 480 for an invoice containing only **Exempt** or **Out of Scope** lines and type 81 for its credit note. For Microvista the app requires **Legal Registration ID** even for overseas buyers. These documents cannot use **Summary Invoice**, **Profit Margin Scheme** or **Deemed Supply**. Confirm the treatment of wholly exempt invoices with your adviser and provider before issuing them.
 
+**Domestic Microvista invoice (480) for a buyer outside Peppol.** If the invoice uses reporting address `9900000098`, the app also requires the buyer’s verified **TIN (Peppol)** before you can save the invoice. Follow the **Customer** link in the warning, open **Tax** → **UAE Compliance** and enter the TIN. Keep **Peppol Registered** set to **No**. Save the customer and return to the invoice. The reporting address stays the same. This extra check does not apply to credit notes (81) or exports.
+
 ### Follow a submitted invoice
 
 1. On submission the app builds and validates the PINT AE document for an in-scope invoice. If validation fails, correct the details in the message and submit again.
