@@ -203,6 +203,21 @@
 	letter-spacing: normal;
 	font-weight: 400;
 }
+.uae-ei .ei-items th [lang="ar"] {
+	color: #fff;
+}
+.uae-ei .ei-summary:last-child {
+	margin-bottom: 0;
+}
+.uae-ei .ei-totals tr:not(.ei-payable) [lang="ar"] {
+	display: block;
+	font-size: 9pt;
+	color: #435f73;
+}
+.uae-ei .ei-note div[lang="ar"] {
+	display: block;
+	text-align: right;
+}
 .uae-ei .ei-subtitle {
 	color: #006f72;
 	font-size: 12pt;

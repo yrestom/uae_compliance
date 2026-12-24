@@ -140,6 +140,10 @@ class TestTaxInvoicePrintFormats(FrappeTestCase):
 		self.assertIn(invoice.name, html)
 		self.assertIn("5%", html)
 		self.assertIn("Total Including VAT", html)
+		self.assertIn("الوصف", html)
+		self.assertIn("الإجمالي قبل الضريبة", html)
+		self.assertIn("إجمالي الضريبة", html)
+		self.assertIn("الإجمالي شامل الضريبة", html)
 
 	def test_missing_supplier_details_show_visible_warnings(self):
 		frappe.db.set_value("Company", self.company, "uae_trn", "")
@@ -431,6 +435,8 @@ class TestTaxCreditNote(FrappeTestCase):
 			self.assertIn("Goods returned", html, print_format)
 			self.assertIn("Corrected net", html, print_format)
 			self.assertIn("إشعار دائن ضريبي", html, print_format)
+			self.assertIn("الفاتورة الأصلية", html, print_format)
+			self.assertIn("السبب", html, print_format)
 
 
 class TestQRCode(FrappeTestCase):

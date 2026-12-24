@@ -53,9 +53,12 @@
 	{% endif %}
 {% endmacro %}
 
-{% macro amount_row(label, amount, aed=none, style="") %}
+{% macro amount_row(label, amount, aed=none, style="", ar="") %}
 	<tr class="{{ style }}">
-		<td>{{ label }}</td>
+		<td>
+			{{ label }}
+			{% if ar %}<span lang="ar" dir="rtl">{{ ar }}</span>{% endif %}
+		</td>
 		{% if fx %}<td class="ei-num">{% if aed is not none %}{{ money(aed) }}{% endif %}</td>{% endif %}
 		<td class="ei-num">{{ money(amount) }}</td>
 	</tr>
@@ -93,7 +96,7 @@
 			{% if p.due_date %}<td><span>{{ _("Payment due date") }}</span>{{ date(p.due_date) }}</td>{% endif %}
 			{% if p.buyer_reference %}<td><span>{{ _("Buyer reference") }}</span>{{ p.buyer_reference | e }}</td>{% endif %}
 			{% if credit and doc.return_against %}
-				<td><span>{{ _("Original invoice") }}</span>{{ doc.return_against | e }}</td>
+				<td><span>{{ _("Original invoice") }} <bdi lang="ar" dir="rtl">الفاتورة الأصلية</bdi></span>{{ doc.return_against | e }}</td>
 			{% endif %}
 			<td class="ei-right"><span>{{ _("Currency") }}</span>{{ p.currency | e }}</td>
 		</tr>
@@ -117,7 +120,7 @@
 			<div class="ei-warning">{{ _("Reference to the original supply missing") }}</div>
 		{% endif %}
 		{% if doc.uae_credit_note_reason and doc.uae_credit_note_reason | trim %}
-			<div class="ei-note"><b>{{ _("Reason for credit") }}</b> {{ doc.uae_credit_note_reason | e }}</div>
+			<div class="ei-note"><b>{{ _("Reason for credit") }} <span lang="ar" dir="rtl">السبب</span></b> {{ doc.uae_credit_note_reason | e }}</div>
 		{% else %}
 			<div class="ei-warning">{{ _("Reason for credit missing") }}</div>
 		{% endif %}
@@ -127,7 +130,7 @@
 		<thead>
 			<tr>
 				<th class="ei-index">{{ _("#") }}</th>
-				<th>{{ _("Item and description") }}</th>
+				<th>{{ _("Item and description") }} <span lang="ar" dir="rtl">الوصف</span></th>
 				<th class="ei-right">{{ _("Qty") }}</th>
 				{% if not p.is_simplified %}
 					<th class="ei-right">{{ _("Unit price") }}</th>
@@ -187,10 +190,16 @@
 		<div class="ei-warning">{{ _("The company currency is {0}, not AED. Required AED amounts are unavailable.").format(p.company_currency | e) }}</div>
 	{% endif %}
 	{% if p.is_reverse_charge %}
-		<div class="ei-note">{{ _("Reverse charge applies. The recipient must account for VAT under Article 48 of Federal Decree-Law No. 8 of 2017.") }}</div>
+		<div class="ei-note">
+			{{ _("Reverse charge applies. The recipient must account for VAT under Article 48 of Federal Decree-Law No. 8 of 2017.") }}
+			<div lang="ar" dir="rtl">تطبق آلية الاحتساب العكسي. المستلم مسؤول عن احتساب الضريبة على هذا التوريد وفق المادة 48 من المرسوم بقانون اتحادي رقم 8 لسنة 2017.</div>
+		</div>
 	{% endif %}
 	{% if p.is_margin %}
-		<div class="ei-note">{{ _("Profit Margin Scheme. VAT is accounted for on the profit margin.") }}</div>
+		<div class="ei-note">
+			{{ _("Profit Margin Scheme. VAT is accounted for on the profit margin.") }}
+			<div lang="ar" dir="rtl">يخضع التوريد لنظام هامش الربح، وتُحتسب الضريبة على هامش الربح.</div>
+		</div>
 	{% elif totals.tax_total is none %}
 		<div class="ei-warning">{{ _("Output VAT Account not configured in UAE Compliance Settings") }}</div>
 	{% endif %}
@@ -244,11 +253,11 @@
 							{{ amount_row(_("Net items"), totals.line_total) }}
 							{{ amount_row(_("Other charges"), totals.charges) }}
 						{% endif %}
-						{{ amount_row(_("Total excluding VAT"), totals.tax_exclusive, totals.tax_exclusive_aed) }}
-						{{ amount_row(_("Total VAT"), totals.tax_total, totals.tax_total_aed) }}
-						{{ amount_row(_("Total Including VAT"), totals.tax_inclusive, totals.tax_inclusive_aed, "ei-gross") }}
+						{{ amount_row(_("Total excluding VAT"), totals.tax_exclusive, totals.tax_exclusive_aed, ar="الإجمالي قبل الضريبة") }}
+						{{ amount_row(_("Total VAT"), totals.tax_total, totals.tax_total_aed, ar="إجمالي الضريبة") }}
+						{{ amount_row(_("Total Including VAT"), totals.tax_inclusive, totals.tax_inclusive_aed, "ei-gross", ar="الإجمالي شامل الضريبة") }}
 					{% else %}
-						{{ amount_row(_("Gross amount"), totals.tax_inclusive, totals.tax_inclusive_aed) }}
+						{{ amount_row(_("Gross amount"), totals.tax_inclusive, totals.tax_inclusive_aed, ar="الإجمالي") }}
 					{% endif %}
 					{% if totals.prepaid %}{{ amount_row(_("Less prepaid"), totals.prepaid) }}{% endif %}
 					{% if totals.get("paid") %}{{ amount_row(_("Less paid"), totals.paid) }}{% endif %}
@@ -257,7 +266,7 @@
 					<tr class="ei-payable">
 						<td colspan="{{ 2 if fx else 1 }}">
 							{{ _("Credit amount") if credit else _("Total Payable") }}
-							<span lang="ar" dir="rtl">{{ "قيمة الإشعار" if credit else "المستحق" }}</span>
+							<span lang="ar" dir="rtl">{{ "قيمة الإشعار" if credit else "الإجمالي المستحق" }}</span>
 						</td>
 						<td class="ei-num">{{ money(totals.payable) }}</td>
 					</tr>
