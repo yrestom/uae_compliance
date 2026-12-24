@@ -46,7 +46,7 @@ def get_columns() -> list[dict]:
 			"options": "currency",
 			"width": 120,
 		},
-		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 100},
+		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 175},
 		{
 			"label": _("E-Invoice Log"),
 			"fieldname": "log",
