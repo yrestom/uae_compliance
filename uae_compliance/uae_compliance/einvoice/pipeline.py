@@ -111,7 +111,10 @@ def send_einvoice(invoice: str) -> None:
 	# In v15 the update-after-submit transition checks Submit permission on the locked invoice.
 	doc.check_docstatus_transition(doc.docstatus)
 
-	# Lock in the same order as cancellation. A second click must see the first one's status.
+	# A repeat click must not wait for the worker's log lock while holding the invoice it needs.
+	if doc.uae_einvoice_status != STATUS_PENDING_SUBMISSION:
+		frappe.throw(_("This e-invoice is not awaiting manual submission. Refresh the invoice."))
+
 	log = frappe.get_doc(LOG, doc.uae_einvoice_log, for_update=True)
 	if (
 		log.direction != DIRECTION_OUTBOUND
