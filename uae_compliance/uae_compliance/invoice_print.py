@@ -1,15 +1,16 @@
-"""Read-only presentation data for UAE Electronic Tax Invoice."""
+"""Read-only presentation data shared by the UAE Sales Invoice print formats."""
 
 import json
 
 import frappe
 from frappe import _
 from frappe.core.utils import html2text
-from frappe.utils import flt
+from frappe.utils import flt, money_in_words
 
 from uae_compliance.uae_compliance.constants import pint_ae as ae
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import PintAEBuilder
-from uae_compliance.uae_compliance.utils.print_data import get_tax_invoice_data
+from uae_compliance.uae_compliance.utils.print_data import get_credit_note_values, get_tax_invoice_data
+from uae_compliance.uae_compliance.utils.qr_code import get_tax_invoice_qr_code
 from uae_compliance.uae_compliance.utils.vat_return import CategoryResolver
 
 
@@ -74,6 +75,22 @@ def uae_invoice_print(doc) -> dict:
 	totals = model["totals"]
 	totals.setdefault("charges", 0)
 	totals.setdefault("tax_exclusive_aed", flt(totals["tax_exclusive"] * rate, 2))
+	model["in_words"] = money_in_words(totals["payable"], model["currency"])
+
+	# Use the saved eligibility decision. Later changes to Company or Customer must not
+	# change a reprint from a full invoice to a simplified invoice or vice versa.
+	paper_tax_invoice = not payload and model["type_code"] == ae.INVOICE_TYPE_CODE
+	model["is_simplified"] = bool(
+		paper_tax_invoice and not model["is_reverse_charge"] and doc.get("uae_is_simplified_tax_invoice")
+	)
+	# The optional QR includes the VAT amount, which is not shown on a margin invoice.
+	model["qr_code"] = get_tax_invoice_qr_code(doc) if paper_tax_invoice and not model["is_margin"] else None
+	model["credit_values"] = {}
+	if model["type_code"] == ae.CREDIT_NOTE_TYPE_CODE and not (payload and model["is_margin"]):
+		# The electronic model states credit amounts as positive. The correction table
+		# shows the signed adjustment, even after a change in the Output VAT account.
+		issued_vat = -totals["tax_total_aed"] if payload else None
+		model["credit_values"] = get_credit_note_values(doc, tax_on_difference=issued_vat)
 	return model
 
 
@@ -81,6 +98,8 @@ def _invoice_data(doc) -> dict:
 	"""Drafts and sales outside the electronic pipeline use ERPNext's posted lines and VAT allocations."""
 	builder = PintAEBuilder(doc)
 	seller, buyer = builder._collect_parties()
+	seller["name_ar"] = frappe.get_cached_value("Company", doc.company, "uae_company_name_in_arabic")
+	buyer["name_ar"] = frappe.get_cached_value("Customer", doc.customer, "uae_customer_name_in_arabic")
 	data = get_tax_invoice_data(doc)
 	resolver = CategoryResolver()
 	lines = []
