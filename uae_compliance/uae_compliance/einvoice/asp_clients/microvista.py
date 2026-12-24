@@ -363,13 +363,13 @@ class MicrovistaASP(ASPClient):
 		if (
 			row.get("sellerTRN")
 			or row.get("sellerElectronicID")
-			or model["type_code"] != OUT_OF_SCOPE_INVOICE_TYPE_CODE
+			or model["type_code"] not in COMMERCIAL_TYPES
 		):
 			if seller["trn"]:
 				return row.get("sellerTRN") == seller["trn"]
 			return _tin(row.get("sellerElectronicID")) == seller["endpoint"]
 
-		# Microvista omits both seller identifiers from its sales list for type 480.
+		# Microvista omits both seller identifiers from its sales list for commercial documents.
 		endpoint = seller["endpoint"]
 
 		reference = row["invoiceMasterId"]
@@ -385,7 +385,7 @@ class MicrovistaASP(ASPClient):
 		return (
 			invoice.get("invoicemasterid") == reference
 			and invoice.get("invoicenumber") == model["number"]
-			and invoice.get("invoicetypecode") == OUT_OF_SCOPE_INVOICE_TYPE_CODE
+			and invoice.get("invoicetypecode") == model["type_code"]
 			and party.get("tin") == endpoint
 			and _tin(party.get("electronicaddress")) == endpoint
 			and (not party.get("vatidentifier") or party["vatidentifier"] == seller["trn"])
