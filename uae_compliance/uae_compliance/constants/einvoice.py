@@ -1,6 +1,7 @@
 # Statuses of an e-invoice, normalized across providers. Cleared is the terminal success: the
 # invoice has passed the network and been reported to the FTA.
 STATUS_PENDING = "Pending"
+STATUS_PENDING_SUBMISSION = "Pending Submission"
 STATUS_GENERATED = "Generated"
 STATUS_INVALID = "Invalid"
 STATUS_SUBMITTED = "Submitted"
@@ -11,6 +12,7 @@ STATUS_FAILED = "Failed"
 
 STATUSES = [
 	STATUS_PENDING,
+	STATUS_PENDING_SUBMISSION,
 	STATUS_GENERATED,
 	STATUS_INVALID,
 	STATUS_SUBMITTED,

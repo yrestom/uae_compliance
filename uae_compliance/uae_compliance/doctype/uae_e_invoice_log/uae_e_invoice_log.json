@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-14 00:00:00.000000",
+ "modified": "2026-12-24 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "owner": "Administrator",
@@ -105,7 +105,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Pending\nGenerated\nInvalid\nSubmitted\nDelivered\nCleared\nRejected\nFailed",
+   "options": "Pending\nPending Submission\nGenerated\nInvalid\nSubmitted\nDelivered\nCleared\nRejected\nFailed",
    "read_only": 1
   },
   {

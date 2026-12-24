@@ -23,3 +23,4 @@ uae_compliance.patches.v1.merge_einvoice_settings
 uae_compliance.patches.enable_address_emirate_quick_entry
 uae_compliance.patches.add_inbound_purchase_links
 uae_compliance.patches.add_buyer_registration_fields
+uae_compliance.patches.add_manual_einvoice_submission
