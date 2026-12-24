@@ -9,6 +9,10 @@
 	-webkit-print-color-adjust: exact;
 	print-color-adjust: exact;
 }
+/* Bootstrap resets every element to black in print. Keep the invoice palette. */
+.uae-ei * {
+	color: inherit;
+}
 .uae-ei table {
 	width: 100%;
 	border-collapse: collapse;
@@ -24,8 +28,9 @@
 .uae-ei tr, .uae-ei .ei-technical {
 	page-break-inside: avoid;
 }
+/* Frappe v15's Standard and Redesign styles force padding on all cells. */
 .uae-ei th, .uae-ei td {
-	padding: 0;
+	padding: 0 !important;
 	text-align: left;
 	vertical-align: top;
 	overflow-wrap: anywhere;
@@ -45,8 +50,8 @@
 	letter-spacing: 1px;
 }
 .uae-ei .ei-heading td {
-	padding: 12px 0;
-	vertical-align: middle;
+	padding: 0 0 12px !important;
+	vertical-align: middle !important;
 	border-bottom: 3px solid #057c7d;
 }
 .uae-ei .ei-heading td:first-child {
@@ -66,7 +71,7 @@
 }
 .uae-ei .ei-dates td {
 	background: #eff5f7;
-	padding: 9px 12px;
+	padding: 9px 12px !important;
 	font-weight: 700;
 }
 .uae-ei .ei-dates span {
@@ -76,13 +81,13 @@
 	color: #435f73;
 }
 .uae-ei .ei-pair > tbody > tr > td:first-child {
-	padding-right: 16px;
+	padding-right: 16px !important;
 }
 .uae-ei .ei-pair > tbody > tr > td + td {
-	padding-left: 16px;
+	padding-left: 16px !important;
 }
 .uae-ei .ei-parties td {
-	padding: 18px 0;
+	padding: 18px 0 !important;
 }
 .uae-ei .ei-name {
 	font-size: 12pt;
@@ -98,6 +103,7 @@
 }
 .uae-ei .ei-parties td:only-child .ei-fact span {
 	min-width: 0;
+	white-space: nowrap;
 }
 .uae-ei .ei-fact span {
 	display: inline-block;
@@ -109,15 +115,16 @@
 	display: table-header-group;
 }
 .uae-ei .ei-items th {
+	word-wrap: normal;
 	font-weight: 700;
-	vertical-align: middle;
+	vertical-align: middle !important;
 	color: #fff;
 	background: #183c57;
 	font-size: 9pt;
-	padding: 8px 5px;
+	padding: 8px 5px !important;
 }
 .uae-ei .ei-items td {
-	padding: 9px 5px;
+	padding: 9px 5px !important;
 	border-bottom: 1px solid #c5d4df;
 }
 .uae-ei .ei-items tr:nth-child(even) {
@@ -144,18 +151,18 @@
 }
 .uae-ei .ei-breakdown td, .uae-ei .ei-breakdown th {
 	border-bottom: 1px solid #c5d4df;
-	padding: 7px 4px;
+	padding: 7px 4px !important;
 }
 .uae-ei .ei-breakdown th {
 	font-size: 9pt;
 	color: #4b6579;
 }
 .uae-ei .ei-totals th {
-	padding: 0 7px 6px;
+	padding: 0 7px 6px !important;
 	border-bottom: 1px solid #c5d4df;
 }
 .uae-ei .ei-totals td {
-	padding: 5px 7px;
+	padding: 5px 7px !important;
 }
 .uae-ei .ei-gross td {
 	border-top: 1px solid #c5d4df;
@@ -166,7 +173,7 @@
 	color: #005e60;
 	font-size: 12pt;
 	font-weight: 700;
-	padding: 9px 7px;
+	padding: 9px 7px !important;
 	border-top: 2px solid #00797a;
 }
 .uae-ei .ei-payment {
