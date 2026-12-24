@@ -7,6 +7,7 @@ from frappe import _
 from frappe.core.utils import html2text
 from frappe.utils import flt, money_in_words
 
+from uae_compliance.uae_compliance.constants import STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.constants import pint_ae as ae
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import PintAEBuilder
 from uae_compliance.uae_compliance.utils.print_data import get_credit_note_values, get_tax_invoice_data
@@ -101,6 +102,8 @@ def _invoice_data(doc) -> dict:
 	seller["name_ar"] = frappe.get_cached_value("Company", doc.company, "uae_company_name_in_arabic")
 	buyer["name_ar"] = frappe.get_cached_value("Customer", doc.customer, "uae_customer_name_in_arabic")
 	data = get_tax_invoice_data(doc)
+	# Actual VAT allocates amounts without a rate and skips Not Applicable items.
+	has_fixed_vat = any(line["vat_rate"] is None and line["vat_amount"] for line in data["lines"])
 	resolver = CategoryResolver()
 	lines = []
 	breakdown = {}
@@ -126,6 +129,11 @@ def _invoice_data(doc) -> dict:
 		discount = flt(discount + allocated, 6)
 		vat = 0 if builder._is_margin_scheme else sign * detail["vat_amount"]
 		rate = detail["vat_rate"]
+		if rate is None and has_fixed_vat:
+			if code == "S" and vat and vat == flt(net * STANDARD_VAT_RATE / 100, 2):
+				rate = STANDARD_VAT_RATE
+			elif code == "Z" and not vat:
+				rate = 0
 		lines.append(
 			{
 				"id": item.idx,
@@ -165,7 +173,14 @@ def _invoice_data(doc) -> dict:
 	else:
 		type_code = ae.OUT_OF_SCOPE_INVOICE_TYPE_CODE if commercial else ae.INVOICE_TYPE_CODE
 
+	# ERPNext deducts cash discounts after VAT, without allocating them to the items.
+	cash_discount = base_cash_discount = 0
+	if doc.get("apply_discount_on") == "Grand Total" and doc.get("is_cash_or_non_trade_discount"):
+		cash_discount = sign * flt(doc.discount_amount)
+		base_cash_discount = sign * flt(doc.base_discount_amount)
 	total = sign * doc.grand_total
+	gross = total + cash_discount
+	base_gross = sign * doc.base_grand_total + base_cash_discount
 	vat = sign * data["vat"] if data["vat"] is not None else None
 	paid = sign * flt(doc.get("paid_amount"))
 	if not builder.is_credit_note:
@@ -191,13 +206,15 @@ def _invoice_data(doc) -> dict:
 		"breakdown": list(breakdown.values()),
 		"totals": {
 			"line_total": sign * doc.net_total,
-			"charges": flt(total - vat - sign * doc.net_total, 2) if vat is not None else None,
-			"tax_exclusive": total - vat if vat is not None else sign * doc.net_total,
-			"tax_exclusive_aed": sign * (doc.base_grand_total - flt(data["base_vat"])),
+			"charges": flt(gross - vat - sign * doc.net_total, 2) if vat is not None else None,
+			"tax_exclusive": gross - vat if vat is not None else sign * doc.net_total,
+			"tax_exclusive_aed": base_gross - flt(data["base_vat"]),
 			"tax_total": vat,
 			"tax_total_aed": sign * data["base_vat"] if data["base_vat"] is not None else None,
-			"tax_inclusive": total,
-			"tax_inclusive_aed": sign * doc.base_grand_total,
+			"tax_inclusive": gross,
+			"tax_inclusive_aed": base_gross,
+			"cash_discount": cash_discount,
+			"cash_discount_aed": base_cash_discount,
 			"prepaid": builder.prepaid,
 			"paid": paid,
 			"write_off": write_off,

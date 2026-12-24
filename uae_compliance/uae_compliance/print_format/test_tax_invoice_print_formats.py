@@ -3,12 +3,14 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, formatdate
+from lxml import html as lxml_html
 
 from uae_compliance.tests import (
 	configure_vat_settings,
 	create_submitted_sales_invoice,
 	disable_einvoicing,
 	enable_einvoicing,
+	get_category_template,
 	get_customer_address,
 	get_uae_test_company,
 	make_address,
@@ -70,6 +72,7 @@ class TestDiscountedVAT(FrappeTestCase):
 		data = get_tax_invoice_data(doc)
 		self.assertEqual((data["vat"], data["base_vat"]), (45, 45))
 		html = _print(doc, "UAE Tax Invoice")
+		self.assertNotIn("Less cash discount", html)
 		self.assertIn("45.00", html.partition("Total VAT")[2].partition("</tr>")[0])
 
 		credit = make_return_doc("Sales Invoice", doc.name)
@@ -545,6 +548,56 @@ class TestIssuedInvoicePrint(EInvoiceTestCase):
 		self.assertIn("14.29", html)
 		self.assertIn("0.71", html)
 		self.assertIn("15.00", html.partition("Total Payable")[2].partition("</tr>")[0])
+
+	def test_cash_discount_is_separate_from_vat_and_freight(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service", "rate": 100}],
+			apply_discount_on="Grand Total",
+			is_cash_or_non_trade_discount=1,
+			discount_amount=10,
+		)
+		html = _print(doc, "UAE Tax Invoice")
+		self.assertNotIn("Other charges", html)
+		self.assertNotIn("Discount / unit", html)
+		self.assertIn(">100.00<", html.partition("Total excluding VAT")[2].partition("</tr>")[0])
+		self.assertIn(">105.00<", html.partition("Total Including VAT")[2].partition("</tr>")[0])
+		self.assertIn(">10.00<", html.partition("Less cash discount")[2].partition("</tr>")[0])
+		self.assertIn(">95.00<", html.partition("Total Payable")[2].partition("</tr>")[0])
+
+		doc.append(
+			"taxes",
+			{"charge_type": "Actual", "account_head": self.input, "description": "Freight", "tax_amount": 10},
+		)
+		doc.save()
+		html = _print(doc, "UAE Tax Invoice")
+		self.assertIn(">10.00<", html.partition("Other charges")[2].partition("</tr>")[0])
+		self.assertIn(">115.00<", html.partition("Total Including VAT")[2].partition("</tr>")[0])
+		self.assertIn(">10.00<", html.partition("Less cash discount")[2].partition("</tr>")[0])
+		self.assertIn(">105.00<", html.partition("Total Payable")[2].partition("</tr>")[0])
+
+	def test_fixed_vat_rates_on_items_and_breakdown(self):
+		frappe.db.savepoint("print_fixed_vat")
+		self.addCleanup(frappe.db.rollback, save_point="print_fixed_vat")
+		template = frappe.get_doc("Item Tax Template", get_category_template("Zero Rated"))
+		self.addCleanup(frappe.clear_document_cache, template.doctype, template.name)
+		template.taxes[0].not_applicable = 1
+		template.save()
+		doc = self.invoice(
+			[
+				{"item_code": "_Test EInv Service"},
+				{"item_code": "_Test EInv Zero", "item_tax_template": template.name},
+			],
+			taxes=[
+				{"charge_type": "Actual", "account_head": self.output, "description": "VAT", "tax_amount": 5}
+			],
+			submit=True,
+		)
+		self.assertFalse(doc.uae_einvoice_log)
+		html = lxml_html.fromstring(_print(doc, "UAE Tax Invoice"))
+		for table in ("ei-items", "ei-breakdown"):
+			rates = html.xpath(f'//table[@class="{table}"]//td[contains(text(), "%")]/text()')
+			self.assertEqual(rates, ["5%", "0%"])
+		self.assertEqual(html.xpath('//tr[@class="ei-payable"]/td[last()]/text()'), ["205.00"])
 
 	def test_unlogged_cash_sale_prints_payment_net_of_change_and_write_off(self):
 		doc = self.invoice([{"item_code": "_Test EInv Zero", "rate": 100, "vat_rate": 0}], submit=True)
