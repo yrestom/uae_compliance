@@ -4,11 +4,11 @@ import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 from uae_compliance.tests import disable_einvoicing, enable_einvoicing
-from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase
+from uae_compliance.uae_compliance.einvoice.test_pint_ae_margin import MarginTestCase
 from uae_compliance.uae_compliance.invoice_print import uae_invoice_print
 
 
-class TestInvoicePrint(EInvoiceTestCase):
+class TestInvoicePrint(MarginTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.savepoint("before_invoice_print")
@@ -41,6 +41,40 @@ class TestInvoicePrint(EInvoiceTestCase):
 		self.assertEqual((line["net_amount"], line["vat_amount"], line["total"]), (14.29, 0.71, 15))
 		self.assertEqual(data["totals"]["payable"], 15)
 
+	def test_credit_reprint_uses_vat_at_issue_and_payable_in_words(self):
+		self.enable()
+		with patch("frappe.enqueue"):
+			doc = self.invoice([{"item_code": "_Test EInv Service", "rate": 418}], submit=True)
+			credit = make_return_doc("Sales Invoice", doc.name)
+			credit.uae_credit_note_reason = "Returned"
+			credit.uae_credit_note_reason_code = "DL8.61.1.D"
+			credit.insert().submit()
+
+		settings = frappe.get_doc("UAE Compliance Settings")
+		settings.vat_accounts = []
+		settings.save()
+		frappe.clear_document_cache("UAE Compliance Settings", "UAE Compliance Settings")
+		reprint = uae_invoice_print(credit.reload())
+		self.assertTrue(reprint["issued"])
+		self.assertFalse(reprint["is_simplified"])
+		self.assertEqual(reprint["credit_values"]["tax_on_difference"], -20.9)
+		self.assertEqual(reprint["in_words"], frappe.utils.money_in_words(439, "AED"))
+
+	def test_margin_credit_disclosure_depends_on_electronic_record(self):
+		original = self.margin_invoice(submit=True)
+		credit = self.credit_note_of(original, 20)
+		credit.submit()
+		self.assertEqual(uae_invoice_print(credit.reload())["credit_values"]["tax_on_difference"], -20)
+		self.enable()
+		with patch("frappe.enqueue"):
+			original = self.margin_invoice(submit=True)
+			credit = self.credit_note_of(original, 20)
+			credit.submit()
+		data = uae_invoice_print(credit.reload())
+		self.assertTrue(data["issued"])
+		self.assertFalse(data["credit_values"])
+		self.assertEqual(data["totals"]["payable"], 1020)
+
 	def test_unlogged_sale_uses_saved_allocations(self):
 		doc = self.invoice(
 			[
@@ -61,6 +95,9 @@ class TestInvoicePrint(EInvoiceTestCase):
 		self.assertEqual(data["totals"]["tax_inclusive"], 144.5)
 		self.assertEqual(data["totals"]["payable"], doc.rounded_total or doc.grand_total)
 		self.assertEqual({r["code"]: r["taxable"] for r in data["breakdown"]}, {"S": 90, "Z": 50})
+		doc.paid_amount = 100
+		data = uae_invoice_print(doc)
+		self.assertEqual(data["in_words"], frappe.utils.money_in_words(data["totals"]["payable"], "AED"))
 
 	def test_commercial_invoice_and_linked_credit(self):
 		self.enable()
