@@ -1,8 +1,8 @@
 """Sending Sales Invoices as e-invoices.
 
 On submission an in-scope invoice gets a UAE E-Invoice Log, its PINT AE XML is built and checked, and
-it is sent to the company's provider in the background. The scheduler retries transient failures with
-backoff and polls the provider until the invoice is Cleared (reported to the FTA) or Rejected."""
+it is queued automatically or held until the user chooses Send E-Invoice. The scheduler retries
+transient failures with backoff and polls until the invoice is Cleared (reported to the FTA) or Rejected."""
 
 import json
 
@@ -23,6 +23,7 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_FAILED,
 	STATUS_GENERATED,
 	STATUS_INVALID,
+	STATUS_PENDING_SUBMISSION,
 	STATUS_REJECTED,
 	SUBMIT_PENDING_STATUSES,
 )
@@ -71,19 +72,16 @@ def validate_before_submit(doc, method=None):
 
 
 def queue_einvoice(doc, method=None):
-	"""On submission: log the invoice and send it in the background."""
+	"""Record the issued document and queue it unless it awaits manual submission."""
 	row = get_setting_if_required(doc)
 	if not row:
 		return
 
 	log = create_log(doc, row)
+	doc.uae_einvoice_status = log.status
+	doc.uae_einvoice_log = log.name
 	if log.status == STATUS_GENERATED:
-		frappe.enqueue(
-			"uae_compliance.uae_compliance.einvoice.pipeline.submit_log",
-			log=log.name,
-			queue="short",
-			enqueue_after_commit=True,
-		)
+		_enqueue_submission(log.name)
 	elif log.status == STATUS_INVALID:
 		frappe.msgprint(
 			_("This invoice could not be turned into an e-invoice: {0}. See {1}.").format(
@@ -94,6 +92,43 @@ def queue_einvoice(doc, method=None):
 		)
 
 
+def _enqueue_submission(name: str) -> None:
+	frappe.enqueue(
+		"uae_compliance.uae_compliance.einvoice.pipeline.submit_log",
+		log=name,
+		queue="short",
+		enqueue_after_commit=True,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def send_einvoice(invoice: str) -> None:
+	"""Release the document prepared at Submit, without rebuilding it from changed master data."""
+	doc = frappe.get_doc(DOCTYPE, invoice, for_update=True)
+	if doc.docstatus != 1 or not doc.uae_einvoice_log:
+		frappe.throw(_("Only a submitted invoice awaiting manual submission can be sent."))
+
+	# In v15 the update-after-submit transition checks Submit permission on the locked invoice.
+	doc.check_docstatus_transition(doc.docstatus)
+
+	# A repeat click must not wait for the worker's log lock while holding the invoice it needs.
+	if doc.uae_einvoice_status != STATUS_PENDING_SUBMISSION:
+		frappe.throw(_("This e-invoice is not awaiting manual submission. Refresh the invoice."))
+
+	log = frappe.get_doc(LOG, doc.uae_einvoice_log, for_update=True)
+	if (
+		log.direction != DIRECTION_OUTBOUND
+		or log.reference_doctype != DOCTYPE
+		or log.reference_name != doc.name
+		or log.status != STATUS_PENDING_SUBMISSION
+	):
+		frappe.throw(_("This e-invoice is not awaiting manual submission. Refresh the invoice."))
+
+	log.db_set({"status": STATUS_GENERATED, "next_attempt_on": now_datetime()})
+	_mirror_status(log)
+	_enqueue_submission(log.name)
+
+
 def guard_cancellation(doc, method=None):
 	"""A sent e-invoice cannot be cancelled: a credit note corrects it. One that was never sent is
 	closed, so that no queued job, scheduler run or retry sends it afterwards."""
@@ -102,8 +137,7 @@ def guard_cancellation(doc, method=None):
 		return
 
 	# The lock is the one sending takes, so a send in progress finishes before this decides.
-	frappe.db.get_value(LOG, name, "name", for_update=True)
-	log = frappe.get_doc(LOG, name)
+	log = frappe.get_doc(LOG, name, for_update=True)
 	if log.status in SENT_STATUSES:
 		frappe.throw(
 			_("This invoice has been sent as an e-invoice ({0}). Issue a credit note instead.").format(
@@ -143,6 +177,7 @@ def guard_cancellation(doc, method=None):
 		log.flags.ignore_permissions = True
 		log.save()
 		_mirror_status(log)
+		doc.uae_einvoice_status = log.status
 
 
 # ---------------------------------------------------------------- the log
@@ -197,8 +232,7 @@ def extend_retention_for_item(item: str) -> None:
 
 
 def create_log(doc, row):
-	"""The log of an invoice, created on first use. Building and checking the XML decides whether it
-	starts as Generated or Invalid."""
+	"""Prepare the log with the company's submission mode at the time of issue."""
 	log = get_log(doc.name)
 	if not log:
 		years = get_retention_years(doc.name)
@@ -219,12 +253,13 @@ def create_log(doc, row):
 		log.flags.ignore_permissions = True
 		log.insert()
 
-	prepare(log, doc)
+	manual = frappe.db.get_value("Company", doc.company, "uae_compliance_manual_einvoice_submission")
+	prepare(log, doc, manual=manual)
 	return log
 
 
-def prepare(log, doc=None):
-	"""Build and check the XML, leaving the log Generated when it passes and Invalid when it does not."""
+def prepare(log, doc=None, *, manual=False):
+	"""Build and check the XML. Only a successful automatic send or retry is due immediately."""
 	doc = doc or frappe.get_doc(DOCTYPE, log.reference_name)
 	before = doc.get("uae_einvoice_uuid")
 
@@ -258,8 +293,9 @@ def prepare(log, doc=None):
 
 	log.attempts = 0
 	# A due date from the start, so the scheduler sends it if the queued job is lost.
-	log.next_attempt_on = None if errors else now_datetime()
-	_set_status(log, STATUS_INVALID if errors else STATUS_GENERATED, "")
+	status = STATUS_PENDING_SUBMISSION if manual else STATUS_GENERATED
+	_set_status(log, STATUS_INVALID if errors else status, "")
+	log.next_attempt_on = now_datetime() if log.status == STATUS_GENERATED else None
 	log.flags.ignore_permissions = True
 	log.save()
 	_mirror_status(log)
@@ -292,10 +328,8 @@ def _retry_limit() -> int:
 def submit_log(log: str) -> None:
 	"""Send a Generated document to the provider. Transient failures are retried later with backoff,
 	and a refusal by the provider is final."""
-	name = log
-	# Locking the row keeps a manual retry and the scheduler from sending the same document twice.
-	frappe.db.get_value(LOG, name, "name", for_update=True)
-	log = frappe.get_doc(LOG, name)
+	# Read the latest status under lock even if the scheduler selected this log before a worker sent it.
+	log = frappe.get_doc(LOG, log, for_update=True)
 	if log.status not in SUBMIT_PENDING_STATUSES:
 		return
 
@@ -413,8 +447,10 @@ def poll_log(log: str) -> bool | None:
 def retry_log(log: str) -> None:
 	"""Rebuild the XML from the invoice as it is now and send it again. Not for a rejected document: its
 	number is not reused."""
-	frappe.db.get_value(LOG, log, "name", for_update=True)
-	doc_log = frappe.get_doc(LOG, log)
+	doc_log = frappe.get_doc(LOG, log, for_update=True)
+	if doc_log.status == STATUS_PENDING_SUBMISSION:
+		frappe.throw(_("Use Send E-Invoice on the Sales Invoice to send this e-invoice."))
+
 	if doc_log.status in SENT_STATUSES:
 		frappe.throw(_("This e-invoice has already been sent."))
 

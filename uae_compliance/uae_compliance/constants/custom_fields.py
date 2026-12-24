@@ -377,6 +377,15 @@ BUYER_REGISTRATION_FIELDS = [
 ]
 
 
+MANUAL_EINVOICE_SUBMISSION = _field(
+	"uae_compliance_manual_einvoice_submission",
+	"Manual E-Invoice Submission",
+	"Check",
+	"uae_passport_country",
+	default="0",
+)
+
+
 # Company's UAE fields sit on their own tab, shown only for a company in the UAE and emptied on save
 # otherwise (overrides/company.py), so a shared bench's other companies never see them.
 CUSTOM_FIELDS = {
@@ -412,6 +421,7 @@ CUSTOM_FIELDS = {
 		_field("uae_tin", "TIN (Peppol)", "Data", "uae_trn"),
 		_field("uae_cb_company", "", "Column Break", "uae_tin"),
 		*_legal_registration_fields("uae_cb_company"),
+		MANUAL_EINVOICE_SUBMISSION,
 	],
 	"Customer": [
 		_field("uae_customer_name_in_arabic", "Customer Name in Arabic", "Data", "customer_name"),
