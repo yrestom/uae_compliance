@@ -72,6 +72,14 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
 - **Medical products:** a supply of medical products specified by a Cabinet decision, and the goods that are necessary for supplying zero rated healthcare services, are zero rated. Give such items the **Zero Rated** VAT Category with a template at 0%; the app does not check which products qualify.
 - **Print:** use the print formats **UAE Tax Invoice**, **UAE Simplified Tax Invoice** and **UAE Tax Credit Note**.
 
+### Print an electronic invoice
+
+1. Open the **Sales Invoice** and choose **Print**. In **Print Format**, select **UAE Electronic Tax Invoice**.
+2. Check the seller and buyer, dates and currency. Each standard line shows the net amount, VAT and gross amount. For example, AED 14.29 plus AED 0.71 VAT gives AED 15.00 gross. **Total payable** includes rounding and deducts prepayments recorded at issue.
+3. Preview the A4 page and choose **Download PDF** or **Print**. Use the letterhead option if you want company branding.
+
+The heading reflects the document type, including commercial invoices and credit notes. When a linked e-invoice log contains the prepared invoice, the print uses those amounts and identifiers. Otherwise it uses the Sales Invoice and available party information. Printing does not send the invoice or confirm acceptance by the provider.
+
 ### Credit notes
 Open the original submitted **Sales Invoice** and choose **Create** → **Return / Credit Note**. ERPNext fills **Return Against** so the e-invoice can include the original issue date. Enter **Reason for Credit Note**. For an e-invoice, also choose a **Credit Note Reason Code**. Only a volume discount (`VD`) can omit the original invoice reference. A tax credit note should be issued within 14 days of the event that changes the supply; track this deadline yourself, as the app does not warn about late credit notes. Credit notes reduce the amount and VAT of the period they are issued in, in the same box as the original.
 
