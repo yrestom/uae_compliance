@@ -287,7 +287,7 @@ doc_events = {
 		"on_update": "uae_compliance.uae_compliance.overrides.company.hide_erpnext_regional_fields",
 	},
 	"Address": {
-		"before_insert": "uae_compliance.uae_compliance.overrides.address.set_primary_address_emirate",
+		"before_insert": "uae_compliance.uae_compliance.overrides.address.set_primary_address_fields",
 		"validate": "uae_compliance.uae_compliance.overrides.address.validate",
 	},
 	("Sales Order", "Quotation", "Delivery Note"): {

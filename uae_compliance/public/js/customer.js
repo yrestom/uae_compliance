@@ -54,7 +54,10 @@ frappe.ui.form.on("Customer", {
 		) {
 			return;
 		}
+		await frappe.model.with_doctype("Address");
+		const details = frappe.ui.form.CustomerQuickEntryForm.address_details();
 		const address_ready = () =>
+			details.every((df) => !df.reqd || doc[df.fieldname]) &&
 			doc.address_line1 &&
 			doc.city &&
 			doc.country &&
@@ -67,40 +70,33 @@ frappe.ui.form.on("Customer", {
 
 	async uae_enter_primary_address(frm) {
 		await frappe.model.with_doctype("Address");
-		const fields = [
-			"address_line1",
-			"address_line2",
-			"pincode",
-			"city",
-			"country",
-			"state",
-			"uae_emirate",
-		];
+		const fields = ["address_line1", "address_line2", "city", "country", "state", "uae_emirate"].map(
+			(fieldname) => {
+				const { label, fieldtype, options } = frappe.meta.get_docfield("Address", fieldname);
+				return {
+					fieldname,
+					label,
+					fieldtype,
+					options,
+					reqd: ["address_line1", "city", "country"].includes(fieldname),
+					...(fieldname === "uae_emirate" && {
+						depends_on: "eval:doc.country=='United Arab Emirates'",
+						mandatory_depends_on: "eval:doc.country=='United Arab Emirates'",
+					}),
+				};
+			}
+		);
+		fields.push(...frappe.ui.form.CustomerQuickEntryForm.address_details());
 		// Send the same temporary fields as Quick Entry. ERPNext creates and links the Address on insert.
 		return new Promise((resolve) => {
 			const dialog = new frappe.ui.Dialog({
 				title: __("Customer Primary Address"),
-				fields: fields.map((fieldname) => {
-					const { label, fieldtype, options } = frappe.meta.get_docfield(
-						"Address",
-						fieldname
-					);
-					return {
-						fieldname,
-						label,
-						fieldtype,
-						options,
-						default: frm.doc[fieldname],
-						reqd: ["address_line1", "city", "country"].includes(fieldname),
-						...(fieldname === "uae_emirate" && {
-							depends_on: "eval:doc.country=='United Arab Emirates'",
-							mandatory_depends_on: "eval:doc.country=='United Arab Emirates'",
-						}),
-					};
-				}),
+				fields: fields.map((field) => ({ ...field, default: frm.doc[field.fieldname] })),
 				primary_action_label: __("Use Address"),
 				primary_action(values) {
-					for (const fieldname of fields) frm.doc[fieldname] = values[fieldname] || "";
+					for (const { fieldname } of fields) {
+						frm.doc[fieldname] = values[fieldname] || "";
+					}
 					frm.dirty();
 					frm.trigger("uae_buyer_requirements");
 					dialog.hide();
