@@ -221,7 +221,16 @@ test("Customer dialogs collect required Address data only when adding an address
     uae_compliance_address_email_id: "office@example.com",
     uae_compliance_address_phone: "+97141234567",
   };
-  for (const name of Object.keys(details)) {
+  const individual = {
+    customer_type: "Individual",
+    email_address: "contact@example.com",
+    mobile_number: "+971501234567",
+  };
+  const needsLine = fields.address_line1.mandatory_depends_on;
+  assert.ok(!needsLine(individual));
+  for (const [name, value] of Object.entries(details)) {
+    assert.ok(needsLine({ ...individual, [name]: value }));
+    assert.ok(!needsLine({ ...individual, [name]: "" }));
     const required = fields[name].mandatory_depends_on;
     assert.ok(required(doc));
     assert.ok(!required({ customer_type: "Individual" }));
