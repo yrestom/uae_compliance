@@ -1,117 +1,253 @@
-/* Shared styling for the UAE tax invoice, simplified tax invoice and tax credit note formats. */
-
-.uae-tax-invoice {
-	font-size: 12px;
+/* Plain tables keep the print preview and wkhtmltopdf on the same grid. */
+.uae-ei {
+	font-family: "Arial", "Liberation Sans", sans-serif;
+	font-variant-numeric: tabular-nums;
+	color: #18334b;
+	font-size: 10pt;
+	line-height: 1.35;
+	text-align: left;
+	-webkit-print-color-adjust: exact;
+	print-color-adjust: exact;
 }
-
-.uae-tax-invoice [lang="ar"] {
-	direction: rtl;
-	unicode-bidi: embed;
-	font-family: "Traditional Arabic", "Arial", sans-serif;
+/* Reduce the v15 desktop preview's 0.75in side padding to about 15mm. */
+@media screen and (min-width: 768px) {
+	.uae-ei {
+		margin-inline: -15px;
+	}
 }
-
-.invoice-heading {
-	text-align: center;
-	margin-bottom: 15px;
+/* Bootstrap resets every element to black in print. Keep the invoice palette. */
+.uae-ei * {
+	color: inherit;
 }
-
-.invoice-heading h1,
-.invoice-heading h2 {
+.uae-ei table {
+	width: 100%;
+	border-collapse: collapse;
+	color: inherit;
+	font-size: inherit;
+	line-height: inherit;
 	margin: 0;
 }
-
-/* No flexbox: the PDF engine (wkhtmltopdf) predates it. */
-.invoice-meta {
-	margin-top: 8px;
+.uae-ei .ei-heading, .uae-ei .ei-dates, .uae-ei .ei-pair {
+	table-layout: fixed;
+	page-break-inside: avoid;
 }
-
-.invoice-meta div {
-	display: inline-block;
-	margin: 0 12px;
-	white-space: nowrap;
+.uae-ei tr, .uae-ei .ei-technical {
+	page-break-inside: avoid;
 }
-
-.parties {
-	width: 100%;
-	border-collapse: collapse;
-	margin-bottom: 15px;
-}
-
-.parties td {
-	width: 50%;
-	vertical-align: top;
-	padding: 0 6px 0 0;
-}
-
-.party-block {
-	width: 100%;
-}
-
-.party-block p,
-.party-block h3,
-.party-block h4 {
-	margin: 2px 0;
-}
-
-.missing-mandatory-field {
-	color: #b00020;
-	font-weight: bold;
-	border: 1px solid #b00020;
-	padding: 2px 4px;
-}
-
-.items-table,
-.totals-table {
-	width: 100%;
-	border-collapse: collapse;
-	margin-bottom: 10px;
-}
-
-.items-table th,
-.items-table td {
-	border: 1px solid #ccc;
-	padding: 4px 6px;
+/* Frappe v15's Standard and Redesign styles force padding on all cells. */
+.uae-ei th, .uae-ei td {
+	padding: 0 !important;
 	text-align: left;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+	word-wrap: break-word;
 }
-
-.items-table td:nth-child(n + 3) {
+.uae-ei .ei-right, .uae-ei .ei-num {
 	text-align: right;
 }
-
-.items-table td:nth-child(3) {
+.uae-ei .ei-num {
 	white-space: nowrap;
 }
-
-/* Amounts stay left-to-right, otherwise the Arabic currency symbol moves a minus sign behind the number. */
-.items-table td:nth-child(n + 3),
-.totals-table td:not(:first-child) {
-	direction: ltr;
-	unicode-bidi: isolate;
+.uae-ei .ei-kicker {
+	color: #006f72;
+	text-transform: uppercase;
+	font-weight: 700;
+	font-size: 8.5pt;
+	letter-spacing: 1px;
 }
-
-.totals-table td {
-	padding: 3px 6px;
+.uae-ei .ei-heading td {
+	padding: 0 0 12px !important;
+	vertical-align: middle !important;
+	border-bottom: 3px solid #057c7d;
 }
-
-.totals-table td:not(:first-child) {
+.uae-ei .ei-heading td:first-child {
+	width: 58%;
+}
+.uae-ei h1 {
+	color: #122e49;
+	font-size: 22pt;
+	font-weight: 700;
+	line-height: 1.1;
+	text-transform: uppercase;
+	margin: 0;
+}
+.uae-ei .ei-number {
+	font-size: 13pt;
+	font-weight: 700;
+}
+.uae-ei .ei-dates td {
+	background: #eff5f7;
+	padding: 9px 12px !important;
+	font-weight: 700;
+}
+.uae-ei .ei-dates span {
+	display: block;
+	font-size: 9pt;
+	font-weight: 400;
+	color: #435f73;
+}
+.uae-ei .ei-pair > tbody > tr > td:first-child {
+	padding-right: 16px !important;
+}
+.uae-ei .ei-pair > tbody > tr > td + td {
+	padding-left: 16px !important;
+}
+.uae-ei .ei-parties td {
+	padding: 18px 0 !important;
+}
+.uae-ei .ei-name {
+	font-size: 12pt;
+	font-weight: 700;
+	margin: 3px 0;
+}
+.uae-ei .ei-address {
+	margin-bottom: 7px;
+}
+.uae-ei .ei-fact {
+	font-size: 9.5pt;
+	padding-top: 2px;
+}
+.uae-ei .ei-parties td:only-child .ei-fact span {
+	min-width: 0;
+	white-space: nowrap;
+}
+.uae-ei .ei-fact span {
+	display: inline-block;
+	min-width: 39%;
+	padding-right: 6px;
+	color: #4b6579;
+}
+.uae-ei .ei-items thead {
+	display: table-header-group;
+}
+.uae-ei .ei-items th {
+	word-wrap: normal;
+	font-weight: 700;
+	vertical-align: middle !important;
+	color: #fff;
+	background: #183c57;
+	font-size: 9pt;
+	padding: 8px 5px !important;
+}
+.uae-ei .ei-items td {
+	padding: 9px 5px !important;
+	border-bottom: 1px solid #c5d4df;
+}
+.uae-ei .ei-items tr:nth-child(even) {
+	background: #f6f9fa;
+}
+.uae-ei .ei-items .ei-description {
+	width: 29%;
+	word-break: break-word;
+}
+.uae-ei .ei-items .ei-index {
+	width: 4%;
+	text-align: center;
+}
+.uae-ei .ei-items small, .uae-ei .ei-description div {
+	display: block;
+	color: #4b6579;
+	font-size: 9pt;
+}
+.uae-ei .ei-summary {
+	margin: 20px 0;
+}
+.uae-ei .ei-breakdown {
+	font-size: 9.5pt;
+}
+.uae-ei .ei-breakdown td, .uae-ei .ei-breakdown th {
+	border-bottom: 1px solid #c5d4df;
+	padding: 7px 4px !important;
+}
+.uae-ei .ei-breakdown th {
+	font-size: 9pt;
+	color: #4b6579;
+}
+.uae-ei .ei-totals th {
+	padding: 0 7px 6px !important;
+	border-bottom: 1px solid #c5d4df;
+}
+.uae-ei .ei-totals td {
+	padding: 5px 7px !important;
+}
+.uae-ei .ei-gross td {
+	border-top: 1px solid #c5d4df;
+	font-weight: 700;
+}
+.uae-ei .ei-payable td {
+	background: #e1f3f1;
+	color: #005e60;
+	font-size: 12pt;
+	font-weight: 700;
+	padding: 9px 7px !important;
+	border-top: 2px solid #00797a;
+}
+.uae-ei .ei-payment {
+	margin-top: 20px;
+}
+.uae-ei .ei-note, .uae-ei .ei-warning {
+	margin: 6px 0;
+	font-size: 9.5pt;
+	word-wrap: break-word;
+}
+.uae-ei .ei-warning {
+	color: #942f23;
+	font-weight: 700;
+}
+.uae-ei .ei-technical {
+	border-top: 1px solid #a4bbca;
+	padding-top: 12px;
+	margin-top: 16px;
+}
+.uae-ei .ei-technical .ei-fact {
+	display: inline-block;
+	font-size: 8.5pt;
+	margin-right: 10px;
+	white-space: nowrap;
+	padding-top: 6px;
+}
+.uae-ei .ei-technical span {
+	min-width: 0;
+	font-weight: 700;
+}
+.uae-ei [lang="ar"] {
+	display: inline-block;
+	font-family: "Arial", "DejaVu Sans", sans-serif;
+	letter-spacing: normal;
+	font-weight: 400;
+}
+.uae-ei .ei-items th [lang="ar"] {
+	color: #fff;
+}
+.uae-ei .ei-summary:last-child {
+	margin-bottom: 0;
+}
+.uae-ei .ei-totals tr:not(.ei-payable) [lang="ar"] {
+	display: block;
+	font-size: 9pt;
+	color: #435f73;
+}
+.uae-ei .ei-note div[lang="ar"] {
+	display: block;
 	text-align: right;
 }
-
-.grand-total-row td {
-	font-weight: bold;
-	border-top: 1px solid #000;
+.uae-ei .ei-subtitle {
+	color: #006f72;
+	font-size: 12pt;
+	margin-top: 4px;
 }
-
-.currency-heading td {
-	font-weight: bold;
+.uae-ei .ei-kicker [lang="ar"], .uae-ei .ei-payable [lang="ar"] {
+	font-size: 10pt;
+	white-space: nowrap;
+	margin-left: 4px;
 }
-
-.qr-code {
-	text-align: right;
-	margin-top: 10px;
+.uae-ei .ei-words {
+	font-size: 9.5pt;
 }
-
-.qr-code img {
-	width: 90px;
-	height: 90px;
+.uae-ei .ei-words:not(:first-child) {
+	margin-top: 12px;
+}
+.uae-ei .ei-qr {
+	width: 27mm;
+	margin-top: 8px;
 }
