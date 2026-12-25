@@ -49,7 +49,13 @@ vm.runInNewContext(script, {
 });
 vm.runInNewContext(
   fs.readFileSync(require.resolve("../../public/js/customer.js"), "utf8"),
-  { frappe: { ui: { form } } }
+  {
+    frappe: {
+      ui: { form },
+      meta: { get_docfield: (doctype, fieldname) => ({ fieldname }) },
+    },
+    __: (label) => label,
+  }
 );
 
 test("switching a new Address to Oman drops Dubai and keeps State", () => {
@@ -167,4 +173,29 @@ test("opening the full form preserves entered and saved passport countries", () 
   const saved = { uae_passport_country: "Oman" };
   customerEvents.before_load({ doc: saved });
   assert.equal(saved.uae_passport_country, "Oman");
+});
+
+test("new Customers use the address button until the primary lookups are available after save", async () => {
+  const visible = {};
+  const buttons = new Map();
+  const frm = {
+    doc: { __islocal: 1, customer_type: "Company", uae_buyer_category: "B2B" },
+    is_new: () => Boolean(frm.doc.__islocal),
+    trigger: (event) => customerEvents[event](frm),
+    toggle_display: (name, show) => (visible[name] = show),
+    toggle_reqd() {},
+    add_custom_button: (label, action) => buttons.set(label, action),
+    remove_custom_button: (label) => buttons.delete(label),
+  };
+
+  await customerEvents.refresh(frm);
+  assert.equal(visible.customer_primary_address, false);
+  assert.equal(visible.customer_primary_contact, false);
+  assert.ok(buttons.has("Customer Primary Address"));
+
+  frm.doc.__islocal = 0;
+  await customerEvents.refresh(frm);
+  assert.equal(visible.customer_primary_address, true);
+  assert.equal(visible.customer_primary_contact, true);
+  assert.ok(!buttons.has("Customer Primary Address"));
 });

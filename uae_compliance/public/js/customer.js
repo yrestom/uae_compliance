@@ -4,6 +4,12 @@ frappe.ui.form.on("Customer", {
 		frappe.ui.form.CustomerQuickEntryForm.clear_passport_default(frm.doc);
 	},
 	refresh(frm) {
+		// ERPNext searches these links using the saved Customer name.
+		for (const fieldname of ["customer_primary_address", "customer_primary_contact"]) {
+			if (!frappe.meta.get_docfield("Customer", fieldname).hidden) {
+				frm.toggle_display(fieldname, !frm.is_new());
+			}
+		}
 		return frm.trigger("uae_buyer_requirements");
 	},
 	customer_type: (frm) => frm.trigger("uae_buyer_requirements"),
