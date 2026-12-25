@@ -99,15 +99,16 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 	get_variant_fields() {
 		const fields = super.get_variant_fields();
 		const buyer = UAECustomerQuickEntryForm;
+		const details = buyer.address_details();
 		const address_needed = (doc) =>
 			(buyer.business(doc) && !doc.customer_primary_address) ||
-			Boolean(doc.address_line1 || doc.city || doc.country_address);
+			Boolean(doc.address_line1 || doc.city || doc.country_address) ||
+			details.some(({ fieldname }) => doc[fieldname]);
 		for (const field of fields) {
 			if (["address_line1", "city", "country_address"].includes(field.fieldname)) {
 				field.mandatory_depends_on = address_needed;
 			}
 		}
-		const details = buyer.address_details();
 		for (const field of details) {
 			if (field.reqd) {
 				field.reqd = 0;
