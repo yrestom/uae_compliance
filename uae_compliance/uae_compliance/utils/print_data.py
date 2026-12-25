@@ -141,7 +141,7 @@ def get_issue_order(row) -> tuple:
 	return (getdate(row.posting_date), get_time(row.posting_time or "00:00:00"), get_datetime(row.creation))
 
 
-def get_credit_note_values(doc) -> dict:
+def get_credit_note_values(doc, *, tax_on_difference: float | None = None) -> dict:
 	"""Figures a tax credit note must show (ER Art 60(1)), in company currency (AED): the original
 	value, the corrected value, the difference and the tax on the difference. Several credit notes
 	against one invoice each start from the value left after the earlier ones.
@@ -163,5 +163,7 @@ def get_credit_note_values(doc) -> dict:
 		"original_value": before,
 		"difference": difference,
 		"corrected_value": before + difference,
-		"tax_on_difference": get_output_vat_amount(doc, base=True),
+		"tax_on_difference": (
+			tax_on_difference if tax_on_difference is not None else get_output_vat_amount(doc, base=True)
+		),
 	}
