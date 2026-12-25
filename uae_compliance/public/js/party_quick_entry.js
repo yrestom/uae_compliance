@@ -1,3 +1,4 @@
+/* global uae_compliance */
 class UAEAddressQuickEntryForm extends frappe.ui.form.AddressQuickEntryForm {
 	update_doc(values) {
 		const doc = super.update_doc(values);
@@ -39,54 +40,15 @@ frappe.ui.form.AddressQuickEntryForm = UAEAddressQuickEntryForm;
 frappe.ui.form.SupplierQuickEntryForm = UAEPartyQuickEntryForm;
 
 class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
-	static clear_passport_default(doc) {
-		// Frappe defaults Country links to the user's country, even for an overseas buyer.
-		if (doc.__islocal && doc.uae_legal_registration_type !== "Passport") {
-			doc.uae_passport_country = "";
-		}
-	}
-
-	static business(doc) {
-		return doc.customer_type === "Company" && ["B2B", "B2G"].includes(doc.uae_buyer_category);
-	}
-
-	static address_details() {
-		// ERPNext copies pincode. Keep Address email and phone separate from the primary Contact.
-		const details = [];
-		for (const name of ["pincode", "email_id", "phone"]) {
-			const { label, fieldtype, options, reqd } = frappe.meta.get_docfield("Address", name);
-			if (name !== "pincode" && !reqd) continue;
-			details.push({
-				fieldname: name === "pincode" ? name : `uae_compliance_address_${name}`,
-				label,
-				fieldtype,
-				options,
-				reqd,
-			});
-		}
-		return details;
-	}
-
-	static needs_legal_id(doc, country) {
-		return (
-			this.business(doc) &&
-			country === "United Arab Emirates" &&
-			(doc.uae_compliance_uae_vat_registered === "No" ||
-				doc.uae_compliance_peppol_registered === "Yes")
-		);
-	}
-
 	render_dialog() {
-		UAECustomerQuickEntryForm.clear_passport_default(this.doc);
+		const buyer = uae_compliance.customer;
+		buyer.clear_passport_default(this.doc);
 		super.render_dialog();
 		// Frappe reattaches Customer metadata during render. Keep these rules local to the dialog.
-		const buyer = UAECustomerQuickEntryForm;
 		const rules = {
-			uae_buyer_category: (doc) => doc.customer_type === "Company",
-			uae_trn: (doc) =>
-				buyer.business(doc) && doc.uae_compliance_uae_vat_registered === "Yes",
-			uae_tin: (doc) =>
-				buyer.business(doc) && doc.uae_compliance_peppol_registered === "Yes",
+			uae_buyer_category: (doc) => buyer.needs_category(doc),
+			uae_trn: (doc) => buyer.needs_trn(doc),
+			uae_tin: (doc) => buyer.needs_tin(doc),
 			uae_legal_registration_id: (doc) => buyer.needs_legal_id(doc, doc.country_address),
 		};
 		for (const [name, mandatory_depends_on] of Object.entries(rules)) {
@@ -98,7 +60,7 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 
 	get_variant_fields() {
 		const fields = super.get_variant_fields();
-		const buyer = UAECustomerQuickEntryForm;
+		const buyer = uae_compliance.customer;
 		const details = buyer.address_details();
 		const address_needed = (doc) =>
 			(buyer.business(doc) && !doc.customer_primary_address) ||
@@ -115,7 +77,11 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 				field.mandatory_depends_on = address_needed;
 			}
 		}
-		fields.splice(fields.findIndex((df) => df.fieldname === "pincode"), 1, ...details);
+		fields.splice(
+			fields.findIndex((df) => df.fieldname === "pincode"),
+			1,
+			...details
+		);
 
 		const buyer_field = (name) => ({ ...frappe.meta.get_docfield("Customer", name) });
 		const buyer_fields = [

@@ -4,6 +4,7 @@
 *.swp
 tags
 node_modules
+/uae_compliance/public/dist/
 __pycache__
 asp/
 fta/
