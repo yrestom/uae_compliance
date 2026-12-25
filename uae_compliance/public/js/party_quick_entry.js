@@ -51,6 +51,23 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 		return doc.customer_type === "Company" && ["B2B", "B2G"].includes(doc.uae_buyer_category);
 	}
 
+	static address_details() {
+		// ERPNext copies pincode. Keep Address email and phone separate from the primary Contact.
+		const details = [];
+		for (const name of ["pincode", "email_id", "phone"]) {
+			const { label, fieldtype, options, reqd } = frappe.meta.get_docfield("Address", name);
+			if (name !== "pincode" && !reqd) continue;
+			details.push({
+				fieldname: name === "pincode" ? name : `uae_compliance_address_${name}`,
+				label,
+				fieldtype,
+				options,
+				reqd,
+			});
+		}
+		return details;
+	}
+
 	static needs_legal_id(doc, country) {
 		return (
 			this.business(doc) &&
@@ -82,14 +99,23 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 
 	get_variant_fields() {
 		const fields = super.get_variant_fields();
-		const business = UAECustomerQuickEntryForm.business;
+		const buyer = UAECustomerQuickEntryForm;
+		const address_needed = (doc) =>
+			(buyer.business(doc) && !doc.customer_primary_address) ||
+			Boolean(doc.address_line1 || doc.city || doc.country);
 		for (const field of fields) {
 			if (["address_line1", "city", "country"].includes(field.fieldname)) {
-				field.mandatory_depends_on = (doc) =>
-					(business(doc) && !doc.customer_primary_address) ||
-					Boolean(doc.address_line1 || doc.city || doc.country);
+				field.mandatory_depends_on = address_needed;
 			}
 		}
+		const details = buyer.address_details();
+		for (const field of details) {
+			if (field.reqd) {
+				field.reqd = 0;
+				field.mandatory_depends_on = address_needed;
+			}
+		}
+		fields.splice(fields.findIndex((df) => df.fieldname === "pincode"), 1, ...details);
 
 		const buyer_field = (name) => ({ ...frappe.meta.get_docfield("Customer", name) });
 		const buyer_fields = [

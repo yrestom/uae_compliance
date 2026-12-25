@@ -25,7 +25,7 @@ const form = {
       }
     }
     get_variant_fields() {
-      return ["address_line1", "city", "country"].map((fieldname) => ({
+      return ["address_line1", "pincode", "city", "country"].map((fieldname) => ({
         fieldname,
       }));
     }
@@ -40,22 +40,24 @@ const script = fs.readFileSync(
   require.resolve("../../public/js/party_quick_entry.js"),
   "utf8"
 );
-vm.runInNewContext(script, {
+const requiredAddressFields = new Set();
+const context = {
   frappe: {
     ui: { form },
-    meta: { get_docfield: (doctype, fieldname) => ({ fieldname }) },
+    model: { with_doctype: async () => {} },
+    meta: {
+      get_docfield: (doctype, fieldname) => ({
+        fieldname,
+        reqd: doctype === "Address" && requiredAddressFields.has(fieldname),
+      }),
+    },
   },
   __: (label) => label,
-});
+};
+vm.runInNewContext(script, context);
 vm.runInNewContext(
   fs.readFileSync(require.resolve("../../public/js/customer.js"), "utf8"),
-  {
-    frappe: {
-      ui: { form },
-      meta: { get_docfield: (doctype, fieldname) => ({ fieldname }) },
-    },
-    __: (label) => label,
-  }
+  context
 );
 
 test("switching a new Address to Oman drops Dubai and keeps State", () => {
@@ -198,4 +200,70 @@ test("new Customers use the address button until the primary lookups are availab
   assert.equal(visible.customer_primary_address, true);
   assert.equal(visible.customer_primary_contact, true);
   assert.ok(!buttons.has("Customer Primary Address"));
+});
+
+test("Customer dialogs collect required Address data only when adding an address", async (t) => {
+  const entry = new form.CustomerQuickEntryForm();
+  entry.mandatory = [];
+  const quickFields = () =>
+    Object.fromEntries(entry.get_variant_fields().map((df) => [df.fieldname, df]));
+  const optional = quickFields();
+  assert.ok(!optional.pincode.reqd);
+  assert.ok(!optional.uae_compliance_address_email_id);
+  assert.ok(!optional.uae_compliance_address_phone);
+
+  t.after(() => requiredAddressFields.clear());
+  for (const name of ["pincode", "email_id", "phone"]) requiredAddressFields.add(name);
+  const fields = quickFields();
+  const doc = { customer_type: "Company", uae_buyer_category: "B2B" };
+  const details = {
+    pincode: "12345",
+    uae_compliance_address_email_id: "office@example.com",
+    uae_compliance_address_phone: "+97141234567",
+  };
+  for (const name of Object.keys(details)) {
+    const required = fields[name].mandatory_depends_on;
+    assert.ok(required(doc));
+    assert.ok(!required({ customer_type: "Individual" }));
+    assert.ok(required({ customer_type: "Individual", city: "Dubai" }));
+  }
+
+  Object.assign(doc, {
+    address_line1: "1 Test Street",
+    city: "Dubai",
+    country: "United Arab Emirates",
+    uae_emirate: "Dubai",
+    email_id: "contact@example.com",
+  });
+  let opened = 0;
+  context.frappe.ui.Dialog = class {
+    constructor(options) {
+      this.options = options;
+    }
+    show() {
+      opened++;
+      for (const name of Object.keys(details)) {
+        assert.ok(this.options.fields.find((df) => df.fieldname === name).reqd);
+      }
+      this.options.primary_action({ ...doc, ...details });
+    }
+    hide() {
+      this.options.onhide();
+    }
+  };
+  t.after(() => delete context.frappe.ui.Dialog);
+  const frm = {
+    doc,
+    is_new: () => true,
+    dirty() {},
+    trigger(name) {
+      if (name === "uae_enter_primary_address") return customerEvents[name](frm);
+    },
+  };
+  await customerEvents.validate(frm);
+  assert.equal(opened, 1);
+  for (const [name, value] of Object.entries(details)) assert.equal(doc[name], value);
+  assert.equal(doc.email_id, "contact@example.com");
+  await customerEvents.validate(frm);
+  assert.equal(opened, 1);
 });
