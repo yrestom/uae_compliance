@@ -44,7 +44,9 @@ const script = fs.readFileSync(
 );
 const requiredAddressFields = new Set();
 const context = {
+  uae_compliance: {},
   frappe: {
+    provide: () => context.uae_compliance,
     ui: { form },
     model: { with_doctype: async () => {} },
     meta: {
@@ -56,6 +58,10 @@ const context = {
   },
   __: (label) => label,
 };
+vm.runInNewContext(
+  fs.readFileSync(require.resolve("../../public/js/customer_rules.js"), "utf8"),
+  context
+);
 vm.runInNewContext(script, context);
 vm.runInNewContext(
   fs.readFileSync(require.resolve("../../public/js/customer.js"), "utf8"),
@@ -240,4 +246,45 @@ test("Customer dialogs collect required Address data only when adding an address
   assert.equal(doc.email_id, "contact@example.com");
   await customerEvents.validate(frm);
   assert.equal(opened, 1);
+});
+
+test("the full Customer form works without a Customer Quick Entry controller", async (t) => {
+  const original = form.CustomerQuickEntryForm;
+  delete form.CustomerQuickEntryForm;
+  t.after(() => {
+    form.CustomerQuickEntryForm = original;
+    delete context.frappe.validated;
+    delete context.frappe.ui.Dialog;
+  });
+  const required = {};
+  const frm = {
+    doc: {
+      __islocal: 1,
+      customer_type: "Company",
+      uae_buyer_category: "B2G",
+      uae_compliance_uae_vat_registered: "Yes",
+      uae_compliance_peppol_registered: "Yes",
+      country: "United Arab Emirates",
+    },
+    is_new: () => true,
+    toggle_reqd: (name, value) => (required[name] = value),
+    add_custom_button() {},
+    remove_custom_button() {},
+    trigger: (name) => customerEvents[name](frm),
+  };
+  customerEvents.before_load(frm);
+  await customerEvents.uae_buyer_requirements(frm);
+  assert.ok(required.uae_trn && required.uae_tin && required.uae_legal_registration_id);
+  context.frappe.ui.Dialog = class {
+    constructor(options) {
+      this.options = options;
+    }
+    show() {
+      assert.equal(this.options.title, "Customer Primary Address");
+      this.options.onhide();
+    }
+  };
+  context.frappe.validated = true;
+  await customerEvents.validate(frm);
+  assert.equal(context.frappe.validated, false);
 });
