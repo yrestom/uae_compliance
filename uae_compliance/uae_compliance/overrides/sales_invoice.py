@@ -1,12 +1,12 @@
 import frappe
 from frappe import _
-from frappe.utils import date_diff, flt, getdate
+from frappe.utils import cint, date_diff, flt, getdate
 
 from uae_compliance.uae_compliance.constants import TAX_INVOICE_ISSUE_DAYS
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_INVALID
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
 from uae_compliance.uae_compliance.einvoice.scope import get_setting_if_required
-from uae_compliance.uae_compliance.invoice_validation import invoice_issues
+from uae_compliance.uae_compliance.invoice_validation import invoice_issues, submission_issues
 from uae_compliance.uae_compliance.overrides.sales_schemes import (
 	validate_margin_scheme,
 	validate_tourist_refund,
@@ -31,6 +31,12 @@ from uae_compliance.uae_compliance.utils.tax_account import (
 from uae_compliance.uae_compliance.utils.trn import validate_trn
 
 
+def on_recurring(doc, method, reference_doc, auto_repeat_doc):
+	"""Auto Repeat may reuse the reference's explicit choice. Duplicate still starts blank."""
+	if not doc.get("uae_invoice_type") and is_uae_company(doc.company):
+		doc.uae_invoice_type = reference_doc.get("uae_invoice_type")
+
+
 def validate(doc, method=None):
 	if not is_uae_company(doc.get("company")):
 		clear_uae_fields(doc)
@@ -47,9 +53,16 @@ def validate(doc, method=None):
 	set_vat_category_defaults(doc)
 	set_export_flag(doc)
 	set_einvoice_exclusion(doc)
-	if setting := get_setting_if_required(doc):
-		if issues := invoice_issues(doc, setting):
-			frappe.throw(issues, exc=EInvoiceError, title=_("Complete the E-Invoice Details"))
+	setting = get_setting_if_required(doc)
+	issues = invoice_issues(doc, setting) if setting else ""
+	if doc.docstatus == 1:
+		# validate runs after ERPNext calculates taxes and before GL or e-invoice creation.
+		# VAT still applies to sales excluded from electronic submission.
+		warnings, _vat = submission_issues(doc, setting)
+		issues += warnings
+	if issues:
+		title = _("Complete the E-Invoice Details") if setting else _("VAT Validation Failed")
+		frappe.throw(issues, exc=EInvoiceError, title=title)
 
 	vat = validate_vat_category_tax_consistency(doc)
 	validate_no_mixed_vat_category_per_item_code(doc)
@@ -64,23 +77,37 @@ def validate(doc, method=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def preview(invoice: str) -> str:
-	"""Check the current draft without saving it, allocating a UUID or calling the provider."""
+def preview(invoice: str, details: int = 0) -> str | dict:
+	"""Check the current draft without saving it, allocating a UUID or calling the provider.
+
+	Older Desk clients expect only errors that block Save. Keep new Submit checks separate.
+	"""
 	doc = frappe.parse_json(invoice)
 	if not doc.customer or not doc.posting_date or not is_uae_company(doc.company):
-		return ""
+		return {} if cint(details) else ""
 
-	doc["items"] = [
-		frappe._dict(row) for row in doc.get("items") or [] if row.get("item_code") or row.get("item_name")
-	]
+	doc.doctype = "Sales Invoice"
+	rows = [frappe._dict(row) for row in doc.get("items") or []]
+	doc["items"] = [row for row in rows if row.item_code or row.item_name]
 	set_einvoice_exclusion(doc, preview=True)
 	setting = get_setting_if_required(doc)
-	if not setting:
-		return ""
-
 	set_item_vat_categories(doc)
 	doc.uae_is_export = is_export_candidate(doc)
-	return invoice_issues(doc, setting)
+	errors = invoice_issues(doc, setting) if setting else ""
+	if not cint(details):
+		return errors
+
+	doc["taxes"] = [frappe._dict(row) for row in doc.get("taxes") or []]
+	warnings, tax_warning = submission_issues(doc, setting)
+	return {
+		"errors": errors,
+		"warnings": warnings,
+		"tax_warning": tax_warning,
+		"applicable": bool(setting),
+		"allow_other_frequency": bool(setting and setting.provider == "Microvista"),
+		"export": doc.uae_is_export,
+		"categories": [row.uae_vat_category for row in rows],
+	}
 
 
 def get_dashboard_data(data):
@@ -144,6 +171,9 @@ def validate_billing_frequency_after_submit(doc) -> None:
 	before = doc.get_doc_before_save()
 	if not before or before.get("uae_billing_frequency") == doc.get("uae_billing_frequency"):
 		return
+
+	if doc.get("uae_billing_frequency") == "Others" and not (doc.get("uae_invoice_note") or "").strip():
+		frappe.throw(_("Frequency of Billing set to Others requires an Invoice Note on the draft."))
 
 	if before.get("uae_billing_frequency") or doc.get("uae_einvoice_status") not in EDITABLE_STATUSES:
 		frappe.throw(

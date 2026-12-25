@@ -105,14 +105,17 @@ class TestPrintedBuyerIdentity(EInvoiceTestCase):
 		enable_einvoicing(self.company)
 		registered_trn = "134567890123003"
 		with patch("frappe.enqueue"):
-			original = self.invoice(submit=True)
+			original = self.invoice(submit=True, uae_invoice_type="Tax Invoice")
 		self.set_off_network_buyer(uae_compliance_uae_vat_registered="No")
 		muscat = make_address("_Test Print Muscat", "Oman", customer=original.customer, state="Muscat")
-		export = self.invoice(customer_address=muscat.name, shipping_address_name=muscat.name)
+		export = self.invoice(
+			customer_address=muscat.name, shipping_address_name=muscat.name, uae_invoice_type="Tax Invoice"
+		)
 		self.assertNotIn(registered_trn, _print(export, "UAE Tax Invoice"))
 		with patch("frappe.enqueue"):
 			export.submit()
 			credit = make_return_doc("Sales Invoice", export.name)
+			credit.uae_invoice_type = "Tax Credit Note"
 			credit.uae_emirate = "Dubai"
 			credit.uae_credit_note_reason = "Returned"
 			credit.uae_credit_note_reason_code = "DL8.61.1.D"
@@ -533,6 +536,7 @@ class TestIssuedInvoicePrint(EInvoiceTestCase):
 		with patch("frappe.enqueue"):
 			doc = self.invoice(
 				[{"item_code": "_Test EInv Service", "rate": 14.29}],
+				uae_invoice_type="Tax Invoice",
 				po_no="A&B",
 				due_date=add_days(self.date, 7),
 				submit=True,

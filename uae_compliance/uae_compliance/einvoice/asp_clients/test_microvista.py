@@ -145,7 +145,9 @@ class TestMicrovista(EInvoiceTestCase):
 	def submit_for_microvista(self):
 		from uae_compliance.tests import disable_einvoicing, enable_einvoicing
 
-		invoice = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
+		invoice = self.invoice(
+			[{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}], uae_invoice_type="Tax Invoice"
+		)
 		previous = enable_einvoicing(
 			self.company,
 			provider="Microvista",
@@ -219,6 +221,18 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(sent["invoicingPeriodEndDate"], "2026-09-30")
 		self.assertEqual(sent["frequencyOfBilling"], "MTH")
 		self.assertEqual(sent["principleID"], "100987654300003")
+		items = post.call_args.kwargs["json"]["items"]
+		self.assertTrue(items)
+		for item in items:
+			self.assertEqual(item["invoiceLinePeriodStartDate"], "2026-09-01")
+			self.assertEqual(item["invoiceLinePeriodEndDate"], "2026-09-30")
+
+	def test_no_line_period_without_an_invoice_period(self):
+		items = to_payload(self.document().model)["items"]
+		self.assertTrue(items)
+		for item in items:
+			self.assertNotIn("invoiceLinePeriodStartDate", item)
+			self.assertNotIn("invoiceLinePeriodEndDate", item)
 
 	def test_a_duplicate_number_is_recovered(self):
 		document = self.document()

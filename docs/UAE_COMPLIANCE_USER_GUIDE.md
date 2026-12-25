@@ -6,14 +6,31 @@ The app works for companies whose country is United Arab Emirates. Its invoice c
 
 ## 1. Set up once
 
-1. **UAE Compliance Settings:** add a row for your company with the Output VAT account, the Input VAT account (and Excise Tax account if you pay excise) and your filing frequency (Quarterly Stagger 1, 2 or 3, or Monthly).
+1. Open **UAE Compliance Settings**. Under **VAT Accounts**, add your company, select the **Output VAT Account**, **Input VAT Account** and **Filing Frequency**, then save. Include the **Excise Tax Account** if you pay excise.
 2. **Company:** enter the **TRN** (15 digits, starting with 1 and ending with 03), the **TIN (Peppol)** (10 digits), the Arabic name if you print Arabic invoices, and the **Legal Registration** type and ID. Add the company address with its **Emirate**.
-3. **Item Tax Templates:** give each template a **VAT Category** (Standard Rated, Zero Rated, Exempt or Out of Scope). Use **Fetch VAT Accounts** on a template to add the company's VAT accounts to it. Zero rated and exempt templates should carry 0% VAT. Exempt items also need a **VAT Exemption Reason**, chosen from the **UAE Exemption Reason** list that finance maintains. A Sales Taxes and Charges Template that charges 0% VAT cannot be combined with an item whose Item Tax Template raises the rate.
-4. **Items:** set a default **VAT Category**. Goods and services need an **HSN/SAC Code** for e-invoices (UAE Compliance section of the Tax tab): the HS code for goods, the service accounting code for services.
+3. Review the [sales tax templates](#choose-a-sales-item-tax-template). Confirm the **VAT Category** and output account on any existing templates you use.
+4. On **Item**, enter the **HSN/SAC Code** for e-invoicing under **Tax** → **UAE Compliance**. Use the HS code for goods and the service accounting code for services.
 5. **Customers and suppliers.** Record verified UAE registrations. Mark customers in a **Designated Zone** on their address. Every UAE address needs an **Emirate**. In Address Quick Entry select it separately from **State/Province**. In Customer or Supplier Quick Entry select **United Arab Emirates** under **Primary Address Details**, then choose the **Emirate**. Your selection overrides the address default. Changing a new address to another country clears **Emirate** on save and keeps **State/Province**.
 6. **Units of measure.** Set the **UN/ECE Code** on each UOM used for e-invoicing.
 
 Data from ERPNext's own UAE VAT setup (item flags, VAT accounts, TRNs) is migrated when the app is installed or updated. Check **Error Log** for cases it could not decide.
+
+### Choose a sales Item Tax Template
+
+For ordinary sales, you can use a 5% **Sales Taxes and Charges Template** on the invoice. Use an **Item Tax Template** for a different treatment on a particular line. Select it on the invoice item, or set it in **Taxes** on the **Item** or **Item Group** for repeated use. Creating the templates leaves existing item and group defaults unchanged. Check the effect of shared item defaults on purchases before changing them.
+
+After you save a UAE company's **Output VAT Account**, look for these options in **Item Tax Template**. ERPNext adds the company abbreviation. An existing equivalent can have a different name.
+
+| Template | VAT Category | Output VAT rate | Not Applicable |
+|---|---|---:|---|
+| UAE Standard Rated | Standard Rated | 5% | No |
+| UAE Zero Rated | Zero Rated | 0% | Yes |
+| UAE Exempt | Exempt | 0% | Yes |
+| UAE Out of Scope | Out of Scope | 0% | Yes |
+
+For **Exempt**, select the correct **VAT Exemption Reason** on the template or the item. The template takes priority. Finance maintains the codes and descriptions in **UAE Exemption Reason**. The app leaves the reason blank on a new template so you can choose the one that applies.
+
+If you maintain your own templates, **Fetch VAT Accounts** adds missing VAT accounts. Check the rate and **Not Applicable** for each account. The supplied sales templates cover the output account only.
 
 ### Set up a company customer
 
@@ -52,15 +69,52 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
 
 ## 2. Sales
 
-- **Standard rated sales** need a **VAT Emirate** on the invoice: Box 1 of the return is reported by emirate. It defaults from the company's address.
-- **Zero Rated**, **Exempt** and **Out of Scope** rows must carry no VAT. See [VAT on mixed sales and purchases](#vat-on-mixed-sales-and-purchases). A Standard Rated row with an explicit 0% rate cannot be sent as an e-invoice.
+### Create a sales invoice
+
+1. Select the **Company** and **Customer** on **Details**. In **UAE Invoice Details** after the customer fields, check **Supply Date** and correct it if needed.
+2. For a sale [in scope for e-invoicing](#6-e-invoicing), choose **Invoice Type** using the table below. The app keeps your choice when you edit the items or taxes. If **Is Return (Credit Note)** is checked, choose a credit note type.
+3. Leave **Transaction Type** empty for an ordinary sale. Select all applicable [special transactions](#special-transactions) together. Complete any extra fields that appear on **Details**.
+4. Enter the items and review **VAT Category** in **Items**. To correct this read-only value, open the row and select the appropriate **Item Tax Template**. Check **VAT Exemption Reason** on exempt rows.
+5. In **Taxes and Charges**, check the output account, rate, amount and total. Standard rated sales need **VAT Emirate** for Box 1. It defaults from the company address and you can edit it on the Sales Invoice. For a reverse charge sale, use **Reverse Charge Supply** near the taxes.
+6. Choose **Save** and correct any warnings before **Submit**. Open **UAE Compliance** for **E-Invoice Exclusion**, **Tourist Refund** and [submission status](#follow-a-submitted-invoice).
+
+| VAT treatment of the lines on this document | Invoice Type for a sale | Invoice Type for a return |
+|---|---|---|
+| At least one Standard Rated (S), Zero Rated (Z), reverse charge (AE) or margin scheme (N) line, subject to the scheme rules | Tax Invoice (380) | Tax Credit Note (381) |
+| Only Exempt (E), Out of Scope (O) or a mix of these two | Commercial Invoice (480) | Commercial Credit Note (81) |
+
+Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove incompatible selections yourself.
+
+**Duplicate** starts with a blank **Invoice Type**. **Auto Repeat** reuses an explicit choice from the reference invoice. If it has none, [review each draft](UAE_COMPLIANCE_CONFIGURATION.md#e-invoicing) before submitting.
+
+### Correct a VAT warning
+
+Follow the warning near the tax table to review **Taxes and Charges** or the affected item. You can save a draft while you choose **Invoice Type** or restore missing output VAT. Existing checks still apply on **Save**, including the [rules for mixed sales](#vat-on-mixed-sales-and-purchases). **Submit** blocks an incorrect or missing type for an in-scope document. It also blocks unresolved VAT errors before posting or sending, even for excluded sales or invoices set for manual sending.
+
+| Example for a registered seller | What to check |
+|---|---|
+| AED 500 before VAT, standard rated | Apply 5% on the output account. VAT is AED 25 and the total is AED 525. A correct manual output VAT row also works. |
+| The VAT row was deleted, or only freight remains | Reapply the correct sales tax template or restore the VAT row. If you remove both the row and template without another valid treatment, **Submit** still fails. Missing VAT never makes the item Zero Rated. |
+| AED 500 genuinely zero rated under a 5% sales template | Select **UAE Zero Rated** or an equivalent on the item. VAT is AED 0 and the total is AED 500. Keep **Tax Invoice**. |
+| AED 500 standard rated, AED 300 zero rated, AED 200 exempt and AED 100 out of scope | Choose **Tax Invoice**. Only the first line carries AED 25 VAT. The total is AED 1,125. Check the allocation even if the total looks correct. |
+
+For standard sales, check the net amount after discounts and after separating included VAT. For example, AED 525 including 5% VAT contains AED 25 VAT. A full discount or currency rounding can produce zero VAT without changing the category. For **Actual**, check the amount and its distribution. An explicit 0% sales VAT rate cannot be raised by a 5% item template. Choose the correct sales template first.
+
+If the total differs from the e-invoice, check **Round Row Wise Tax** in **Accounts Settings** with your accountant. The e-invoice calculates VAT on the combined taxable amount for each category. Rounding each row separately can make the totals differ by more than two fils, which blocks electronic invoice submission before posting.
+
+An opening balance entered through **Opening Invoice Creation Tool** carries the outstanding debt against a temporary account and needs no second VAT charge. Selecting **Is Opening** on an ordinary sale does not remove its VAT checks. For a sale between VAT group members that requires an e-invoice, confirm the appropriate item tax treatment even when no VAT is due.
+
+### Special transactions
+
 - **Exports.** For e-invoices, the app sets **Export** from the delivery country. Changing the delivery address does not change the VAT rate automatically. Check the VAT category of each row.
 - **Designated zones** are never zero rated automatically. Whether a supply is zero rated depends on the goods and the customs conditions, so you choose the category.
 - **Simplified tax invoices** (under AED 10,000, customer details optional) are flagged **Simplified Tax Invoice** automatically: only for customers without a TRN, up to the threshold in UAE Compliance Settings, and never for companies that send e-invoices.
-- **Free trade zone, deemed and e-commerce supplies.** Tick **Supply Involving Free Trade Zone** and enter the **Free Zone Beneficiary ID**, or select **Deemed Supply** (a supply without consideration) or **Supply through E-commerce** as applicable. The app includes delivery details for exports and e-commerce.
-- **Deemed Supply** uses the reporting address `0235:9900000097` for the FTA only. The e-invoice omits the due date and payment details. Keep the customer's actual TIN on **Customer** if available. Tronstride chooses the reporting address from **Deemed Supply** and receives the customer's TIN only when available. Share any copy the recipient needs outside the network.
-- **Summary invoices, continuous supplies and agent billing:** tick **Summary Invoice** (one invoice for the supplies of a period: enter the **Invoice Period Start** and **Invoice Period End** and the **Frequency of Billing**, and it needs a taxable row), **Continuous Supply** (enter both dates or leave both blank) or **Disclosed Agent Billing** (you bill for a principal: enter the **Principal TRN**, which must differ from your own).
-  - For **Continuous Supply** sent through Microvista, leave **Invoice Period Start**, **Invoice Period End** and **Frequency of Billing** all blank or complete all three. For example, select **Monthly** and enter the first and last dates of the billing month.
+- In **Transaction Type**, select **Supply Involving Free Trade Zone** and enter **Free Zone Beneficiary ID** for a free zone supply. Select **Supply through E-commerce** for online sales. Check the delivery address for e-commerce and exports. A free zone selection alone does not set a zero rate.
+- Select **Deemed Supply** in **Transaction Type** for a supply without consideration. It uses the reporting address `0235:9900000097` for the FTA only. The e-invoice omits the due date and payment details. Keep the customer's actual TIN on **Customer** if available. Tronstride chooses the reporting address from **Deemed Supply** and receives the customer's TIN only when available. Share any copy the recipient needs outside the network.
+- For **Disclosed Agent Billing**, select this option in **Transaction Type** and enter the **Principal TRN**. It must differ from your own.
+- Select **Summary Invoice** in **Transaction Type** to bill for a period. Include a taxable row and complete **Invoice Period Start**, **Invoice Period End** and **Frequency of Billing**.
+- For **Continuous Supply**, select it in **Transaction Type** and enter both period dates or leave both blank.
+  - For **Continuous Supply** sent through Microvista, leave **Invoice Period Start**, **Invoice Period End** and **Frequency of Billing** all blank or complete all three. For example, select **Monthly** and enter the first and last dates of the billing month. For Microvista, the invoice period also applies to each line. If you select **Others**, explain the schedule in **Invoice Note** in up to 300 characters. Internal remarks stay private.
   - If Microvista rejected a previous invoice for an incomplete period, follow the [rejection procedure](#follow-a-submitted-invoice). Complete the dates and frequency on the amendment before saving it. The amendment uses a new invoice number.
 - **Reverse charge supplies:** when you supply crude or refined oil, natural gas, pure hydrocarbons, electronic devices, or precious metals and stones to a registered recipient who accounts for the VAT, tick **Reverse Charge Supply**, choose the **Reverse Charge Type** and tick **Recipient Declarations Held** (before the supply you must hold the recipient's written declarations of intended use and of registration, and have verified their registration). The invoice charges no VAT, prints the reverse charge statement, and is left out of every box of your VAT 201, because the supplier does not report the tax. The FTA's texts do not say where the *value* of such a sale belongs, so confirm this treatment with the FTA or your tax adviser. Every row must be Standard Rated; it cannot be an export, a margin scheme supply or a zero rated supply, and the customer needs a TRN. For an e-invoice each item needs a barcode of 8, 12, 13 or 14 digits (its GTIN). Metal scrap can be sold this way but cannot be sent as an e-invoice, as the specification has no type of goods for it.
 - **Advance payments:** allocate the advance on the Sales Invoice before submission. For AED 7,500 plus AED 375 VAT, the invoice total stays AED 7,875. With AED 300 allocated, the e-invoice XML shows AED 300 prepaid and AED 7,575 due. The app includes both amounts in the invoice currency in requests to Microvista, Tronstride and ClearTax. A retry keeps the original amounts in the XML and the request, even after a later payment.
@@ -68,8 +122,8 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
   - We have not confirmed whether **ClearTax UAE** accepts the prepaid amount field. Before going live, check the prepaid amount and the amount due on a delivered sandbox invoice.
 - **Foreign currency:** the invoice shows the VAT in AED as well.
 - **Tourist refunds** are entered as **Tax Refund provided to Tourists** (minimum purchase total of AED 250, refund up to AED 35,000) and appear in Box 2. Enter the tourist's **Tourist Passport No** and **Tourist Departure Date** with it: the departure must be within 90 days of the supply, and the refunds given to one passport within 24 hours of each other, across invoices, cannot total more than AED 35,000.
-- **Profit margin scheme:** tick **Profit Margin Scheme** and enter the **Margin Scheme Purchase Price**; VAT is charged on the margin only. Since 1 October 2026 the purchase price includes costs and fees only where the input VAT on them is not recoverable (Cabinet Decision 149/2026); the app takes the figure as you enter it, so apply this when you enter it. On an e-invoice every line shows the price (the amount plus the VAT on its margin) with no VAT stated, as the specification requires; every row must be standard rated.
-- **Bundles (composite supplies):** since 1 October 2026 a supply of interconnected components that cannot be separated, such as a software licence with support and hosting, is one composite supply taxed by its principal component (Cabinet Decision 149/2026). Sell it as a **Product Bundle**: the invoice then has one row, for the bundle item, and that item carries the one VAT category. Give the bundle item the **VAT Category**, **Item Tax Template** and VAT rate of the principal component (all three must agree, or the invoice is refused), and name the principal component in the bundle's **Principal Component** field: you are warned if the bundle item's category differs from it. The components keep their own categories for when they are sold separately. The app cannot tell whether components really are inseparable: that is your judgement.
+- Select **Profit Margin Scheme** in **Transaction Type** and enter **Margin Scheme Purchase Price** on each item. VAT is charged on the margin only. Since 1 October 2026 the purchase price includes costs and fees only where the input VAT on them is not recoverable (Cabinet Decision 149/2026); the app takes the figure as you enter it, so apply this when you enter it. On an e-invoice every line shows the price (the amount plus the VAT on its margin) with no VAT stated, as the specification requires; every row must be standard rated.
+- **Bundles (composite supplies):** since 1 October 2026 a supply of interconnected components that cannot be separated, such as a software licence with support and hosting, is one composite supply taxed by its principal component (Cabinet Decision 149/2026). Sell it as a **Product Bundle**: the invoice then has one row, for the bundle item, and that item carries the one VAT category. On the bundle item, choose an **Item Tax Template** matching the principal component’s category and VAT rate. Enter the component in **Principal Component** on the bundle. The app warns if the categories differ. The components keep their own categories for when they are sold separately. The app cannot tell whether components really are inseparable: that is your judgement.
 - **Medical products:** a supply of medical products specified by a Cabinet decision, and the goods that are necessary for supplying zero rated healthcare services, are zero rated. Give such items the **Zero Rated** VAT Category with a template at 0%; the app does not check which products qualify.
 
 ### Print an invoice or credit note
@@ -83,7 +137,7 @@ On a full tax invoice, each line shows net, VAT and gross amounts. **Total Payab
 When a linked e-invoice log contains the prepared invoice, the print uses its amounts and identifiers. Otherwise it uses the Sales Invoice and available party information. Printing does not send the invoice or confirm acceptance by the provider.
 
 ### Credit notes
-Open the original submitted **Sales Invoice** and choose **Create** → **Return / Credit Note**. ERPNext fills **Return Against** so the e-invoice can include the original issue date. Enter **Reason for Credit Note**. For an e-invoice, also choose a **Credit Note Reason Code**. Only a volume discount (`VD`) can omit the original invoice reference. A tax credit note should be issued within 14 days of the event that changes the supply; track this deadline yourself, as the app does not warn about late credit notes. Credit notes reduce the amount and VAT of the period they are issued in, in the same box as the original.
+Open the original submitted **Sales Invoice** and choose **Create** → **Return / Credit Note**. ERPNext fills **Return Against** so the e-invoice can include the original issue date. Under **Details**, enter **Reason for Credit Note**. For an e-invoice, choose **Tax Credit Note** or **Commercial Credit Note** in **Invoice Type** and select **Credit Note Reason Code**. Check the lines being credited. For an ordinary partial return of AED 100 net at 5%, reverse AED 5 VAT. Returning only an exempt line reverses no VAT. For a margin scheme return, reverse the VAT on the credited share of the original margin. If an item occurs more than once, create the return from the original invoice to keep the correct line links. Only a volume discount (`VD`) can omit the original invoice reference. A tax credit note should be issued within 14 days of the event that changes the supply; track this deadline yourself, as the app does not warn about late credit notes. Credit notes reduce the amount and VAT of the period they are issued in, in the same box as the original.
 
 ## 3. Purchases
 
@@ -118,11 +172,11 @@ The app checks invoices for enabled UAE sellers from **E-Invoice From** in **UAE
 
 1. Select the **Customer** and check **Company Address Name**, **Customer Address** and **Shipping Address Name**. Billing and shipping can use the same record. Each address needs **Address Line 1**, **City/Town**, **Country** and either **Emirate** in the UAE or **State/Province** abroad.
 2. If details are missing after defaults load, the app shows **Complete the E-Invoice Details**. Selecting another customer or address updates the warning. Follow a record link to correct the customer, address or item in a new tab. Save the correction and return to the draft. Select **Sales Invoice** or a row number in the message to work directly on the draft.
-3. Choose **Save**. Missing details block the draft, including imports and automatically created invoices. Correct the listed issues and save again. The app rechecks on **Submit** before sending.
+3. Choose **Save**. Missing required master data and addresses block the draft, including imports and automatically created invoices. Correct the listed issues and save again. Review [Invoice Type and VAT](#create-a-sales-invoice) before **Submit**. The server applies the same checks to imports, API calls and automated invoices.
 
 **Example.** You export goods from the UAE to Muscat for an Omani buyer who has no Peppol registration. The app uses `9900000099`. Change delivery to Dubai and the sale becomes domestic. For Microvista, every in-scope non-export invoice or credit note requires the buyer’s active UAE **TRN**, even when the buyer has a **TIN (Peppol)** or a trade licence. If the buyer is registered, confirm **UAE VAT Registered** and enter the verified **TRN** on **Customer**. If the buyer is unregistered, leave the TRN blank and contact Microvista before proceeding.
 
-**Commercial documents.** The app currently uses type 480 for an invoice containing only **Exempt** or **Out of Scope** lines and type 81 for its credit note. For Microvista the app requires **Legal Registration ID** even for overseas buyers. These documents cannot use **Summary Invoice**, **Profit Margin Scheme** or **Deemed Supply**. Confirm the treatment of wholly exempt invoices with your adviser and provider before issuing them.
+**Commercial documents.** Choose **Commercial Invoice** (480) for an invoice containing only **Exempt** or **Out of Scope** lines and **Commercial Credit Note** (81) when crediting only those lines. For Microvista the app requires **Legal Registration ID** even for overseas buyers. These documents cannot use **Summary Invoice**, **Profit Margin Scheme** or **Deemed Supply**. Confirm the treatment of wholly exempt invoices with your adviser and provider before issuing them.
 
 **Domestic Microvista invoice (480) for a buyer outside Peppol.** If the invoice uses reporting address `9900000098`, the app also requires the buyer’s verified **TIN (Peppol)** before you can save the invoice. Follow the **Customer** link in the warning, open **Tax** → **UAE Compliance** and enter the TIN. Keep **Peppol Registered** set to **No**. Save the customer and return to the invoice. The reporting address stays the same. This extra check does not apply to credit notes (81) or exports.
 
