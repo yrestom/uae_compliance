@@ -11,7 +11,7 @@ from uae_compliance.uae_compliance.utils.company import UAE
 class PrimaryAddressMixin:
 	def create_primary_address(self):
 		# ERPNext's make_address copies only standard fields from Customer and Supplier.
-		with temporary_flag("uae_primary_address_emirate", self.get("uae_emirate")):
+		with temporary_flag("uae_primary_address_party", self):
 			super().create_primary_address()
 		if self.doctype == "Customer" and is_business_buyer(self) and not self.customer_primary_address:
 			frappe.throw(_("Set Customer Primary Address for a B2B or B2G customer."))
@@ -25,15 +25,26 @@ class UAESupplier(PrimaryAddressMixin, Supplier):
 	pass
 
 
-def set_primary_address_emirate(doc, method=None):
-	if "uae_primary_address_emirate" not in frappe.flags:
+def set_primary_address_fields(doc, method=None):
+	party = frappe.flags.get("uae_primary_address_party")
+	if not party:
 		return
 
 	# Frappe has already applied Address defaults before this hook.
 	if doc.country != UAE:
 		doc.uae_emirate = ""
-	elif frappe.flags.uae_primary_address_emirate:
-		doc.uae_emirate = frappe.flags.uae_primary_address_emirate
+	elif party.get("uae_emirate"):
+		doc.uae_emirate = party.uae_emirate
+
+	if party.doctype == "Customer":
+		for name in ("email_id", "phone"):
+			if value := party.get(f"uae_compliance_address_{name}"):
+				doc.set(name, value)
+
+		# The hidden ERPNext field can still be mandatory on customized sites.
+		legacy = doc.meta.get_field("emirate")
+		if legacy and legacy.reqd and doc.get("uae_emirate"):
+			doc.emirate = doc.uae_emirate
 
 
 def validate(doc, method=None):

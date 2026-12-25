@@ -63,6 +63,38 @@ class TestAddressQuickEntry(FrappeTestCase):
 				self.assertEqual(address.state, "Dubai Province")
 				self.assertTrue(address.has_link(doctype, party.name))
 
+	def test_customer_passes_required_address_fields_separately_from_contact(self):
+		meta = frappe.get_meta("Address")
+		for name in ("emirate", "pincode", "email_id", "phone"):
+			self.enterContext(patch.object(meta.get_field(name), "reqd", 1))
+
+		party, primary = self.save_party(
+			"Customer",
+			customer_type="Company",
+			uae_buyer_category="B2B",
+			uae_compliance_uae_vat_registered="Yes",
+			uae_trn="100123456789003",
+			uae_compliance_peppol_registered="No",
+			uae_compliance_einvoicing_status="Required from date",
+			uae_compliance_mandatory_from="2027-01-01",
+			email_id="contact@example.com",
+			address_line1="1 Test Street",
+			city="Dubai",
+			country=UAE,
+			uae_emirate="Dubai",
+			pincode="12345",
+			uae_compliance_address_email_id="office@example.com",
+			uae_compliance_address_phone="+97141234567",
+		)
+		address = frappe.get_doc("Address", primary)
+		self.assertTrue(address.has_link("Customer", party.name))
+		self.assertEqual(address.uae_emirate, "Dubai")
+		self.assertEqual(address.emirate, "Dubai")
+		self.assertEqual(address.pincode, "12345")
+		self.assertEqual(address.email_id, "office@example.com")
+		self.assertEqual(address.phone, "+97141234567")
+		self.assertEqual(party.email_id, "contact@example.com")
+
 	def test_uae_address_keeps_its_default_without_a_selection(self):
 		self.set_address_default()
 		_, primary = self.save_party("Customer", address_line1="1 Test Street", city="Abu Dhabi", country=UAE)
