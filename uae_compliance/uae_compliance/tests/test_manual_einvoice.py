@@ -87,6 +87,7 @@ class TestManualEInvoice(PipelineTestCase):
 		omega = OmegaOneASP(ProviderConfig(company=self.company, environment="Sandbox"))
 		self.assertTrue(omega._awaits_sending(original.name))
 		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_invoice_type = "Tax Credit Note"
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
 		credit.uae_credit_note_reason_code = "DL8.61.1.D"

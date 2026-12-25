@@ -225,8 +225,8 @@ class TestMicrovistaBuyerRetry(EInvoiceTestCase):
 		self.addCleanup(frappe.db.rollback, save_point="buyer_retry")
 		self.set_off_network_buyer()
 
-	def submit_to_queue(self, rows=None):
-		doc = self.invoice(rows=rows)
+	def submit_to_queue(self, rows=None, invoice_type="Tax Invoice"):
+		doc = self.invoice(rows=rows, uae_invoice_type=invoice_type)
 		enable_einvoicing(
 			self.company,
 			provider="Microvista",
@@ -254,7 +254,10 @@ class TestMicrovistaBuyerRetry(EInvoiceTestCase):
 
 	def test_manual_rebuild_rechecks_off_network_tin(self):
 		self.set_off_network_buyer(uae_tin="1987654321")
-		doc, log = self.submit_to_queue(rows=[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}])
+		doc, log = self.submit_to_queue(
+			rows=[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}],
+			invoice_type="Commercial Invoice",
+		)
 		self.set_off_network_buyer()
 		with patch.object(pipeline, "submit_log") as send:
 			with self.assertRaisesRegex(EInvoiceError, "TIN .*480"):
@@ -263,7 +266,10 @@ class TestMicrovistaBuyerRetry(EInvoiceTestCase):
 
 	def test_manual_rebuild_rechecks_commercial_legal_id(self):
 		self.set_off_network_buyer(uae_tin="1987654321")
-		doc, log = self.submit_to_queue(rows=[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}])
+		doc, log = self.submit_to_queue(
+			rows=[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}],
+			invoice_type="Commercial Invoice",
+		)
 		frappe.db.set_value("Customer", doc.customer, "uae_legal_registration_id", "")
 		with patch.object(pipeline, "submit_log") as send:
 			with self.assertRaisesRegex(EInvoiceError, "Legal Registration ID"):

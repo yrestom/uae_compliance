@@ -319,7 +319,7 @@ class TestWhatTheInvoiceMustCarry(EInvoiceTestCase):
 			]
 		)
 
-		with self.assertRaises(EInvoiceNotSupportedError) as ctx:
+		with self.assertRaises(EInvoiceError) as ctx:
 			build_xml(doc)
 		self.assertIn("differs from its item rows", str(ctx.exception))
 
@@ -443,7 +443,7 @@ class TestForeignCurrency(EInvoiceTestCase):
 				)
 				doc.reload()
 				self.assertEqual(get_tax_invoice_data(doc)["lines"][0]["vat_amount"], 4)
-				with self.assertRaisesRegex(EInvoiceNotSupportedError, "differs from its item rows"):
+				with self.assertRaisesRegex(EInvoiceError, "differs from its item rows"):
 					build_xml(doc)
 				doc.taxes[0].tax_amount = 5
 				doc.save()

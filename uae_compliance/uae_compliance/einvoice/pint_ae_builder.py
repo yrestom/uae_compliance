@@ -1,10 +1,8 @@
 """Builds the PINT AE (Peppol UAE) UBL 2.1 XML of a Sales Invoice.
 
 Follows the samples and Schematron rules of the PINT AE specification (see docs/UAE_VERIFICATION.md,
-section 4). The supported scope is the standard tax invoice (380) and tax credit note (381) for
-standard rated, zero rated and exempt supplies, including exports and the margin scheme flags, in AED
-or in a foreign currency with the AED figures. Reverse charge supplies, out of scope supplies,
-summary, continuous, agent billing and deemed supplies are refused with a clear message.
+section 4). A Sales Invoice records the user's choice of tax (380/381) or commercial (480/81)
+document. Earlier invoices without a stored choice keep their original line-based classification.
 """
 
 import uuid
@@ -18,7 +16,6 @@ from uae_compliance.uae_compliance.constants import STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.constants.pint_ae import (
 	BILLING_FREQUENCIES,
 	CATEGORY_CODES,
-	CREDIT_NOTE_TYPE_CODE,
 	CUSTOMIZATION_ID,
 	EMIRATE_SUBDIVISIONS,
 	ENDPOINT_SCHEME,
@@ -32,7 +29,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	FLAG_SUMMARY,
 	GTIN_LENGTHS,
 	GTIN_SCHEME,
-	INVOICE_TYPE_CODE,
+	INVOICE_TYPE_CODES,
 	ITEM_TYPE_CODES,
 	LEGAL_REGISTRATION_TYPES,
 	MARGIN_SCHEME_CODE,
@@ -46,7 +43,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	UTC_OFFSET,
 )
 from uae_compliance.uae_compliance.einvoice.buyer import buyer_endpoint, buyer_trn, valid_uae_tin
-from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceNotSupportedError
+from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError, EInvoiceNotSupportedError
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.overrides.transaction import get_default_exemption_reason
 from uae_compliance.uae_compliance.utils.margin import (
@@ -108,6 +105,14 @@ def _decimal(value, places: int) -> str:
 
 def _price(value) -> str:
 	return _decimal(value, 6)
+
+
+def invoice_type_for(*, is_return: bool, commercial: bool) -> str:
+	"""The type permitted by the document direction and the VAT treatment of its lines."""
+	if is_return:
+		return "Commercial Credit Note" if commercial else "Tax Credit Note"
+
+	return "Commercial Invoice" if commercial else "Tax Invoice"
 
 
 class PintAEBuilder:
@@ -321,8 +326,10 @@ class PintAEBuilder:
 		(freight and other charges, a discount outside the rows, VAT that differs from the rows)
 		would silently change the amount billed, so such an invoice is refused instead."""
 		grand_total = flt(flt(self.doc.get("grand_total")) * self.sign, 2)
-		if abs(self.inclusive_total - grand_total) > 0.02:
-			raise EInvoiceNotSupportedError(
+		# An inconsistent amount is a correctable posting error. Let it block Submit
+		# instead of treating it as an unsupported transaction after posting.
+		if abs(flt(self.inclusive_total - grand_total, 2)) > 0.02:
+			raise EInvoiceError(
 				_(
 					"The invoice total {0} differs from its item rows and VAT ({1}). Charges, discounts or VAT outside the rows cannot be sent as an e-invoice yet."
 				).format(grand_total, self.inclusive_total)
@@ -360,6 +367,7 @@ class PintAEBuilder:
 			else PAYMENT_MEANS_CODE,
 			"beneficiary_id": self._beneficiary_id,
 			"invoice_period": self._invoice_period,
+			"invoice_note": self._invoice_note,
 			"principal_id": self._principal_id,
 			"delivery": self._delivery_details(),
 			"seller": seller,
@@ -455,10 +463,12 @@ class PintAEBuilder:
 		"""380/381, or 480/81 when every line is exempt or out of scope: the specification keeps such
 		lines off ordinary invoices and credit notes (rules ibr-151-ae and ibr-122-ae)."""
 		only_no_vat = bool(self.lines) and all(line["code"] in NO_VAT_CATEGORY_CODES for line in self.lines)
-		if self.is_credit_note:
-			return OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE if only_no_vat else CREDIT_NOTE_TYPE_CODE
+		expected = invoice_type_for(is_return=self.is_credit_note, commercial=only_no_vat)
+		selected = self.doc.get("uae_invoice_type")
+		if selected and selected != expected:
+			raise EInvoiceError(_("Invoice Type does not match the VAT categories or Is Return."))
 
-		return OUT_OF_SCOPE_INVOICE_TYPE_CODE if only_no_vat else INVOICE_TYPE_CODE
+		return INVOICE_TYPE_CODES[selected or expected]
 
 	def _transaction_flags(self) -> str:
 		flags = ["0"] * 8
@@ -503,6 +513,8 @@ class PintAEBuilder:
 		else:
 			_add(root, "cbc", "InvoiceTypeCode", self.type_code)
 
+		if self._invoice_note:
+			_add(root, "cbc", "Note", self._invoice_note)
 		if self._vat_point_date():
 			_add(root, "cbc", "TaxPointDate", self._vat_point_date())
 
@@ -733,6 +745,12 @@ class PintAEBuilder:
 			return None
 
 		return (self.doc.get("uae_free_zone_beneficiary_id") or "").strip()
+
+	@property
+	def _invoice_note(self) -> str | None:
+		if self.doc.get("uae_billing_frequency") == "Others":
+			return (self.doc.get("uae_invoice_note") or "").strip() or None
+		return None
 
 	@property
 	def _invoice_period(self) -> dict | None:

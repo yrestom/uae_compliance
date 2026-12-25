@@ -44,8 +44,8 @@ def is_vat_applied(doc) -> bool:
 def set_vat_category_defaults(doc, method=None):
 	"""Shared by Sales Order, Quotation, Delivery Note and Sales Invoice. A row's category is the one
 	declared by its Item Tax Template, re-read on every save so that changing the template changes
-	the category. A row without one follows the VAT charged:
-	Zero Rated when the document charges none, else Standard Rated. Only a blank, Standard Rated or
+	the category. A Sales Invoice never derives Zero Rated from a missing tax amount.
+	Other documents retain the default based on whether VAT is charged. Only a blank, Standard Rated or
 	Zero Rated category is re-derived; Exempt and Out of Scope are kept, as they can't be told from
 	the VAT charged.
 
@@ -58,9 +58,38 @@ def set_vat_category_defaults(doc, method=None):
 	warn_designated_zone(doc)
 
 
+def is_opening_balance(doc) -> bool:
+	"""ERPNext's opening tool carries forward a debt against a temporary account, not a new sale."""
+	if (
+		doc.get("doctype") != "Sales Invoice"
+		or doc.get("is_opening") != "Yes"
+		or doc.get("is_return")
+		or doc.get("update_stock")
+		or doc.get("taxes")
+		or len(doc.get("items") or []) != 1
+	):
+		return False
+
+	row = doc.get("items")[0]
+	account = row.get("income_account")
+	return bool(
+		account
+		and not row.get("item_code")
+		and not row.get("item_tax_template")
+		and frappe.get_cached_value("Account", account, "account_type") == "Temporary"
+	)
+
+
 def set_item_vat_categories(doc):
 	"""Apply the same row defaults during a read-only preview, without emitting form messages."""
-	default = DEFAULT_VAT_CATEGORY if is_vat_applied(doc) else "Zero Rated"
+	if is_opening_balance(doc):
+		row = doc.get("items")[0]
+		row.uae_vat_category = "Out of Scope"
+		set_exemption_reason(row)
+		return
+
+	standard = doc.get("doctype") == "Sales Invoice" or is_vat_applied(doc)
+	default = DEFAULT_VAT_CATEGORY if standard else "Zero Rated"
 	for row in doc.get("items", []):
 		template_category = get_item_tax_template_category(row.get("item_tax_template"))
 		if template_category:

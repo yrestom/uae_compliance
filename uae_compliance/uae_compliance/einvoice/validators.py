@@ -121,6 +121,8 @@ PREDEFINED_BUYER_ENDPOINTS = (ENDPOINT_BUYER_NOT_ON_NETWORK, ENDPOINT_EXPORT, EN
 
 def _check_parties(xml, customer, provider) -> list[str]:
 	errors = []
+	type_code = _text(xml, "cbc:InvoiceTypeCode | cbc:CreditNoteTypeCode")
+	commercial = type_code in (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE)
 	for role, label in (("AccountingSupplierParty", _("seller")), ("AccountingCustomerParty", _("buyer"))):
 		base = f"cac:{role}/cac:Party"
 		is_buyer = role == "AccountingCustomerParty"
@@ -139,11 +141,9 @@ def _check_parties(xml, customer, provider) -> list[str]:
 		trn = _text(xml, f"{base}/cac:PartyTaxScheme/cbc:CompanyID")
 		legal_id = _text(xml, f"{base}/cac:PartyLegalEntity/cbc:CompanyID")
 		if is_buyer and provider == "Microvista":
-			type_code = _text(xml, "cbc:InvoiceTypeCode | cbc:CreditNoteTypeCode")
 			identity_issues = microvista_identity_issues(
 				is_export=_text(xml, "cbc:ProfileExecutionID").endswith("1"),
-				is_commercial=type_code
-				in (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE),
+				is_commercial=commercial,
 				is_credit_note=type_code in (CREDIT_NOTE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE),
 				endpoint=endpoint,
 				tin=valid_uae_tin(_text(xml, f"{base}/cac:PartyIdentification/cbc:ID")),
@@ -166,7 +166,11 @@ def _check_parties(xml, customer, provider) -> list[str]:
 				uae_registration = (
 					frappe.db.get_value("Address", party.customer_primary_address, "country") == UAE
 				)
-		if not trn and (not is_buyer or (uae_registration and not legal_id)):
+		# Microvista uses the seller TIN alone on 480/81. The endpoint check above still applies.
+		needs_trn = (
+			(uae_registration and not legal_id) if is_buyer else not (provider == "Microvista" and commercial)
+		)
+		if not trn and needs_trn:
 			errors.append(_("The {0} has no VAT registration number (TRN).").format(label))
 
 		if not _text(xml, f"{base}/cac:PartyLegalEntity/cbc:RegistrationName"):
@@ -467,6 +471,8 @@ def _check_conditional(xml, is_credit_note: bool, line_tag: str) -> list[str]:
 		errors.append(_("A free trade zone supply needs the beneficiary ID."))
 	if flags[3:4] == "1" and not _x(xml, "cac:InvoicePeriod"):
 		errors.append(_("A summary invoice needs the invoice period."))
+	if _text(xml, "cac:InvoicePeriod/cbc:DescriptionCode") == "OTH" and not _text(xml, "cbc:Note"):
+		errors.append(_("Frequency of Billing set to Others requires an Invoice Note."))
 	if flags[5:6] == "1":
 		principal = _text(xml, "cac:SellerSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID")
 		if not re.fullmatch(PINT_TRN_PATTERN, principal):
