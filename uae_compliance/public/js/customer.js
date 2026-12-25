@@ -1,7 +1,8 @@
+/* global uae_compliance */
 frappe.ui.form.on("Customer", {
 	before_load(frm) {
 		// Frappe waits for before_load before triggering default Link values.
-		frappe.ui.form.CustomerQuickEntryForm.clear_passport_default(frm.doc);
+		uae_compliance.customer.clear_passport_default(frm.doc);
 	},
 	refresh(frm) {
 		// ERPNext searches these links using the saved Customer name.
@@ -20,11 +21,11 @@ frappe.ui.form.on("Customer", {
 
 	async uae_buyer_requirements(frm) {
 		const doc = frm.doc;
-		const buyer = frappe.ui.form.CustomerQuickEntryForm;
+		const buyer = uae_compliance.customer;
 		const business = buyer.business(doc);
-		frm.toggle_reqd("uae_buyer_category", doc.customer_type === "Company");
-		frm.toggle_reqd("uae_trn", business && doc.uae_compliance_uae_vat_registered === "Yes");
-		frm.toggle_reqd("uae_tin", business && doc.uae_compliance_peppol_registered === "Yes");
+		frm.toggle_reqd("uae_buyer_category", buyer.needs_category(doc));
+		frm.toggle_reqd("uae_trn", buyer.needs_trn(doc));
+		frm.toggle_reqd("uae_tin", buyer.needs_tin(doc));
 		frm.toggle_reqd("customer_primary_address", business && !frm.is_new());
 		if (!frm.is_new() && business) {
 			frm.toggle_display("primary_address_and_contact_detail", true);
@@ -51,12 +52,12 @@ frappe.ui.form.on("Customer", {
 		if (
 			!frm.is_new() ||
 			doc.customer_primary_address ||
-			!frappe.ui.form.CustomerQuickEntryForm.business(doc)
+			!uae_compliance.customer.business(doc)
 		) {
 			return;
 		}
 		await frappe.model.with_doctype("Address");
-		const details = frappe.ui.form.CustomerQuickEntryForm.address_details();
+		const details = uae_compliance.customer.address_details();
 		const address_ready = () =>
 			details.every((df) => !df.reqd || doc[df.fieldname]) &&
 			doc.address_line1 &&
@@ -71,23 +72,28 @@ frappe.ui.form.on("Customer", {
 
 	async uae_enter_primary_address(frm) {
 		await frappe.model.with_doctype("Address");
-		const fields = ["address_line1", "address_line2", "city", "country", "state", "uae_emirate"].map(
-			(fieldname) => {
-				const { label, fieldtype, options } = frappe.meta.get_docfield("Address", fieldname);
-				return {
-					fieldname,
-					label,
-					fieldtype,
-					options,
-					reqd: ["address_line1", "city", "country"].includes(fieldname),
-					...(fieldname === "uae_emirate" && {
-						depends_on: "eval:doc.country=='United Arab Emirates'",
-						mandatory_depends_on: "eval:doc.country=='United Arab Emirates'",
-					}),
-				};
-			}
-		);
-		fields.push(...frappe.ui.form.CustomerQuickEntryForm.address_details());
+		const fields = [
+			"address_line1",
+			"address_line2",
+			"city",
+			"country",
+			"state",
+			"uae_emirate",
+		].map((fieldname) => {
+			const { label, fieldtype, options } = frappe.meta.get_docfield("Address", fieldname);
+			return {
+				fieldname,
+				label,
+				fieldtype,
+				options,
+				reqd: ["address_line1", "city", "country"].includes(fieldname),
+				...(fieldname === "uae_emirate" && {
+					depends_on: "eval:doc.country=='United Arab Emirates'",
+					mandatory_depends_on: "eval:doc.country=='United Arab Emirates'",
+				}),
+			};
+		});
+		fields.push(...uae_compliance.customer.address_details());
 		// Send the same temporary fields as Quick Entry. ERPNext creates and links the Address on insert.
 		return new Promise((resolve) => {
 			const dialog = new frappe.ui.Dialog({
