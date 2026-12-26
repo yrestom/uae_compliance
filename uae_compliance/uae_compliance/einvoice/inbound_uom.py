@@ -1,9 +1,7 @@
 """Resolve what the supplier counted before converting to the purchase document's UOM."""
 
-import csv
 from collections import defaultdict
 from functools import cache
-from pathlib import Path
 
 import frappe
 from erpnext.stock.doctype.item.item import get_uom_conv_factor
@@ -11,23 +9,18 @@ from frappe import _
 from frappe.utils import flt
 
 from uae_compliance.uae_compliance.constants.pint_ae import UNIT_CODES
+from uae_compliance.uae_compliance.einvoice.unit_codes import unit_catalogue
 
 COUNT_CODES = {"EA", "H87", "C62"}
 
 
 @cache
 def _catalogue():
-	# Code and name columns from PINT-AE 1.0.5 UNECERec20, including the Rec 21 extensions.
-	# https://docs.peppol.eu/poac/ae/v1.0.5/pint-ae/trn-invoice/codelist/UNECERec20/
+	units = unit_catalogue()
 	names = defaultdict(set)
-	codes = set()
-	with (Path(__file__).parents[1] / "constants" / "unece_units.csv").open(encoding="utf-8") as file:
-		rows = csv.reader(file)
-		next(rows)
-		for code, name in rows:
-			codes.add(code)
-			names[name.casefold()].add(code)
-	return codes, names
+	for code, name in units.items():
+		names[name.casefold()].add(code)
+	return set(units), names
 
 
 def _code(value):
