@@ -163,7 +163,7 @@ def validate_purchase(doc, method):
 		frappe.throw(_("Stock already received. Clear Update Stock."))
 
 	_validate_rows(source, plan, doc)
-	for warning in purchase_warnings(source, doc):
+	for warning in purchase_warnings(source, doc, plan):
 		frappe.msgprint(warning, indicator="orange")
 
 

@@ -212,7 +212,7 @@ class TestInboundDebitNote(IntegrationTestCase):
 		source = make_source(order=False, stock=False, qty=1, rate=75, before_fetch=zero_rate)
 		credit = receive_credit(source, reason="DL8.61.1.A", service=True)
 		credit.items[0].item_code = source.items[0].item_code
-		credit.items[0].uom = "Nos"
+		credit.items[0].supplier_uom = "Nos"
 		credit.save()
 		self.assertEqual(form.purchase_status(credit.name)["original_inbound_invoice"], source.name)
 		self.assertRaises(frappe.ValidationError, debit, credit)
