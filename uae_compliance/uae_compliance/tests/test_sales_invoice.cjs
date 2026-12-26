@@ -310,6 +310,44 @@ test("invoice type is chosen explicitly and incompatible return selection remain
 	assert.equal(type.description, "");
 });
 
+test("credit reason choices explain each code without assigning a default or changing the link", () => {
+	const { events, frm } = details();
+	frm.doc.is_return = 1;
+	frm.doc.return_against = "SINV-001";
+	events.refresh(frm);
+	const reason = frm.fields_dict.uae_credit_note_reason_code.df;
+	assert.equal(frm.doc.uae_credit_note_reason_code, undefined);
+	assert.equal(reason.description, "");
+	assert.equal(reason.options[0], "");
+	const labels = [
+		"Supply Cancellation",
+		"Change in Tax Treatment",
+		"Price Adjustment",
+		"Goods or Services Return",
+		"Tax Correction",
+		"Volume Discount",
+	];
+	const codes = ["DL8.61.1.A", "DL8.61.1.B", "DL8.61.1.C", "DL8.61.1.D", "DL8.61.1.E", "VD"];
+	const hints = new Set();
+	for (const [index, code] of codes.entries()) {
+		const option = reason.options[index + 1];
+		assert.equal(option.label, `${labels[index]} - ${code}`);
+		assert.equal(option.value, code);
+		frm.doc.uae_credit_note_reason_code = code;
+		events.uae_credit_note_reason_code(frm);
+		assert.ok(reason.description);
+		hints.add(reason.description);
+	}
+	assert.equal(hints.size, 6);
+	events.refresh(frm);
+	assert.match(reason.description, /omits the original invoice number and date/);
+	assert.equal(frm.doc.return_against, "SINV-001");
+	assert.equal(frm.doc.uae_credit_note_reason_code, "VD");
+	frm.doc.uae_credit_note_reason_code = "";
+	events.uae_credit_note_reason_code(frm);
+	assert.equal(reason.description, "");
+});
+
 test("preview refreshes read-only item VAT and export and shows Microvista frequency only when supported", async () => {
 	const { events, frm, requests, frappe, fire } = details();
 	const refreshed = [];

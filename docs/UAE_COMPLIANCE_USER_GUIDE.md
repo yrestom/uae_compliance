@@ -137,7 +137,23 @@ On a full tax invoice, each line shows net, VAT and gross amounts. **Total Payab
 When a linked e-invoice log contains the prepared invoice, the print uses its amounts and identifiers. Otherwise it uses the Sales Invoice and available party information. Printing does not send the invoice or confirm acceptance by the provider.
 
 ### Credit notes
-Open the original submitted **Sales Invoice** and choose **Create** → **Return / Credit Note**. ERPNext fills **Return Against** so the e-invoice can include the original issue date. Under **Details**, enter **Reason for Credit Note**. For an e-invoice, choose **Tax Credit Note** or **Commercial Credit Note** in **Invoice Type** and select **Credit Note Reason Code**. Check the lines being credited. For an ordinary partial return of AED 100 net at 5%, reverse AED 5 VAT. Returning only an exempt line reverses no VAT. For a margin scheme return, reverse the VAT on the credited share of the original margin. If an item occurs more than once, create the return from the original invoice to keep the correct line links. Only a volume discount (`VD`) can omit the original invoice reference. A tax credit note should be issued within 14 days of the event that changes the supply; track this deadline yourself, as the app does not warn about late credit notes. Credit notes reduce the amount and VAT of the period they are issued in, in the same box as the original.
+
+1. Open the submitted **Sales Invoice** and choose **Create → Return / Credit Note**. ERPNext sets **Return Against** and links each item to the correct original line, even when an item appears twice.
+2. Under **Details**, enter a short explanation in **Reason for Credit Note**. For an e-invoice, choose **Tax Credit Note** or **Commercial Credit Note** in **Invoice Type** and select a **Credit Note Reason Code**. Read the hint below the selected reason.
+3. Check the amounts and VAT before submitting. For example, a return of AED 100 net at 5% reverses AED 5 VAT. An exempt line reverses no VAT. A margin scheme return reverses VAT on the credited share of the original margin.
+
+| Credit Note Reason Code | When to choose it |
+| --- | --- |
+| Supply Cancellation - DL8.61.1.A | The supply was cancelled. |
+| Change in Tax Treatment - DL8.61.1.B | The supply changed and now has a different VAT treatment. |
+| Price Adjustment - DL8.61.1.C | The parties revised the agreed price after invoicing. |
+| Goods or Services Return - DL8.61.1.D | The customer returned some or all of the supply for a refund. |
+| Tax Correction - DL8.61.1.E | The original VAT treatment or charge was wrong. |
+| Volume Discount - VD | The customer earned a discount based on purchase volume. |
+
+For **Volume Discount - VD**, you can also start a new **Sales Invoice** and tick **Is Return (Credit Note)** without selecting an original invoice. The e-invoice omits the original number and date even if **Return Against** links the documents in ERPNext. All other reasons require the original invoice number and date. The Omega One integration can only create credits against a specific invoice and cannot send a standalone volume discount.
+
+Track the 14-day deadline for issuing a tax credit note from the event that changes the supply. The app does not warn about late credit notes. Credit notes reduce the amount and VAT of the period they are issued in, in the same box as the original.
 
 ## 3. Purchases
 

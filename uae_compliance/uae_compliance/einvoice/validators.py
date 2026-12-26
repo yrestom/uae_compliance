@@ -438,6 +438,8 @@ def _check_conditional(xml, is_credit_note: bool, line_tag: str) -> list[str]:
 
 	if is_credit_note:
 		reason = _text(xml, "cac:DiscrepancyResponse/cbc:ResponseCode")
+		if reason == "VD" and _x(xml, "cac:BillingReference"):
+			errors.append(_("A volume discount must not include a preceding invoice reference."))
 		if reason != "VD" and not _x(xml, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"):
 			errors.append(_("A credit note must refer to the invoice it credits."))
 		if reason not in CREDIT_REASONS:

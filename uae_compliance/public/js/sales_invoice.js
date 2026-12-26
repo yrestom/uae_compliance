@@ -16,8 +16,64 @@
 		"uae_is_deemed_supply",
 	]);
 
+	const creditReasons = [
+		{
+			value: "DL8.61.1.A",
+			label: __("Supply Cancellation"),
+			description: __("The supply was cancelled after invoicing."),
+		},
+		{
+			value: "DL8.61.1.B",
+			label: __("Change in Tax Treatment"),
+			description: __("The nature of the supply changed, so its VAT treatment changed too."),
+		},
+		{
+			value: "DL8.61.1.C",
+			label: __("Price Adjustment"),
+			description: __("The agreed price changed after invoicing."),
+		},
+		{
+			value: "DL8.61.1.D",
+			label: __("Goods or Services Return"),
+			description: __(
+				"The customer returned all or part of the supply and received a full or partial refund."
+			),
+		},
+		{
+			value: "DL8.61.1.E",
+			label: __("Tax Correction"),
+			description: __(
+				"The original invoice charged VAT or applied a VAT treatment in error."
+			),
+		},
+		{
+			value: "VD",
+			label: __("Volume Discount"),
+			description: __(
+				"The customer earned a discount based on purchase volume. The e-invoice omits the original invoice number and date."
+			),
+		},
+	];
+
+	function describeCreditReason(frm) {
+		const selected = creditReasons.find(
+			(option) => option.value === frm.doc.uae_credit_note_reason_code
+		);
+		frm.fields_dict.uae_credit_note_reason_code.set_description(selected?.description || "");
+	}
+
 	function refreshTypes(frm) {
 		const doc = frm.doc;
+		if (doc.is_return) {
+			frm.set_df_property("uae_credit_note_reason_code", "options", [
+				"",
+				...creditReasons.map(({ value, label }) => ({
+					value,
+					label: `${label} - ${value}`,
+				})),
+			]);
+			describeCreditReason(frm);
+		}
 		const options = doc.is_return
 			? ["Tax Credit Note", "Commercial Credit Note"]
 			: ["Tax Invoice", "Commercial Invoice"];
@@ -258,6 +314,10 @@
 			refreshTypes(frm);
 			scheduleCheck(frm);
 		},
+		uae_credit_note_reason_code(frm) {
+			describeCreditReason(frm);
+			scheduleCheck(frm);
+		},
 		async validate(frm) {
 			if (!frm.doc.customer || !frm.doc.company || !frm.doc.posting_date) return;
 			// Show all gaps together before Desk's individual mandatory checks.
@@ -308,7 +368,6 @@
 		"uae_einvoice_exclusion",
 		"uae_emirate",
 		"uae_credit_note_reason",
-		"uae_credit_note_reason_code",
 		"uae_free_zone_beneficiary_id",
 		"uae_invoice_period_start",
 		"uae_invoice_period_end",
