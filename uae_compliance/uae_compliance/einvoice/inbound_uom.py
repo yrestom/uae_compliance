@@ -77,6 +77,23 @@ def _confirmable(options, units, enabled):
 	return choices
 
 
+def _net_amount(row, base):
+	return flt(row.qty) * flt(row.price) / base + flt(row.charge_amount) - flt(row.allowance_amount)
+
+
+def _suggest_price_base(row):
+	"""Suggest a simple quantity only if it reproduces the invoiced line at money precision."""
+	before_adjustments = flt(row.net_amount) - flt(row.charge_amount) + flt(row.allowance_amount)
+	if before_adjustments <= 0 or flt(row.price) <= 0 or flt(row.qty) <= 0:
+		return
+	ratio = flt(row.qty) * flt(row.price) / before_adjustments
+	precision = row.precision("net_amount")
+	for places in range(row.precision("confirmed_price_base_qty") + 1):
+		candidate = flt(ratio, places)
+		if candidate > 0 and not flt(_net_amount(row, candidate) - flt(row.net_amount), precision):
+			return candidate
+
+
 def resolve(row, item, units, enabled, restrict, *, auto_map):
 	"""The preview and purchase planner both use this calculation. No supplier fields are modified."""
 	options = _options(row.source_uom)
@@ -98,6 +115,8 @@ def resolve(row, item, units, enabled, restrict, *, auto_map):
 		uom=row.uom,
 	)
 	row.flags.uom_preview = result
+	if row.price_base_qty_missing and not row.confirmed_price_base_qty:
+		result.suggested_price_base_qty = _suggest_price_base(row)
 	if not units:
 		return _("Row {0}: select an enabled purchase Item Code.").format(row.idx)
 
@@ -125,8 +144,20 @@ def resolve(row, item, units, enabled, restrict, *, auto_map):
 	factor = units.get(row.uom) or get_uom_conv_factor(row.uom, item.stock_uom)
 	if not factor or factor <= 0:
 		return _("Row {0}: check the item UOM conversion.").format(row.idx)
-	if flt(row.qty) <= 0 or flt(row.price_base_qty) < 0:
+	if flt(row.qty) <= 0:
 		return _("Row {0}: check the quantity and Price Base Qty.").format(row.idx)
+
+	price_base = flt(row.price_base_qty)
+	if row.price_base_qty_missing:
+		price_base = flt(row.confirmed_price_base_qty)
+		if price_base <= 0:
+			return _(
+				"Row {0}: Microvista omitted Price Base Qty. Check the original e-invoice and enter Confirmed Price Base Qty."
+			).format(row.idx)
+	elif price_base <= 0:
+		return _(
+			"Row {0}: Price Base Qty is missing or invalid. Request the correct details from the supplier or provider."
+		).format(row.idx)
 
 	stock_qty = flt(flt(row.qty) * units[result.source_unit], 9)
 	qty = flt(stock_qty / factor, 9)
@@ -135,11 +166,11 @@ def resolve(row, item, units, enabled, restrict, *, auto_map):
 	for uom, value in ((result.source_unit, flt(row.qty)), (row.uom, qty), (item.stock_uom, stock_qty)):
 		if uom in enabled and enabled[uom].must_be_whole_number and value != int(value):
 			return _("Row {0}: {1} requires a whole quantity. Check the UOM conversion.").format(row.idx, uom)
-	net = (
-		flt(row.qty) * flt(row.price) / (flt(row.price_base_qty) or 1)
-		+ flt(row.charge_amount)
-		- flt(row.allowance_amount)
-	)
+	net = _net_amount(row, price_base)
+	if row.price_base_qty_missing and flt(net - flt(row.net_amount), row.precision("net_amount")):
+		return _(
+			"Row {0}: Confirmed Price Base Qty does not match the supplier's Net Amount. Check the original e-invoice."
+		).format(row.idx)
 	result.update(
 		factor=factor,
 		stock_qty=stock_qty,

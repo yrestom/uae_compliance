@@ -6,6 +6,7 @@ from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoi
 	preview_uom,
 	purchase_status,
 )
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import read_purchase
 from uae_compliance.uae_compliance.tests.test_inbound_debit_note import debit, purchase, receive_credit
 from uae_compliance.uae_compliance.tests.test_inbound_purchase import PI, PR, draft, make_source
 
@@ -17,6 +18,25 @@ def box_setup(order, document):
 	item.append("uoms", {"uom": "Box", "conversion_factor": 24})
 	item.save()
 	row.update(source_uom="XBX", price_base_uom="XBX")
+
+
+def missing_base(order, document):
+	item = document.preparation["items"][0]
+	detail = {
+		"Items": [
+			dict(
+				ItemBuyerIdentifier=item["buyer_item_code"],
+				InvoicedQuantity=item["qty"],
+				InvoicedQuantityUnitOfMeasureCode="H87",
+				ItemNetPrice=item["price"],
+				InvoiceLineNetAmount=item["net_amount"],
+				InvoicedItemTaxCategoryCode="S",
+				InvoicedItemTaxRate=5,
+				VatLineAmount=item["tax_amount"],
+			)
+		]
+	}
+	document.preparation["items"] = read_purchase({"invoiceMasterId": "ref-42"}, detail).preparation["items"]
 
 
 class TestInboundUOM(FrappeTestCase):
@@ -189,3 +209,94 @@ class TestInboundUOM(FrappeTestCase):
 		self.assertEqual((receipt.items[0].stock_qty, receipt.net_total), (96, 480))
 		last = draft(source, PR).insert().submit().reload()
 		self.assertEqual((last.items[0].stock_qty, last.net_total), (144, 720))
+
+	def test_missing_microvista_basis_requires_original_even_without_conversion(self):
+		source = make_source(order=False, qty=120, rate=100, base_qty=12, before_fetch=missing_base)
+		line = source.items[0]
+		self.assertTrue(line.price_base_qty_missing)
+		self.assertFalse(line.confirmed_price_base_qty)
+		view = purchase_status(source.name)["uom_previews"][line.name]
+		self.assertEqual(view.suggested_price_base_qty, 12)
+		self.assertIn("Confirmed Price Base Qty", view.issue)
+		for doctype in (PI, PR):
+			self.assertRaisesRegex(frappe.ValidationError, "Confirmed Price Base Qty", draft, source, doctype)
+
+		args = (source.name, line.name, line.item_code, "Nos")
+		self.assertIn("Net Amount", preview_uom(*args, confirmed_price_base_qty=1).issue)
+		self.assertEqual(preview_uom(*args, confirmed_price_base_qty=12).net, 1000)
+		source.items[0].confirmed_price_base_qty = 1
+		source.save()
+		self.assertRaisesRegex(frappe.ValidationError, "Net Amount", draft, source, PI)
+		source.items[0].confirmed_price_base_qty = 12
+		source.save().reload()
+		self.assertFalse(source.items[0].price_base_qty)
+		self.assertEqual(source.items[0].confirmed_price_base_qty, 12)
+		self.assertEqual(purchase_status(source.name)["uom_previews"][line.name].net, 1000)
+		item = frappe.get_doc("Item", line.item_code)
+		item.append("uoms", {"uom": "Box", "conversion_factor": 24})
+		item.save()
+		source.items[0].uom = "Box"
+		source.save()
+		bill = draft(source, PI).insert().submit().reload()
+		self.assertEqual((bill.items[0].qty, bill.items[0].rate, bill.net_total), (5, 200, 1000))
+
+	def test_confirmed_price_is_checked_on_same_unit_receipt_and_bill(self):
+		source = make_source(order=False, qty=120, rate=102, base_qty=12, before_fetch=missing_base)
+		source.warehouse = frappe.db.get_value(
+			"Warehouse", {"company": source.company, "is_group": 0, "disabled": 0}
+		)
+		source.items[0].confirmed_price_base_qty = 12
+		source.save()
+		bill = draft(source, PI).insert()
+		bill.items[0].rate = 8.49
+		self.assertRaisesRegex(frappe.ValidationError, "price basis", bill.submit)
+		bill.reload().submit().reload()
+		self.assertEqual((bill.items[0].qty, bill.net_total), (120, 1020))
+		receipt = draft(source, PR).insert().submit().reload()
+		self.assertEqual((receipt.items[0].qty, receipt.net_total), (120, 1020))
+
+	def test_missing_base_uses_line_adjustments_and_rounding(self):
+		def adjusted(order, document):
+			missing_base(order, document)
+			document.preparation["items"][0].update(charge_amount=50, allowance_amount=30, net_amount=9110.91)
+
+		source = make_source(order=False, qty=1, rate=100000, base_qty=11, before_fetch=adjusted)
+		row = source.items[0]
+		view = purchase_status(source.name)["uom_previews"][row.name]
+		self.assertEqual(view.suggested_price_base_qty, 11)
+		self.assertFalse(
+			preview_uom(source.name, row.name, row.item_code, "Nos", confirmed_price_base_qty=11).issue
+		)
+
+	def test_zero_net_has_no_automatic_suggestion(self):
+		source = make_source(order=False, rate=0, before_fetch=missing_base)
+		view = purchase_status(source.name)["uom_previews"][source.items[0].name]
+		self.assertIsNone(view.suggested_price_base_qty)
+		self.assertIn("Confirmed Price Base Qty", view.issue)
+		source.items[0].confirmed_price_base_qty = 1
+		source.save()
+		self.assertEqual(draft(source, PI).net_total, 0)
+
+	def test_missing_original_basis_without_microvista_evidence_cannot_be_overridden(self):
+		def original(order, document):
+			document.preparation["items"][0].pop("price_base_qty")
+
+		source = make_source(order=False, before_fetch=original)
+		self.assertRaisesRegex(frappe.ValidationError, "Price Base Qty", draft, source, PI)
+		source.items[0].price_base_qty_missing = 1
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be changed", source.save)
+
+	def test_missing_basis_on_microvista_credit(self):
+		source = make_source()
+		purchase(source).insert().submit()
+		credit = receive_credit(source, omit_base=True)
+		self.assertRaisesRegex(frappe.ValidationError, "Confirmed Price Base Qty", debit, credit)
+		credit.items[0].confirmed_price_base_qty = 1
+		credit.save()
+		note = debit(credit).insert().submit().reload()
+		self.assertEqual(note.net_total, -450)
+
+	def test_cannot_override_a_price_basis_received_from_supplier(self):
+		source = make_source(order=False)
+		source.items[0].confirmed_price_base_qty = 2
+		self.assertRaisesRegex(frappe.ValidationError, "only confirm", source.save)

@@ -718,18 +718,18 @@ def purchase_warnings(doc, target, plan=None):
 		expected_qty = plan.lines[row.name].qty if plan else row.qty
 		expected_net = row.net_amount
 		precision = row.precision("net_amount")
-		converted = plan and row.flags.uom_preview.converted
+		check_net = plan and (row.flags.uom_preview.converted or row.price_base_qty_missing)
 		if target.doctype == PR and flt(quantities[row.name] - expected_qty, 6):
 			partial = True
-			if not converted or not quantities[row.name]:
+			if not check_net or not quantities[row.name]:
 				continue
-			# A partial receipt must preserve the converted rate on its accepted quantity.
+			# Preserve the calculated rate on the accepted part of a delivery.
 			expected_net = flt(quantities[row.name] * plan.lines[row.name].rate, precision)
 		if flt(amounts[row.name] - expected_net, precision):
-			if converted:
+			if check_net:
 				frappe.throw(
 					_(
-						"Row {0}: expected net amount {1}, purchase net amount {2}. Check the UOM conversion and rate."
+						"Row {0}: expected net amount {1}, purchase net amount {2}. Check the UOM conversion, price basis and rate. If rounding changes the amount, choose a compatible purchase UOM or check the rate precision."
 					).format(row.idx, expected_net, amounts[row.name])
 				)
 			warnings.append(

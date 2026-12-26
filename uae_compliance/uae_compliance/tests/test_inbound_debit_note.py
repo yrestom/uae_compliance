@@ -25,6 +25,7 @@ def receive_credit(
 	service=False,
 	split=False,
 	item_type=None,
+	omit_base=False,
 ):
 	detail = credit_detail(number, number, reason)
 	detail["Buyer"].clear()
@@ -56,6 +57,8 @@ def receive_credit(
 			InvoiceTotalAmountWithTax=net + vat,
 			AmountDueForPayment=net + vat,
 		)
+	if omit_base:
+		del detail["Items"][0]["ItemPriceBaseQuantity"]
 	document = read_purchase({"invoiceMasterId": number}, detail)
 	_log_document(
 		frappe._dict(company=source.company, environment="Sandbox", provider="Microvista"), document
