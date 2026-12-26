@@ -1,14 +1,39 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from uae_compliance.patches import fix_uae_form_positions, restore_v15_tax_sections
+from uae_compliance.patches import enable_uom_code_search, fix_uae_form_positions, restore_v15_tax_sections
 from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS
 from uae_compliance.uae_compliance.constants.erpnext_uae_fields import ERPNEXT_UAE_FIELDS
-from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
+from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code, get_unit_options
 from uae_compliance.uae_compliance.setup import create_custom_fields, fill_unit_codes, hide_erpnext_uae_fields
 
 
 class TestSetup(FrappeTestCase):
+	def test_unit_suggestions_keep_codes_distinct_and_show_common_units_first(self):
+		self.assertEqual(CUSTOM_FIELDS["UOM"][0]["fieldtype"], "Autocomplete")
+		options = get_unit_options()
+		self.assertEqual(
+			next(o for o in options if "kilo" in o["description"]),
+			{"value": "KGM", "description": "kilogram"},
+		)
+		self.assertIn({"value": "XBX", "description": "Box"}, options)
+		self.assertEqual({o["value"] for o in options if o["description"].lower() == "piece"}, {"H87", "XPP"})
+
+	def test_unit_search_upgrade_preserves_local_label_and_code(self):
+		frappe.db.savepoint("unit_search")
+		self.addCleanup(frappe.clear_cache, doctype="UOM")
+		self.addCleanup(frappe.db.rollback, save_point="unit_search")
+		field = {"dt": "UOM", "fieldname": "uae_uncefact_code"}
+		frappe.db.set_value("Custom Field", field, {"fieldtype": "Data", "label": "My unit code"})
+		frappe.db.set_value("UOM", "Box", "uae_uncefact_code", "LOCAL")
+
+		enable_uom_code_search.execute()
+		self.assertEqual(
+			frappe.db.get_value("Custom Field", field, ["fieldtype", "label"]),
+			("Autocomplete", "My unit code"),
+		)
+		self.assertEqual(frappe.db.get_value("UOM", "Box", "uae_uncefact_code"), "LOCAL")
+
 	def test_setup_wizard_fills_only_blank_known_unit_codes(self):
 		frappe.db.savepoint("before_unit_codes")
 		self.addCleanup(frappe.db.rollback, save_point="before_unit_codes")

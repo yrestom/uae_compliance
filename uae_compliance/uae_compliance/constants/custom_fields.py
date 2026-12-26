@@ -535,7 +535,7 @@ CUSTOM_FIELDS = {
 		),
 	],
 	"UOM": [
-		_field("uae_uncefact_code", "UN/ECE Code", "Data", "must_be_whole_number", in_list_view=1),
+		_field("uae_uncefact_code", "UN/ECE Code", "Autocomplete", "must_be_whole_number", in_list_view=1),
 	],
 	"Item Tax Template": [
 		_field(

@@ -266,6 +266,7 @@ before_migrate = "uae_compliance.patches.check_version_compatibility.execute"
 before_tests = "uae_compliance.tests.before_tests"
 
 doctype_js = {
+	"UOM": "public/js/uom.js",
 	"Customer": ["public/js/customer_rules.js", "public/js/customer.js"],
 	"Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/item_tax_source.js"],
 	"Item Tax Template": "uae_compliance/client_scripts/item_tax_template.js",
