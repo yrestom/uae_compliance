@@ -152,6 +152,7 @@ class PintAEBuilder:
 		self._refuse_flags_the_type_cannot_carry()
 		self._refuse_summary_without_frequency()
 		self._compute_totals()
+		self.credit_note = self._credit_note()
 
 		root = etree.Element(_q_root(self.root_name), nsmap={None: ROOTS[self.root_name], **NAMESPACES})
 		self._header(root)
@@ -355,13 +356,7 @@ class PintAEBuilder:
 			"tax_currency": "AED" if self.is_foreign else None,
 			"exchange_rate": self.rate if self.is_foreign else None,
 			"buyer_reference": doc.get("po_no"),
-			"credit_note": {
-				"reason_code": doc.get("uae_credit_note_reason_code"),
-				"preceding_number": doc.get("return_against"),
-				"preceding_date": self._preceding_date(),
-			}
-			if self.is_credit_note
-			else None,
+			"credit_note": self.credit_note,
 			"payment_means_code": None
 			if self.is_credit_note or self._is_deemed_supply
 			else PAYMENT_MEANS_CODE,
@@ -427,12 +422,19 @@ class PintAEBuilder:
 
 		return None
 
-	def _preceding_date(self):
-		if not self.doc.get("return_against"):
+	def _credit_note(self) -> dict | None:
+		if not self.is_credit_note:
 			return None
 
-		date = frappe.db.get_value("Sales Invoice", self.doc.return_against, "posting_date")
-		return getdate(date).isoformat() if date else None
+		# IBR-055-AE excludes the ERPNext return link from a volume discount in both XML and JSON.
+		reason = self.doc.get("uae_credit_note_reason_code")
+		number = None if reason == "VD" else self.doc.get("return_against")
+		date = frappe.db.get_value("Sales Invoice", number, "posting_date") if number else None
+		return {
+			"reason_code": reason,
+			"preceding_number": number,
+			"preceding_date": getdate(date).isoformat() if date else None,
+		}
 
 	def _summary(self) -> dict:
 		return {
@@ -535,20 +537,16 @@ class PintAEBuilder:
 			if period["frequency"]:
 				_add(element, "cbc", "DescriptionCode", period["frequency"])
 
-		if self.is_credit_note:
+		if self.credit_note:
 			response = _add(root, "cac", "DiscrepancyResponse")
-			_add(response, "cbc", "ResponseCode", doc.get("uae_credit_note_reason_code") or "")
+			_add(response, "cbc", "ResponseCode", self.credit_note["reason_code"] or "")
 
 	def _references(self, root):
-		doc = self.doc
-		if self.is_credit_note and doc.get("return_against"):
-			original = frappe.db.get_value(
-				"Sales Invoice", doc.return_against, ["name", "posting_date"], as_dict=True
-			)
+		if self.credit_note and self.credit_note["preceding_number"]:
 			billing = _add(root, "cac", "BillingReference")
 			reference = _add(billing, "cac", "InvoiceDocumentReference")
-			_add(reference, "cbc", "ID", original.name)
-			_add(reference, "cbc", "IssueDate", getdate(original.posting_date).isoformat())
+			_add(reference, "cbc", "ID", self.credit_note["preceding_number"])
+			_add(reference, "cbc", "IssueDate", self.credit_note["preceding_date"])
 
 		if self.is_foreign:
 			reference = _add(root, "cac", "AdditionalDocumentReference")

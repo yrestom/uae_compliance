@@ -55,6 +55,28 @@ class TestCommercialInvoice(EInvoiceTestCase):
 			self.assertEqual(payload["items"][0]["taxExemptionReasonText"], "Financial services")
 		self.assertNotIn("taxExemptionReasonText", payload["items"][1])
 
+	def test_volume_discount_keeps_the_erpnext_link_out_of_both_credit_note_types(self):
+		for rows, code in ((None, "381"), ([self.exempt], "81")):
+			with self.subTest(type_code=code):
+				original = self.invoice(rows, submit=True)
+				credit = self._credit(original)
+				credit.uae_credit_note_reason = "Annual volume discount"
+				credit.uae_credit_note_reason_code = "VD"
+				credit.save()
+				credit.reload()
+				xml, _summary, model = build_document(credit)
+				self.assertEqual(credit.return_against, original.name)
+				self.assertNotIn(b"BillingReference", xml)
+				self.assertIn(b"<cbc:ResponseCode>VD</cbc:ResponseCode>", xml)
+				self.assertEqual(
+					model["credit_note"],
+					{"reason_code": "VD", "preceding_number": None, "preceding_date": None},
+				)
+				invoice = to_payload(model)["invoice"]
+				self.assertEqual(invoice["invoiceTypeCode"], code)
+				self.assertEqual(invoice["creditNoteReasonCode"], "VD")
+				self.assertEqual(invoice["precedingInvoices"], [])
+
 	def test_retry_verifies_the_only_matching_commercial_document_by_id(self):
 		original = self.invoice([self.exempt], submit=True)
 		for doc, code in ((original, "480"), (self._credit(original), "81")):

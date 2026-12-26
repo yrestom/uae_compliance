@@ -402,6 +402,9 @@ class TestCreditNote(EInvoiceTestCase):
 		self.assertEqual(len(_find(xml, "cac:CreditNoteLine")), 1)
 		self.assertEqual(summary["type_code"], "381")
 
+		_find(xml, "cac:DiscrepancyResponse/cbc:ResponseCode")[0].text = "VD"
+		self.assertIn("volume discount", " ".join(validate_xml(etree.tostring(xml))))
+
 
 class TestForeignCurrency(EInvoiceTestCase):
 	def _usd_account(self):
@@ -859,6 +862,8 @@ class TestAgainstTheOfficialSchematron(EInvoiceTestCase):
 		credit.items[0].qty = -1
 		credit.insert()
 
+		self.assertEqual(self._failures(build_xml(credit)[0], "trn-creditnote"), [])
+		credit.uae_credit_note_reason_code = "VD"
 		self.assertEqual(self._failures(build_xml(credit)[0], "trn-creditnote"), [])
 
 	def test_foreign_currency_invoice_has_no_failed_rules(self):
