@@ -1,10 +1,8 @@
 """Builds the PINT AE (Peppol UAE) UBL 2.1 XML of a Sales Invoice.
 
 Follows the samples and Schematron rules of the PINT AE specification (see docs/UAE_VERIFICATION.md,
-section 4). The supported scope is the standard tax invoice (380) and tax credit note (381) for
-standard rated, zero rated and exempt supplies, including exports and the margin scheme flags, in AED
-or in a foreign currency with the AED figures. Reverse charge supplies, out of scope supplies,
-summary, continuous, agent billing and deemed supplies are refused with a clear message.
+section 4). A Sales Invoice records the user's choice of tax (380/381) or commercial (480/81)
+document. Earlier invoices without a stored choice keep their original line-based classification.
 """
 
 import uuid
@@ -18,7 +16,6 @@ from uae_compliance.uae_compliance.constants import STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.constants.pint_ae import (
 	BILLING_FREQUENCIES,
 	CATEGORY_CODES,
-	CREDIT_NOTE_TYPE_CODE,
 	CUSTOMIZATION_ID,
 	EMIRATE_SUBDIVISIONS,
 	ENDPOINT_SCHEME,
@@ -32,7 +29,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	FLAG_SUMMARY,
 	GTIN_LENGTHS,
 	GTIN_SCHEME,
-	INVOICE_TYPE_CODE,
+	INVOICE_TYPE_CODES,
 	ITEM_TYPE_CODES,
 	LEGAL_REGISTRATION_TYPES,
 	MARGIN_SCHEME_CODE,
@@ -46,7 +43,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	UTC_OFFSET,
 )
 from uae_compliance.uae_compliance.einvoice.buyer import buyer_endpoint, buyer_trn, valid_uae_tin
-from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceNotSupportedError
+from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError, EInvoiceNotSupportedError
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.overrides.transaction import get_default_exemption_reason
 from uae_compliance.uae_compliance.utils.margin import (
@@ -110,6 +107,14 @@ def _price(value) -> str:
 	return _decimal(value, 6)
 
 
+def invoice_type_for(*, is_return: bool, commercial: bool) -> str:
+	"""The type permitted by the document direction and the VAT treatment of its lines."""
+	if is_return:
+		return "Commercial Credit Note" if commercial else "Tax Credit Note"
+
+	return "Commercial Invoice" if commercial else "Tax Invoice"
+
+
 class PintAEBuilder:
 	def __init__(self, doc, *, prepaid: float | None = None):
 		self.doc = doc
@@ -147,6 +152,7 @@ class PintAEBuilder:
 		self._refuse_flags_the_type_cannot_carry()
 		self._refuse_summary_without_frequency()
 		self._compute_totals()
+		self.credit_note = self._credit_note()
 
 		root = etree.Element(_q_root(self.root_name), nsmap={None: ROOTS[self.root_name], **NAMESPACES})
 		self._header(root)
@@ -321,8 +327,10 @@ class PintAEBuilder:
 		(freight and other charges, a discount outside the rows, VAT that differs from the rows)
 		would silently change the amount billed, so such an invoice is refused instead."""
 		grand_total = flt(flt(self.doc.get("grand_total")) * self.sign, 2)
-		if abs(self.inclusive_total - grand_total) > 0.02:
-			raise EInvoiceNotSupportedError(
+		# An inconsistent amount is a correctable posting error. Let it block Submit
+		# instead of treating it as an unsupported transaction after posting.
+		if abs(flt(self.inclusive_total - grand_total, 2)) > 0.02:
+			raise EInvoiceError(
 				_(
 					"The invoice total {0} differs from its item rows and VAT ({1}). Charges, discounts or VAT outside the rows cannot be sent as an e-invoice yet."
 				).format(grand_total, self.inclusive_total)
@@ -348,18 +356,13 @@ class PintAEBuilder:
 			"tax_currency": "AED" if self.is_foreign else None,
 			"exchange_rate": self.rate if self.is_foreign else None,
 			"buyer_reference": doc.get("po_no"),
-			"credit_note": {
-				"reason_code": doc.get("uae_credit_note_reason_code"),
-				"preceding_number": doc.get("return_against"),
-				"preceding_date": self._preceding_date(),
-			}
-			if self.is_credit_note
-			else None,
+			"credit_note": self.credit_note,
 			"payment_means_code": None
 			if self.is_credit_note or self._is_deemed_supply
 			else PAYMENT_MEANS_CODE,
 			"beneficiary_id": self._beneficiary_id,
 			"invoice_period": self._invoice_period,
+			"invoice_note": self._invoice_note,
 			"principal_id": self._principal_id,
 			"delivery": self._delivery_details(),
 			"seller": seller,
@@ -419,12 +422,19 @@ class PintAEBuilder:
 
 		return None
 
-	def _preceding_date(self):
-		if not self.doc.get("return_against"):
+	def _credit_note(self) -> dict | None:
+		if not self.is_credit_note:
 			return None
 
-		date = frappe.db.get_value("Sales Invoice", self.doc.return_against, "posting_date")
-		return getdate(date).isoformat() if date else None
+		# IBR-055-AE excludes the ERPNext return link from a volume discount in both XML and JSON.
+		reason = self.doc.get("uae_credit_note_reason_code")
+		number = None if reason == "VD" else self.doc.get("return_against")
+		date = frappe.db.get_value("Sales Invoice", number, "posting_date") if number else None
+		return {
+			"reason_code": reason,
+			"preceding_number": number,
+			"preceding_date": getdate(date).isoformat() if date else None,
+		}
 
 	def _summary(self) -> dict:
 		return {
@@ -455,10 +465,12 @@ class PintAEBuilder:
 		"""380/381, or 480/81 when every line is exempt or out of scope: the specification keeps such
 		lines off ordinary invoices and credit notes (rules ibr-151-ae and ibr-122-ae)."""
 		only_no_vat = bool(self.lines) and all(line["code"] in NO_VAT_CATEGORY_CODES for line in self.lines)
-		if self.is_credit_note:
-			return OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE if only_no_vat else CREDIT_NOTE_TYPE_CODE
+		expected = invoice_type_for(is_return=self.is_credit_note, commercial=only_no_vat)
+		selected = self.doc.get("uae_invoice_type")
+		if selected and selected != expected:
+			raise EInvoiceError(_("Invoice Type does not match the VAT categories or Is Return."))
 
-		return OUT_OF_SCOPE_INVOICE_TYPE_CODE if only_no_vat else INVOICE_TYPE_CODE
+		return INVOICE_TYPE_CODES[selected or expected]
 
 	def _transaction_flags(self) -> str:
 		flags = ["0"] * 8
@@ -503,6 +515,8 @@ class PintAEBuilder:
 		else:
 			_add(root, "cbc", "InvoiceTypeCode", self.type_code)
 
+		if self._invoice_note:
+			_add(root, "cbc", "Note", self._invoice_note)
 		if self._vat_point_date():
 			_add(root, "cbc", "TaxPointDate", self._vat_point_date())
 
@@ -523,20 +537,16 @@ class PintAEBuilder:
 			if period["frequency"]:
 				_add(element, "cbc", "DescriptionCode", period["frequency"])
 
-		if self.is_credit_note:
+		if self.credit_note:
 			response = _add(root, "cac", "DiscrepancyResponse")
-			_add(response, "cbc", "ResponseCode", doc.get("uae_credit_note_reason_code") or "")
+			_add(response, "cbc", "ResponseCode", self.credit_note["reason_code"] or "")
 
 	def _references(self, root):
-		doc = self.doc
-		if self.is_credit_note and doc.get("return_against"):
-			original = frappe.db.get_value(
-				"Sales Invoice", doc.return_against, ["name", "posting_date"], as_dict=True
-			)
+		if self.credit_note and self.credit_note["preceding_number"]:
 			billing = _add(root, "cac", "BillingReference")
 			reference = _add(billing, "cac", "InvoiceDocumentReference")
-			_add(reference, "cbc", "ID", original.name)
-			_add(reference, "cbc", "IssueDate", getdate(original.posting_date).isoformat())
+			_add(reference, "cbc", "ID", self.credit_note["preceding_number"])
+			_add(reference, "cbc", "IssueDate", self.credit_note["preceding_date"])
 
 		if self.is_foreign:
 			reference = _add(root, "cac", "AdditionalDocumentReference")
@@ -733,6 +743,12 @@ class PintAEBuilder:
 			return None
 
 		return (self.doc.get("uae_free_zone_beneficiary_id") or "").strip()
+
+	@property
+	def _invoice_note(self) -> str | None:
+		if self.doc.get("uae_billing_frequency") == "Others":
+			return (self.doc.get("uae_invoice_note") or "").strip() or None
+		return None
 
 	@property
 	def _invoice_period(self) -> dict | None:

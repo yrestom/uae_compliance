@@ -321,7 +321,8 @@ class TestInvoiceValidation(PipelineTestCase):
 			[
 				{"item_code": "_Test EInv OOS", "rate": 200, "vat_rate": 0},
 				{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0},
-			]
+			],
+			uae_invoice_type="Commercial Invoice",
 		)
 		self.enable_microvista()
 		self.set_off_network_buyer()
@@ -341,6 +342,7 @@ class TestInvoiceValidation(PipelineTestCase):
 			self.assertEqual(json.loads(self.log_of(doc).payload)["type_code"], "480")
 			self.set_off_network_buyer()
 			credit = make_return_doc("Sales Invoice", doc.name)
+			credit.uae_invoice_type = "Commercial Credit Note"
 			credit.uae_credit_note_reason = "Returned"
 			credit.uae_credit_note_reason_code = "DL8.61.1.D"
 			credit.insert().submit()

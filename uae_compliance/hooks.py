@@ -300,6 +300,9 @@ doc_events = {
 	): {
 		"validate": "uae_compliance.uae_compliance.overrides.vat_checks.keep_item_tax_source",
 	},
+	"UAE Compliance Settings": {
+		"on_update": "uae_compliance.uae_compliance.setup.sales_item_tax_templates.create_sales_item_tax_templates",
+	},
 	"Company": {
 		"validate": "uae_compliance.uae_compliance.overrides.company.validate",
 		"on_update": "uae_compliance.uae_compliance.overrides.company.hide_erpnext_regional_fields",
@@ -316,6 +319,7 @@ doc_events = {
 	},
 	"Sales Invoice": {
 		"validate": "uae_compliance.uae_compliance.overrides.sales_invoice.validate",
+		"on_recurring": "uae_compliance.uae_compliance.overrides.sales_invoice.on_recurring",
 		"before_update_after_submit": "uae_compliance.uae_compliance.overrides.sales_invoice.before_update_after_submit",
 		"before_submit": [
 			"uae_compliance.uae_compliance.overrides.sales_invoice.before_submit",

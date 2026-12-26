@@ -620,6 +620,7 @@ def _build_payload(model: dict) -> dict:
 	tin = valid_uae_tin(buyer.get("tin", buyer["endpoint"]))
 	credit = model.get("credit_note") or {}
 	totals = model["totals"]
+	period = model.get("invoice_period") or {}
 
 	return {
 		"invoice": {
@@ -641,10 +642,10 @@ def _build_payload(model: dict) -> dict:
 			]
 			if credit.get("preceding_number")
 			else [],
-			"invoiceNote": None,
-			"frequencyOfBilling": (model.get("invoice_period") or {}).get("frequency"),
-			"invoicingPeriodStartDate": (model.get("invoice_period") or {}).get("start"),
-			"invoicingPeriodEndDate": (model.get("invoice_period") or {}).get("end"),
+			"invoiceNote": model.get("invoice_note"),
+			"frequencyOfBilling": period.get("frequency"),
+			"invoicingPeriodStartDate": period.get("start"),
+			"invoicingPeriodEndDate": period.get("end"),
 			"principleID": model.get("principal_id"),
 		},
 		"seller": {
@@ -705,6 +706,10 @@ def _build_payload(model: dict) -> dict:
 		"items": [
 			{
 				"invoiceLineIdentifier": str(line["id"]),
+				# Microvista creates a period on each line when a billing period is supplied.
+				# Omitting these dates creates empty line periods and fails IBR-CO-20.
+				"invoiceLinePeriodStartDate": period.get("start"),
+				"invoiceLinePeriodEndDate": period.get("end"),
 				"itemType": line["item_type_code"],
 				"itemClassificationSchemeIdentifier": "HS" if line["hs_code"] else None,
 				"itemClassificationIdentifier": line["hs_code"],

@@ -1,0 +1,246 @@
+"""The invoice type is a user choice checked before any accounting or ASP handoff."""
+
+import json
+from unittest.mock import patch
+
+import frappe
+from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+from uae_compliance.tests import enable_einvoicing
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import to_payload
+from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
+from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
+from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
+from uae_compliance.uae_compliance.einvoice.validators import validate_xml
+from uae_compliance.uae_compliance.overrides.sales_invoice import preview
+
+
+class TestSalesInvoiceType(PipelineTestCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("sales_invoice_type")
+		self.addCleanup(frappe.clear_document_cache, "UAE Compliance Settings", "UAE Compliance Settings")
+		self.addCleanup(frappe.db.rollback, save_point="sales_invoice_type")
+
+	def microvista(self):
+		enable_einvoicing(
+			self.company,
+			provider="Microvista",
+			endpoint_url="https://asp.example/",
+			client_id="test",
+			client_secret="test",
+		)
+
+	def assert_not_posted(self, doc):
+		self.assertEqual(frappe.db.get_value("Sales Invoice", doc.name, "docstatus"), 0)
+		self.assertFalse(
+			frappe.db.exists("GL Entry", {"voucher_type": "Sales Invoice", "voucher_no": doc.name})
+		)
+		self.assertIsNone(self.log_of(doc))
+
+	def assert_type_options(self, warning, selected, alternative):
+		self.assertIn("Invoice Type and VAT Category mismatch.", warning)
+		self.assertIn(
+			f"<br>If you intended to issue a {selected}, review the Item Tax Template on each affected row.",
+			warning,
+		)
+		self.assertIn(f"<br>If the VAT categories are correct, select {alternative}.", warning)
+		self.assertNotIn("Is Return", warning)
+
+	def test_draft_can_be_saved_but_wrong_type_cannot_post_or_send(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service", "rate": 500}], uae_invoice_type="")
+		for selected in ("", "Commercial Invoice", "Tax Credit Note", "Commercial Credit Note"):
+			with self.subTest(selected=selected), patch("frappe.enqueue") as enqueue:
+				doc.uae_invoice_type = selected
+				doc.save().reload()
+				self.assertEqual(doc.uae_invoice_type or "", selected)
+				details = preview(doc.as_json(), details=1)
+				self.assertTrue(details["applicable"])
+				self.assertFalse(details["errors"])
+				self.assertFalse(details["tax_warning"])
+				self.assertIn('data-field="uae_invoice_type"', details["warnings"])
+				if selected == "Tax Credit Note":
+					self.assertIn("Is Return is unchecked. Select Tax Invoice", details["warnings"])
+					self.assertNotIn("Item Tax Template", details["warnings"])
+				doc.flags.in_import = True
+				with self.assertRaisesRegex(EInvoiceError, "Invoice Type"):
+					doc.submit()
+				self.assert_not_posted(doc)
+				enqueue.assert_not_called()
+				doc.reload()
+
+		doc.uae_invoice_type = "Tax Invoice"
+		doc.save()
+		with patch("frappe.enqueue") as enqueue:
+			doc.submit()
+		self.assertTrue(enqueue.called)
+		self.assertEqual(doc.reload().grand_total, 525)
+		self.assertEqual(json.loads(self.log_of(doc).payload)["type_code"], "380")
+
+	def test_zero_rated_warning_explains_the_type_on_draft_and_submit(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Zero", "rate": 100, "vat_rate": 0} for _ in range(2)],
+			uae_invoice_type="Commercial Invoice",
+		)
+		self.assertEqual(doc.grand_total, 200)
+		warning = preview(doc.as_json(), details=1)["warnings"]
+		self.assertIn('data-field="uae_invoice_type"', warning)
+		self.assertIn("Rows 1 and 2 are Zero Rated (0% VAT).", warning)
+		self.assert_type_options(warning, "Commercial Invoice", "Tax Invoice")
+		self.assertIn("All items must be Exempt or Out of Scope.", warning)
+		with self.assertRaises(EInvoiceError) as error:
+			doc.submit()
+		self.assertIn(warning, str(error.exception))
+		self.assert_not_posted(doc)
+		doc.reload()
+		doc.uae_invoice_type = "Tax Invoice"
+		self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
+
+	def test_mixed_invoice_identifies_each_incompatible_category(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service"}, {"item_code": "_Test EInv Zero", "vat_rate": 0}],
+			uae_invoice_type="Commercial Invoice",
+		)
+		warning = preview(doc.as_json(), details=1)["warnings"]
+		self.assert_type_options(warning, "Commercial Invoice", "Tax Invoice")
+		self.assertIn("Row 1 is Standard Rated.", warning)
+		self.assertIn("Row 2 is Zero Rated (0% VAT).", warning)
+
+	def test_changing_type_preserves_and_reports_incompatible_flags(self):
+		doc = self.invoice()
+		doc.uae_invoice_type = "Commercial Invoice"
+		doc.uae_is_deemed_supply = 1
+		details = preview(doc.as_json(), details=1)
+		self.assertIn('data-field="uae_transaction_type"', details["warnings"])
+		self.assertIn("Deemed Supply", details["warnings"])
+		doc.save().reload()
+		self.assertTrue(doc.uae_is_deemed_supply)
+		with self.assertRaisesRegex(EInvoiceError, "Deemed Supply"):
+			doc.submit()
+		self.assert_not_posted(doc)
+
+	def test_vat_check_applies_even_to_excluded_sales(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service", "rate": 500}],
+			uae_invoice_type="",
+			uae_einvoice_exclusion="Sovereign Activity",
+		)
+		doc.set("taxes", [])
+		details = preview(doc.as_json(), details=1)
+		self.assertFalse(details["applicable"])
+		self.assertFalse(details["errors"])
+		self.assertEqual(details["warnings"], details["tax_warning"])
+		self.assertIn('data-field="taxes"', details["tax_warning"])
+		self.assertEqual(details["categories"], ["Standard Rated"])
+		doc.save().reload()
+		with self.assertRaisesRegex(EInvoiceError, "VAT"):
+			doc.submit()
+		self.assert_not_posted(doc)
+		doc.reload()
+		doc.append(
+			"taxes",
+			{"account_head": self.output, "charge_type": "On Net Total", "rate": 5, "description": "VAT"},
+		)
+		doc.save().submit()
+		self.assertFalse(doc.reload().uae_einvoice_applicable)
+
+	def test_auto_repeat_reuses_the_reference_choice_and_rechecks_it(self):
+		original, _enqueue = self.submit()
+		repeat = frappe._dict(frequency="Monthly")
+		invoice = frappe.copy_doc(original, ignore_no_copy=False)
+		self.assertFalse(invoice.uae_invoice_type)
+		invoice.docstatus = 0
+		invoice.set_posting_time = 1
+		invoice.posting_date = original.posting_date
+		invoice.run_method("on_recurring", reference_doc=original, auto_repeat_doc=repeat)
+		self.assertEqual(invoice.uae_invoice_type, "Tax Invoice")
+		with patch("frappe.enqueue"):
+			invoice.insert().submit()
+		self.assertEqual(json.loads(self.log_of(invoice).payload)["type_code"], "380")
+
+		original.uae_invoice_type = ""
+		legacy = frappe.copy_doc(original, ignore_no_copy=False)
+		legacy.run_method("on_recurring", reference_doc=original, auto_repeat_doc=repeat)
+		self.assertFalse(legacy.uae_invoice_type)
+
+	def test_mapped_credit_requires_its_own_choice(self):
+		original, _enqueue = self.submit()
+		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_credit_note_reason = "Returned"
+		credit.uae_credit_note_reason_code = "DL8.61.1.D"
+		credit.uae_invoice_type = "Commercial Credit Note"
+		credit.insert()
+		warning = preview(credit.as_json(), details=1)["warnings"]
+		self.assert_type_options(warning, "Commercial Credit Note", "Tax Credit Note")
+		self.assertIn("All items must be Exempt or Out of Scope.", warning)
+		with self.assertRaisesRegex(EInvoiceError, "Tax Credit Note"):
+			credit.submit()
+		self.assert_not_posted(credit)
+		credit.reload()
+		credit.uae_invoice_type = "Tax Credit Note"
+		with patch("frappe.enqueue"):
+			credit.save().submit()
+		self.assertEqual(json.loads(self.log_of(credit).payload)["type_code"], "381")
+
+	def test_legacy_fallback_only_when_no_recorded_type(self):
+		doc = self.invoice([{"item_code": "_Test EInv Exempt", "rate": 100}], uae_invoice_type="")
+		self.assertEqual(build_document(doc)[2]["type_code"], "480")
+		doc.uae_invoice_type = "Tax Invoice"
+		with self.assertRaisesRegex(EInvoiceError, "Invoice Type"):
+			build_document(doc)
+		with self.assertRaises(EInvoiceError) as error:
+			doc.submit()
+		self.assert_type_options(str(error.exception), "Tax Invoice", "Commercial Invoice")
+		self.assertIn("All items are Exempt or Out of Scope.", str(error.exception))
+
+	def test_tax_credit_note_with_only_exempt_items_offers_both_corrections(self):
+		doc = self.invoice([{"item_code": "_Test EInv Exempt", "rate": 100}])
+		doc.is_return = 1
+		doc.uae_invoice_type = "Tax Credit Note"
+		warning = preview(doc.as_json(), details=1)["warnings"]
+		self.assert_type_options(warning, "Tax Credit Note", "Commercial Credit Note")
+		self.assertIn("At least one item must be Standard Rated or Zero Rated.", warning)
+
+	def test_microvista_uses_tin_for_a_commercial_seller_without_trn(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Exempt", "rate": 100}], uae_invoice_type="Commercial Invoice"
+		)
+		self.microvista()
+		frappe.db.set_value("Company", self.company, "uae_trn", "")
+		xml, _, model = build_document(doc)
+		self.assertEqual(validate_xml(xml, provider="Microvista"), [])
+		self.assertIn("TRN", " ".join(validate_xml(xml)))
+		seller = to_payload(model)["seller"]
+		self.assertEqual(seller["tin"], "1234567890")
+		self.assertEqual(seller.get("vatIdentifier", ""), "")
+		tax_xml = build_document(self.invoice())[0]
+		self.assertIn("TRN", " ".join(validate_xml(tax_xml, provider="Microvista")))
+
+	def test_others_requires_a_dedicated_invoice_note(self):
+		doc = self.invoice(
+			uae_is_continuous_supply=1,
+			uae_invoice_period_start=self.date,
+			uae_invoice_period_end=self.date,
+			uae_billing_frequency="Others",
+			remarks="Internal remarks",
+		)
+		# The invoice fixture disables real providers. Switch only after creating the draft.
+		self.assertFalse(preview(doc.as_json(), details=1)["allow_other_frequency"])
+		self.microvista()
+		self.assertTrue(preview(doc.as_json(), details=1)["allow_other_frequency"])
+		for note in ("   ", "a" * 301):
+			doc.uae_invoice_note = note
+			with self.assertRaisesRegex(EInvoiceError, "Invoice Note"):
+				doc.submit()
+			self.assert_not_posted(doc)
+			doc.reload()
+
+		doc.uae_invoice_note = "Every ten days"
+		with patch("frappe.enqueue"):
+			doc.save().submit()
+		log = self.log_of(doc)
+		self.assertIn("<cbc:Note>Every ten days</cbc:Note>", log.xml)
+		invoice = to_payload(json.loads(log.payload))["invoice"]
+		self.assertEqual(invoice["frequencyOfBilling"], "OTH")
+		self.assertEqual(invoice["invoiceNote"], "Every ten days")
+		self.assertNotIn("Internal remarks", log.payload)
