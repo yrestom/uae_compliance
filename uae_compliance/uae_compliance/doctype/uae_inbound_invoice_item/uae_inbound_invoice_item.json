@@ -9,9 +9,15 @@
   "item_type",
   "seller_item_code",
   "buyer_item_code",
+  "source_uom",
   "item_column",
   "item_code",
+  "supplier_uom",
   "uom",
+  "price_base_qty_missing",
+  "confirmed_price_base_qty",
+  "uom_preview",
+  "apply_supplier_uom",
   "mapping_status",
   "purchasing_section",
   "purchase_order_item",
@@ -19,7 +25,6 @@
   "existing_receipt_item",
   "pricing_section",
   "qty",
-  "source_uom",
   "price_column",
   "price",
   "price_base_qty",
@@ -65,6 +70,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "source_uom",
+   "fieldtype": "Data",
+   "label": "Source UOM",
+   "read_only": 1
+  },
+  {
    "fieldname": "item_column",
    "fieldtype": "Column Break"
   },
@@ -77,12 +88,47 @@
    "width": "98"
   },
   {
+   "description": "Choose the item unit equal to one supplier unit. Check the pack size first.",
+   "fieldname": "supplier_uom",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Supplier Unit Equivalent",
+   "options": "UOM"
+  },
+  {
+   "description": "Unit for the purchase document.",
    "fieldname": "uom",
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "UOM",
    "options": "UOM",
    "width": "60"
+  },
+  {
+   "fieldname": "price_base_qty_missing",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Price Base Qty Missing from Microvista",
+   "read_only": 1
+  },
+  {
+   "depends_on": "price_base_qty_missing",
+   "description": "Enter the number of units covered by the price on the original e-invoice. If missing there, request a correction.",
+   "fieldname": "confirmed_price_base_qty",
+   "fieldtype": "Float",
+   "label": "Confirmed Price Base Qty",
+   "precision": "9"
+  },
+  {
+   "fieldname": "uom_preview",
+   "fieldtype": "HTML",
+   "hidden": 1
+  },
+  {
+   "fieldname": "apply_supplier_uom",
+   "fieldtype": "Button",
+   "hidden": 1,
+   "label": "Apply to Matching Rows"
   },
   {
    "fieldname": "mapping_status",
@@ -132,12 +178,6 @@
    "width": "60"
   },
   {
-   "fieldname": "source_uom",
-   "fieldtype": "Data",
-   "label": "Source UOM",
-   "read_only": 1
-  },
-  {
    "fieldname": "price_column",
    "fieldtype": "Column Break"
   },
@@ -152,6 +192,7 @@
    "width": "96"
   },
   {
+   "depends_on": "eval:!doc.price_base_qty_missing",
    "fieldname": "price_base_qty",
    "fieldtype": "Float",
    "label": "Price Base Qty",
@@ -243,7 +284,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-13 16:48:00.000000",
+ "modified": "2026-12-26 10:43:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "name": "UAE Inbound Invoice Item",
