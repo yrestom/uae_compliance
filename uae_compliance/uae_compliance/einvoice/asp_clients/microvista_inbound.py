@@ -144,6 +144,10 @@ def read_purchase(row, detail):
 
 
 def _purchase_item(line, credit):
+	# Preserve the distinction between omission and zero before saving the Float field.
+	base = line.get("itempricebasequantity")
+	if isinstance(base, str):
+		base = base.strip()
 	return {
 		"item_type": line.get("itemtype") if credit else None,
 		"line_id": line.get("invoicelineidentifier"),
@@ -153,7 +157,8 @@ def _purchase_item(line, credit):
 		"qty": line.get("invoicedquantity"),
 		"source_uom": line.get("invoicedquantityunitofmeasurecode"),
 		"price": line.get("itemnetprice"),
-		"price_base_qty": line.get("itempricebasequantity"),
+		"price_base_qty": base,
+		"price_base_qty_missing": base in (None, ""),
 		"price_base_uom": line.get("itempricebasequantityunitofmeasurecode"),
 		"allowance_amount": line.get("invoicelineallowanceamount"),
 		"charge_amount": line.get("invoicelinechargeamount"),

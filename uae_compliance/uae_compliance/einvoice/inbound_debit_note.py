@@ -50,6 +50,18 @@ def _original(doc, issues, lock):
 	return original
 
 
+def map_original_units(doc):
+	"""Use the original bill's unit for a return when it identifies one purchase UOM."""
+	original = _original(doc, [], False)
+	if not original:
+		return
+	for row in doc.items:
+		if row.flags.suggest_uom:
+			units = {item.uom for item in original.items if item.item_code == row.item_code}
+			if len(units) == 1:
+				row.uom = units.pop()
+
+
 def _existing_note(doc, invoices, current, issues):
 	linked = {pi.name: pi for pi in invoices if pi.docstatus != 2}
 	names = set(linked)
