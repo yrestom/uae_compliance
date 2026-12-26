@@ -4,6 +4,7 @@ from frappe.tests.utils import FrappeTestCase
 from uae_compliance.patches import fix_uae_form_positions, restore_v15_tax_sections
 from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS
 from uae_compliance.uae_compliance.constants.erpnext_uae_fields import ERPNEXT_UAE_FIELDS
+from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.setup import create_custom_fields, fill_unit_codes, hide_erpnext_uae_fields
 
 
@@ -22,6 +23,23 @@ class TestSetup(FrappeTestCase):
 		fill_unit_codes()
 		self.assertEqual(frappe.db.get_value("UOM", "Unit", "uae_uncefact_code"), "XPA")
 		self.assertEqual(frappe.db.get_value("UOM", "Inch", "uae_uncefact_code"), "")
+
+	def test_setup_seeds_box_and_outbound_preserves_custom_codes(self):
+		frappe.db.savepoint("box_codes")
+		self.addCleanup(frappe.clear_document_cache, "UOM", "Box")
+		self.addCleanup(frappe.clear_document_cache, "UOM", "Nos")
+		self.addCleanup(frappe.db.rollback, save_point="box_codes")
+		frappe.db.set_value("UOM", "Box", "uae_uncefact_code", "")
+		self.assertIsNone(get_unit_code("Box"))
+		fill_unit_codes()
+		self.assertEqual(frappe.db.get_value("UOM", "Box", "uae_uncefact_code"), "XBX")
+		self.assertEqual(get_unit_code("Box"), "XBX")
+
+		frappe.db.set_value("UOM", "Box", "uae_uncefact_code", "XPA")
+		frappe.db.set_value("UOM", "Nos", "uae_uncefact_code", "BX")
+		fill_unit_codes()
+		self.assertEqual(get_unit_code("Box"), "XPA")
+		self.assertEqual(get_unit_code("Nos"), "BX")
 
 	def test_custom_fields_exist_and_are_uae_prefixed(self):
 		create_custom_fields()
