@@ -25,7 +25,7 @@
 - [x] Transaction-type flags: summary (with its invoice period), continuous and disclosed agent billing (with the principal's TRN), checked against the official rules and the UBL schema. Microvista receives the period, frequency of billing and principal from its documentation's field names; summary, continuous and agent billing invoices were sent to its sandbox and Cleared (12 Oct 2026)
 - [x] Invoice types 380/480, credit notes 381/81; TaxCurrencyCode AED + `aedtotal-incl-vat` document reference
 - [x] Participant ID `0235:<TIN>` with predefined endpoints 9900000097/98/99; legal registration ID type (TL/EID/PAS/CD), with the issuing country for a passport
-- [ ] Self-billing (the buyer issues the invoice: types 389 and 261, a different CustomizationID, Purchase Invoices producing PINT documents, and provider support for sending as the buyer)
+- [ ] [Self-billing](#deferred-self-billing) (389 and 261) is deferred.
 - [x] No QR code; XML retained 5 years
 - [x] 7-year retention for real estate: tick **Real Estate** on the Item and its invoices are kept 7 years (inbound documents are kept 5). The period is stored on the log; ticking the item later extends the logs already issued for it
 - [x] Exclusions: B2C (customers that are individuals) are not e-invoiced; imports under the reverse charge are purchases and never produce a sales document
@@ -44,7 +44,14 @@
 - [x] Reverse charge documents for oil, natural gas, pure hydrocarbons, electronic devices and precious metals and stones (PR 6g)
 - [x] Margin scheme documents, invoices and credit notes (PR 6h), verified against the official rules and the Microvista sandbox
 - [x] Summary, continuous and agent billing documents
-- [ ] Self-billing documents. Tried on the Microvista sandbox (12 Oct 2026): `generate-invoice` with type 389 is accepted and Cleared, with the account as the seller or as the buyer, but the stored invoice comes back as type 380 (`get-invoice-details-by-id`), so Microvista issues a standard invoice and does not support self-billing through this API. Needs a provider that does
+
+## Deferred self-billing
+
+The project manager approved deferring this feature until the app is stable and the core invoicing workflows have been thoroughly tested. The user confirmed the decision on 26 December 2026.
+
+- **As buyer**, issue a self-billed invoice (389) from Purchase Invoice or a self-billed credit note (261) from Purchase Return under a prior written agreement with the supplier. Use the PINT AE self-billing profile. Keep these options out of Sales Invoice.
+- **As seller**, review incoming self-billed documents and match them to existing sales records or create the corresponding records. Do not send them again.
+- **Before implementation**, retest both types in the Microvista sandbox. Retrieve each document and verify the stored type and the buyer and seller roles. On 12 October 2026, Microvista cleared a 389 submission, but `get-invoice-details-by-id` returned 380 for both account roles.
 
 ## PR 6b: provider framework and sending pipeline
 - **UAE Compliance Settings** (one row per company: provider, environment, "E-Invoice From" date, endpoint, client ID, client secret as a Password, extra JSON configuration) and **UAE E-Invoice Log** (one per document: status, provider reference, idempotency key, attempts, next attempt, the XML, the provider's response, errors, retention date).
@@ -65,6 +72,10 @@
 - [x] Microvista adapter (PR 6d), verified against its sandbox: submit, duplicate recovery, polling to Cleared, a credit note, the inbound listing (14 received documents), and every case of PRs 6f and 6g (480, out of scope, free trade zone, deemed, e-commerce, reverse charge)
 - [ ] Production run with the live account (only the sandbox has been used)
 - [x] Prepare received invoices for purchasing, with editable local supplier, item and UOM links.
+- The user approved inbound unit matching phase 1 on 26 December 2026. Resolve the supplier unit separately from the purchase unit. This replaces the assumption that an unknown unit uses the selected purchase conversion. Recognize international names and codes, confirm ambiguous meanings in the row, preview conversions and reuse confirmations only across matching rows of this document. Keep order, receipt and original return quantities consistent. Cross-invoice matching remains deferred.
+- On 26 December 2026 the user approved replacing the assumed price basis of one. When Microvista omits a line's price base quantity, suggest a value from its amounts where possible and require staff to confirm the original quantity before purchasing. Keep the source unchanged and reconcile the net amount even when units match. Missing or invalid original quantities need a correction.
+- The same approval includes outbound Box compatibility. Default new Box codes to XBX and send legacy Box code BX as XBX. Preserve existing UOM records and custom codes. General code validation is deferred.
+- On 26 December 2026 the user approved searching **UN/ECE Code** on the **UOM** form by name or code from the local unit catalogue. Save only the selected code and keep manual entry available. No extra step is required on invoices.
 - [x] Offer an optional Purchase Order, Check Readiness, Create Purchase Invoice and Create Purchase Receipt. Staff review and save the native drafts.
 - [x] Inbound: a received document's XML goes through the app's own PINT AE checks (the same ones used before sending: not the full Schematron) and is flagged Invalid with the problems; a document delivered as a model, without XML, is not checked. An unknown currency no longer stops the run
 - [ ] Inbound: full validation of received documents against the official Schematron rules (not bundled; the checks run so far are a subset, so a Delivered document has not passed every rule)
