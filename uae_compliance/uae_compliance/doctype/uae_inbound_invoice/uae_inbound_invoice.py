@@ -10,13 +10,11 @@ from frappe.model.document import Document
 from frappe.utils import flt, getdate
 
 from uae_compliance.uae_compliance.constants.pint_ae import NO_VAT_CATEGORY_CODES
-from uae_compliance.uae_compliance.einvoice import inbound_purchase
+from uae_compliance.uae_compliance.einvoice import inbound_purchase, inbound_uom
 from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_transactions
 
 INVOICE = "UAE Inbound Invoice"
 LOG = "UAE E-Invoice Log"
-# Some Microvista quantities use unit names while their price bases use UN/ECE codes.
-UNIT_LABELS = {"one": "C62", "accounting unit": "E50", "group": "10", "kilogram": "KGM"}
 TAX_CATEGORY_LABELS = {
 	"Exempt": "E",
 	"Exempt from tax": "E",
@@ -131,17 +129,15 @@ class UAEInboundInvoice(Document):
 		units = get_allowed_uoms(items) if items else {}
 		uom_names = {uom for allowed in units.values() for uom in allowed}
 		uom_names.update(row.uom for row in self.items if row.uom)
-		unit_codes = dict(
-			frappe.get_all(
+		enabled = {
+			unit.name: unit
+			for unit in frappe.get_all(
 				"UOM",
 				filters={"name": ("in", list(uom_names)), "enabled": 1},
-				fields=["name", "uae_uncefact_code"],
-				as_list=True,
+				fields=["name", "uae_uncefact_code", "must_be_whole_number"],
 			)
-		)
+		}
 		self.flags.item_masters = {item.name: item for item in items}
-		self.flags.item_units = units
-		self.flags.unit_codes = unit_codes
 		self.flags.conflicting_items = set()
 		restrict = frappe.get_single_value("Stock Settings", "allow_uom_with_conversion_rate_defined_in_item")
 		for index, row in enumerate(self.items):
@@ -164,32 +160,56 @@ class UAEInboundInvoice(Document):
 			allowed = units.get(row.item_code, {})
 			if old and row.item_code != old.item_code and row.uom == old.uom and row.uom not in allowed:
 				row.uom = None
-			source = _unit_code(row.source_uom)
-			row.flags.source_unit = source
-			if auto_map and not row.uom and source:
-				matches = [u for u in allowed if u in unit_codes and source in (unit_codes[u], u.upper())]
-				if len(matches) == 1:
-					row.uom = matches[0]
+			if (
+				old
+				and (row.item_code != old.item_code or self.supplier != previous.supplier)
+				and row.supplier_uom == old.supplier_uom
+			):
+				row.supplier_uom = None
+			row.flags.suggest_uom = auto_map and not row.uom
+			issue = inbound_uom.resolve(
+				row, self.flags.item_masters.get(row.item_code), allowed, enabled, restrict, auto_map=auto_map
+			)
+			row.flags.uom_preview.issue = issue
+			row.mapping_status = "Needs Review" if issue else "Mapped"
+			if issue:
+				yield issue
 
-			row.mapping_status = "Needs Review"
-			if not allowed:
-				yield _("Row {0}: select an enabled purchase Item Code.").format(row.idx)
-			elif row.uom not in unit_codes or (restrict and row.uom not in allowed):
-				yield _("Row {0}: select a UOM for the item.").format(row.idx)
-			elif row.price_base_uom and source != _unit_code(row.price_base_uom):
-				yield _("Row {0}: check the different Source UOM and Price Base UOM.").format(row.idx)
-			else:
-				row.mapping_status = "Mapped"
+
+def _map_choices(doc, auto_map):
+	doc.set_mapping_issues(auto_map=auto_map)
+	if not auto_map:
+		return
+	before = [(row.item_code, row.uom) for row in doc.items]
+	if doc.document_type == "Invoice":
+		inbound_purchase.map_order(doc)
+	else:
+		doc.purchasing.map_original_units(doc)
+	if before != [(row.item_code, row.uom) for row in doc.items]:
+		doc.set_mapping_issues()
+
+
+@frappe.whitelist()
+def preview_uom(
+	name: str, row_name: str, item_code: str, uom: str | None = None, supplier_uom: str | None = None
+):
+	"""Preview unsaved local links using only the original received quantities and prices."""
+	doc = frappe.get_doc(INVOICE, name)
+	row = doc.get("items", {"name": row_name}, limit=1)
+	if not row:
+		frappe.throw(_("Reload the inbound invoice to review this line."))
+	doc.items = row
+	line = row[0]
+	line.item_code = item_code
+	line.uom = uom
+	line.supplier_uom = supplier_uom
+	_map_choices(doc, True)
+	return line.flags.uom_preview
 
 
 def recalculate(doc, *, auto_map=False):
 	"""Make suggestions only on save. Checking a purchase always uses the saved choices."""
-	doc.set_mapping_issues(auto_map=auto_map)
-	if auto_map and doc.document_type == "Invoice":
-		before = [(row.item_code, row.uom) for row in doc.items]
-		inbound_purchase.map_order(doc)
-		if before != [(row.item_code, row.uom) for row in doc.items]:
-			doc.set_mapping_issues()
+	_map_choices(doc, auto_map)
 	transactions = get_transactions(doc)
 	plan = doc.purchasing.purchase_plan(doc, transactions)
 	if doc.missing_totals:
@@ -238,6 +258,7 @@ def purchase_status(name: str):
 		"receipt_status": doc.receipt_status,
 		"review_reason": doc.review_reason,
 		"purchases": list(history.values()),
+		"uom_previews": {row.name: row.flags.uom_preview for row in doc.items},
 	}
 	if doc.document_type == "Credit Note":
 		result["original_inbound_invoice"] = doc.original_inbound_invoice()
@@ -338,11 +359,6 @@ def purchase_lines(name: str, is_order: bool):
 	return options
 
 
-def _unit_code(unit):
-	unit = (unit or "").strip()
-	return UNIT_LABELS.get(unit.lower(), unit.upper())
-
-
 def _same_lines(left, right, *, check_names=False):
 	if len(left) != len(right):
 		return False
@@ -380,6 +396,9 @@ def _source_issues(details, preparation):
 	if not details["number"] or not details["uuid"] or not (details["seller_tin"] or details["seller_trn"]):
 		yield _("Check the missing invoice or seller identifiers in the E-Invoice Log.")
 	for index, item in enumerate(preparation.get("items", []), 1):
+		# Frappe Float fields store an absent base and an explicit zero identically.
+		if item.get("price_base_qty") not in (None, "") and flt(item["price_base_qty"]) <= 0:
+			yield _("Row {0}: Price Base Qty must be positive when supplied.").format(index)
 		required = ["price", "qty", "source_uom", "net_amount", "tax_category"]
 		category = item.get("tax_category")
 		code = TAX_CATEGORY_LABELS.get(category, category)
