@@ -50,6 +50,8 @@ class TestSalesInvoiceType(PipelineTestCase):
 				self.assertFalse(details["errors"])
 				self.assertFalse(details["tax_warning"])
 				self.assertIn('data-field="uae_invoice_type"', details["warnings"])
+				if selected == "Tax Credit Note":
+					self.assertIn("Is Return is unchecked. Select Tax Invoice", details["warnings"])
 				doc.flags.in_import = True
 				with self.assertRaisesRegex(EInvoiceError, "Invoice Type"):
 					doc.submit()
@@ -64,6 +66,35 @@ class TestSalesInvoiceType(PipelineTestCase):
 		self.assertTrue(enqueue.called)
 		self.assertEqual(doc.reload().grand_total, 525)
 		self.assertEqual(json.loads(self.log_of(doc).payload)["type_code"], "380")
+
+	def test_zero_rated_warning_explains_the_type_on_draft_and_submit(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Zero", "rate": 100, "vat_rate": 0} for _ in range(2)],
+			uae_invoice_type="Commercial Invoice",
+		)
+		self.assertEqual(doc.grand_total, 200)
+		warning = preview(doc.as_json(), details=1)["warnings"]
+		self.assertIn('data-field="uae_invoice_type"', warning)
+		self.assertIn("Rows 1 and 2 are Zero Rated (0% VAT).", warning)
+		self.assertIn("Select Tax Invoice as the Invoice Type even when VAT is zero.", warning)
+		self.assertIn("Use Commercial Invoice only when all items are Exempt or Out of Scope.", warning)
+		self.assertNotIn("Is Return", warning)
+		with self.assertRaises(EInvoiceError) as error:
+			doc.submit()
+		self.assertIn(warning, str(error.exception))
+		self.assert_not_posted(doc)
+		doc.reload()
+		doc.uae_invoice_type = "Tax Invoice"
+		self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
+
+	def test_mixed_invoice_identifies_only_the_zero_rated_row(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service"}, {"item_code": "_Test EInv Zero", "vat_rate": 0}],
+			uae_invoice_type="Commercial Invoice",
+		)
+		warning = preview(doc.as_json(), details=1)["warnings"]
+		self.assertIn("Row 2 is Zero Rated (0% VAT).", warning)
+		self.assertNotIn("Row 1", warning)
 
 	def test_changing_type_preserves_and_reports_incompatible_flags(self):
 		doc = self.invoice()
@@ -129,6 +160,9 @@ class TestSalesInvoiceType(PipelineTestCase):
 		credit.uae_credit_note_reason_code = "DL8.61.1.D"
 		credit.uae_invoice_type = "Commercial Credit Note"
 		credit.insert()
+		warning = preview(credit.as_json(), details=1)["warnings"]
+		self.assertIn("Use Commercial Credit Note only when all items are Exempt or Out of Scope.", warning)
+		self.assertNotIn("Is Return", warning)
 		with self.assertRaisesRegex(EInvoiceError, "Tax Credit Note"):
 			credit.submit()
 		self.assert_not_posted(credit)
@@ -144,7 +178,9 @@ class TestSalesInvoiceType(PipelineTestCase):
 		doc.uae_invoice_type = "Tax Invoice"
 		with self.assertRaisesRegex(EInvoiceError, "Invoice Type"):
 			build_document(doc)
-		with self.assertRaisesRegex(EInvoiceError, "Commercial Invoice"):
+		with self.assertRaisesRegex(
+			EInvoiceError, "All items are Exempt or Out of Scope. Select Commercial Invoice"
+		):
 			doc.submit()
 
 	def test_microvista_uses_tin_for_a_commercial_seller_without_trn(self):

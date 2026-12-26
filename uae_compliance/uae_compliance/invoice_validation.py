@@ -4,7 +4,7 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_url_to_form, get_url_to_list, getdate
+from frappe.utils import cint, comma_and, flt, get_url_to_form, get_url_to_list, getdate
 
 from uae_compliance.uae_compliance.constants import SALES_REVERSE_CHARGE_TYPES
 from uae_compliance.uae_compliance.constants.pint_ae import CREDIT_REASONS
@@ -45,6 +45,32 @@ def _commercial_rows(rows):
 	return bool(rows) and all(row.uae_vat_category in ("Exempt", "Out of Scope") for row in rows)
 
 
+def _invoice_type_message(rows, selected, expected, is_return):
+	action = _("Select {0} as the Invoice Type.").format(_(expected))
+	if selected not in ("Tax Invoice", "Tax Credit Note", "Commercial Invoice", "Commercial Credit Note"):
+		return action
+	if is_return != (selected in ("Tax Credit Note", "Commercial Credit Note")):
+		reason = _("Is Return is checked.") if is_return else _("Is Return is unchecked.")
+		return f"{reason} {action}"
+
+	if selected in ("Tax Invoice", "Tax Credit Note"):
+		return _("All items are Exempt or Out of Scope. Select {0} as the Invoice Type.").format(_(expected))
+
+	rule = _("Use {0} only when all items are Exempt or Out of Scope.").format(_(selected))
+	zero_rows = [row.idx or i for i, row in enumerate(rows, 1) if row.uae_vat_category == "Zero Rated"]
+	if not zero_rows:
+		return f"{rule} {action}"
+
+	reason = (
+		_("Row {0} is Zero Rated (0% VAT).")
+		if len(zero_rows) == 1
+		else _("Rows {0} are Zero Rated (0% VAT).")
+	).format(comma_and(zero_rows, add_quotes=False))
+	return _("{0} Select {1} as the Invoice Type even when VAT is zero. {2}").format(
+		reason, _(expected), rule
+	)
+
+
 def submission_issues(doc, setting) -> tuple[str, str]:
 	"""Warn on drafts. Recheck the user's choice and ERPNext's final VAT before posting."""
 	rows = doc.get("items") or []
@@ -52,7 +78,8 @@ def submission_issues(doc, setting) -> tuple[str, str]:
 	if setting:
 		selected = doc.get("uae_invoice_type")
 		commercial = _commercial_rows(rows)
-		expected = invoice_type_for(is_return=bool(cint(doc.get("is_return"))), commercial=commercial)
+		is_return = bool(cint(doc.get("is_return")))
+		expected = invoice_type_for(is_return=is_return, commercial=commercial)
 		if not commercial and selected in ("Commercial Invoice", "Commercial Credit Note"):
 			# A change of type must not silently drop previously selected flags.
 			issues.extend(_commercial_flag_issues(doc))
@@ -60,12 +87,7 @@ def submission_issues(doc, setting) -> tuple[str, str]:
 			issues.append(_issue("uae_invoice_type", _("Select the Invoice Type before submitting.")))
 		elif rows and selected != expected:
 			issues.append(
-				_issue(
-					"uae_invoice_type",
-					_(
-						"Check Is Return and the item VAT categories. For these details select {0} as the Invoice Type."
-					).format(_(expected)),
-				)
+				_issue("uae_invoice_type", _invoice_type_message(rows, selected, expected, is_return))
 			)
 		if (
 			rows
