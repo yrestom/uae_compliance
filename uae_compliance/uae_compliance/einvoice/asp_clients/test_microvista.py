@@ -9,6 +9,7 @@ from uae_compliance.exceptions import (
 	ServiceProviderError,
 	ServiceProviderLimitExceededError,
 )
+from uae_compliance.tests import make_einvoice_item
 from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_CLEARED,
 	STATUS_DELIVERED,
@@ -617,6 +618,26 @@ class TestMicrovista(EInvoiceTestCase):
 		self.assertEqual(to_payload(model)["buyer"]["passportIssuingCountryCode"], "")
 		model["buyer"].update(legal_type="Passport", passport_country="OM")
 		self.assertEqual(to_payload(model)["buyer"]["passportIssuingCountryCode"], "OM")
+
+	def test_legacy_box_uses_xbx_for_xml_and_payload_without_converting_quantity(self):
+		frappe.db.savepoint("legacy_box")
+		self.addCleanup(frappe.clear_document_cache, "UOM", "Box")
+		self.addCleanup(frappe.db.rollback, save_point="legacy_box")
+		frappe.db.set_value("UOM", "Box", "uae_uncefact_code", "BX")
+		item = make_einvoice_item("_Test EInv Box")
+		item.reload()
+		item.append("uoms", {"uom": "Box", "conversion_factor": 24})
+		item.save()
+		doc = self.invoice([{"item_code": item.name, "qty": 10, "uom": "Box", "rate": 120}])
+		xml, _summary, model = build_document(doc)
+		self.assertEqual(xml.count(b'unitCode="XBX"'), 2)
+		self.assertEqual(model["lines"][0]["unit_code"], "XBX")
+		line = to_payload(model)["items"][0]
+		self.assertEqual(line["invoicedQuantityUnitOfMeasureCode"], "XBX")
+		self.assertEqual(
+			(line["invoicedQuantity"], line["itemNetPrice"], line["invoiceLineNetAmount"]), (10, 120, 1200)
+		)
+		self.assertEqual(frappe.db.get_value("UOM", "Box", "uae_uncefact_code"), "BX")
 
 	def test_payload_keeps_required_buyer_keys_and_drops_other_empties(self):
 		_xml, _summary, model = build_document(self.invoice(submit=True))
