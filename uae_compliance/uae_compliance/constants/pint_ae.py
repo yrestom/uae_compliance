@@ -111,7 +111,7 @@ UNIT_CODES = {
 	"Gram": "GRM",
 	"Litre": "LTR",
 	"Meter": "MTR",
-	"Box": "BX",
+	"Box": "XBX",
 	"Pair": "PR",
 	"Hour": "HUR",
 	"Day": "DAY",

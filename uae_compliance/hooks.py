@@ -28,7 +28,7 @@ add_to_apps_screen = [
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/uae_compliance/css/uae_compliance.css"
-app_include_js = "/assets/uae_compliance/js/party_quick_entry.js"
+app_include_js = "uae_party_quick_entry.bundle.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/uae_compliance/css/uae_compliance.css"
@@ -266,7 +266,8 @@ before_migrate = "uae_compliance.patches.check_version_compatibility.execute"
 before_tests = "uae_compliance.tests.before_tests"
 
 doctype_js = {
-	"Customer": "public/js/customer.js",
+	"UOM": "public/js/uom.js",
+	"Customer": ["public/js/customer_rules.js", "public/js/customer.js"],
 	"Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/item_tax_source.js"],
 	"Item Tax Template": "uae_compliance/client_scripts/item_tax_template.js",
 	"Supplier Quotation": "public/js/item_tax_source.js",

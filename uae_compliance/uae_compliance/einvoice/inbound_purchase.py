@@ -6,7 +6,6 @@ import frappe
 from erpnext.accounts.doctype.purchase_invoice import purchase_invoice
 from erpnext.buying.doctype.purchase_order import purchase_order
 from erpnext.buying.report.purchase_order_analysis.purchase_order_analysis import get_billed_qty_data
-from erpnext.stock.doctype.item.item import get_uom_conv_factor
 from erpnext.stock.doctype.purchase_receipt import purchase_receipt
 from erpnext.stock.get_item_details import get_item_warehouse
 from frappe import _
@@ -60,10 +59,8 @@ def map_order(doc):
 		if not item or (not row.item_code and row.idx in doc.flags.conflicting_items):
 			continue
 		row.item_code = item.item_code
-		if not row.uom:
-			code = frappe.db.get_value("UOM", item.uom, "uae_uncefact_code")
-			if row.flags.source_unit and row.flags.source_unit in (item.uom.upper(), code):
-				row.uom = item.uom
+		if row.flags.suggest_uom:
+			row.uom = item.uom
 		if row.uom:
 			row.purchase_order_item = item.name
 
@@ -72,7 +69,7 @@ def _order_item(row, items):
 	selected = row.purchase_order_item
 	ref = row.purchase_order_line_reference
 	candidates = [item for item in items if not row.item_code or item.item_code == row.item_code]
-	if row.uom:
+	if row.uom and not row.flags.suggest_uom:
 		candidates = [item for item in candidates if item.uom == row.uom]
 	if selected and any(item.name == selected for item in candidates):
 		candidates = [item for item in candidates if item.name == selected]
@@ -80,11 +77,12 @@ def _order_item(row, items):
 		candidates = [item for item in candidates if str(ref) in (str(item.idx), item.name)]
 	elif not row.item_code:
 		candidates = []
+	elif len(candidates) > 1 and row.uom:
+		candidates = [item for item in candidates if item.uom == row.uom]
 	return candidates[0] if len(candidates) == 1 else None
 
 
 def _line_data(doc, plan, issues):
-	codes = doc.flags.unit_codes
 	po_items = {item.name: item for item in plan.order.items} if plan.order else {}
 	for row in doc.items:
 		if row.mapping_status != "Mapped":
@@ -96,29 +94,12 @@ def _line_data(doc, plan, issues):
 				_("Row {0}: select the matching Purchase Order row for this item and UOM.").format(row.idx)
 			)
 			continue
-		units = doc.flags.item_units[item.name]
-		factor = units.get(row.uom) or get_uom_conv_factor(row.uom, item.stock_uom)
-		source = row.flags.source_unit
-		# A manual choice identifies a supplier unit with no local code. Where the source is
-		# known independently, convert its quantity rather than relabelling it.
-		factors = {value for unit, value in units.items() if source in (unit.upper(), codes.get(unit))}
-		if (
-			not factor
-			or (len(factors) > 1 and factor not in factors)
-			or (po and po.conversion_factor != factor)
-		):
+		conversion = row.flags.uom_preview
+		factor = conversion.factor
+		if po and po.conversion_factor != factor:
 			issues.append(_("Row {0}: check the item UOM conversion.").format(row.idx))
 			continue
-		if flt(row.qty) <= 0 or flt(row.price_base_qty) < 0:
-			issues.append(_("Row {0}: check the quantity and Price Base Qty.").format(row.idx))
-			continue
-		qty = flt(flt(row.qty) * (factors.pop() if len(factors) == 1 else factor) / factor, 9)
-		net = (
-			flt(row.qty) * flt(row.price) / (flt(row.price_base_qty) or 1)
-			+ flt(row.charge_amount)
-			- flt(row.allowance_amount)
-		)
-		rate = net / qty
+		qty, rate, net = conversion.qty, conversion.rate, conversion.net
 		if flt(net - flt(row.net_amount), row.precision("net_amount")):
 			plan.warnings.append(
 				_("Row {0}: price and adjustments give {1}, supplier net amount is {2}.").format(
@@ -538,7 +519,7 @@ def purchase_plan(doc, transactions, current=None):
 		receipt_issues=[],
 		warnings=[],
 	)
-	if doc.flags.mapping_issues is None or any(row.flags.source_unit is None for row in doc.items):
+	if doc.flags.mapping_issues is None or any(row.flags.uom_preview is None for row in doc.items):
 		doc.set_mapping_issues()
 	issues = list(doc.flags.mapping_issues)
 	_line_data(doc, plan, issues)
@@ -732,17 +713,32 @@ def purchase_warnings(doc, target, plan=None):
 	for item in target.items:
 		amounts[item.uae_inbound_invoice_item] += item.net_amount
 		quantities[item.uae_inbound_invoice_item] += item.qty
-	if target.doctype == PR and any(
-		flt(quantities[row.name] - (plan.lines[row.name].qty if plan else row.qty), 6) for row in doc.items
-	):
-		return warnings
+	partial = False
 	for row in doc.items:
-		if flt(amounts[row.name] - row.net_amount, row.precision("net_amount")):
+		expected_qty = plan.lines[row.name].qty if plan else row.qty
+		expected_net = row.net_amount
+		precision = row.precision("net_amount")
+		check_net = plan and (row.flags.uom_preview.converted or row.price_base_qty_missing)
+		if target.doctype == PR and flt(quantities[row.name] - expected_qty, 6):
+			partial = True
+			if not check_net or not quantities[row.name]:
+				continue
+			# Preserve the calculated rate on the accepted part of a delivery.
+			expected_net = flt(quantities[row.name] * plan.lines[row.name].rate, precision)
+		if flt(amounts[row.name] - expected_net, precision):
+			if check_net:
+				frappe.throw(
+					_(
+						"Row {0}: expected net amount {1}, purchase net amount {2}. Check the UOM conversion, price basis and rate. If rounding changes the amount, choose a compatible purchase UOM or check the rate precision."
+					).format(row.idx, expected_net, amounts[row.name])
+				)
 			warnings.append(
 				_("Row {0}: supplier net amount {1}, purchase net amount {2}.").format(
 					row.idx, row.net_amount, amounts[row.name]
 				)
 			)
+	if partial:
+		return []
 	account = get_input_vat_account(doc.company)
 	if account:
 		sources = {row.name: row for row in doc.items}
