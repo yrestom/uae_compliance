@@ -32,6 +32,12 @@ class UAEInboundInvoice(Document):
 		if previous and not _same_lines(previous.items, self.items, check_names=True):
 			frappe.throw(_("The received invoice lines cannot be changed. Edit the local links only."))
 
+		for row in self.items:
+			if row.confirmed_price_base_qty and not row.price_base_qty_missing:
+				frappe.throw(
+					_("Row {0}: only confirm a Price Base Qty omitted by Microvista.").format(row.idx)
+				)
+
 		if (
 			self.existing_invoice
 			and frappe.db.get_value("Purchase Invoice", self.existing_invoice, "docstatus") != 1
@@ -191,7 +197,12 @@ def _map_choices(doc, auto_map):
 
 @frappe.whitelist()
 def preview_uom(
-	name: str, row_name: str, item_code: str, uom: str | None = None, supplier_uom: str | None = None
+	name: str,
+	row_name: str,
+	item_code: str,
+	uom: str | None = None,
+	supplier_uom: str | None = None,
+	confirmed_price_base_qty: float | None = None,
 ):
 	"""Preview unsaved local links using only the original received quantities and prices."""
 	doc = frappe.get_doc(INVOICE, name)
@@ -203,6 +214,8 @@ def preview_uom(
 	line.item_code = item_code
 	line.uom = uom
 	line.supplier_uom = supplier_uom
+	if confirmed_price_base_qty is not None:
+		line.confirmed_price_base_qty = confirmed_price_base_qty
 	_map_choices(doc, True)
 	return line.flags.uom_preview
 

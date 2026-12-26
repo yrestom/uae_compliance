@@ -14,6 +14,8 @@
   "item_code",
   "supplier_uom",
   "uom",
+  "price_base_qty_missing",
+  "confirmed_price_base_qty",
   "uom_preview",
   "apply_supplier_uom",
   "mapping_status",
@@ -103,6 +105,21 @@
    "width": "60"
   },
   {
+   "fieldname": "price_base_qty_missing",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Price Base Qty Missing from Microvista",
+   "read_only": 1
+  },
+  {
+   "depends_on": "price_base_qty_missing",
+   "description": "Enter the number of units covered by the price on the original e-invoice. If missing there, request a correction.",
+   "fieldname": "confirmed_price_base_qty",
+   "fieldtype": "Float",
+   "label": "Confirmed Price Base Qty",
+   "precision": "9"
+  },
+  {
    "fieldname": "uom_preview",
    "fieldtype": "HTML",
    "hidden": 1
@@ -175,6 +192,7 @@
    "width": "96"
   },
   {
+   "depends_on": "eval:!doc.price_base_qty_missing",
    "fieldname": "price_base_qty",
    "fieldtype": "Float",
    "label": "Price Base Qty",
@@ -266,7 +284,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-26 10:06:30.360697",
+ "modified": "2026-12-26 10:43:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "name": "UAE Inbound Invoice Item",

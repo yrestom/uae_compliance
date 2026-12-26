@@ -192,6 +192,11 @@ frappe.ui.form.on("UAE Inbound Invoice Item", {
 		return show_uom(frm, locals[cdt][cdn]);
 	},
 
+	confirmed_price_base_qty(frm, cdt, cdn) {
+		delete frm.uom_previews[cdn];
+		return show_uom(frm, locals[cdt][cdn]);
+	},
+
 	async apply_supplier_uom(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		const matches = matching_rows(frm, row);
@@ -258,6 +263,8 @@ function matching_rows(frm, row) {
 		"source_uom",
 		"price_base_uom",
 		"price_base_qty",
+		"price_base_qty_missing",
+		"confirmed_price_base_qty",
 	];
 	return frm.doc.items.filter(
 		(other) => !other.supplier_uom && fields.every((key) => other[key] === row[key])
@@ -270,11 +277,19 @@ function preview_lines(row, view, currency) {
 	if (view.suggestion && !row.supplier_uom && view.needs_confirmation) {
 		lines.push(__("Check whether 1 {0} equals 1 {1}.", [row.source_uom, view.suggestion]));
 	}
+	if (view.suggested_price_base_qty) {
+		lines.push(
+			__("Suggested Price Base Qty: {0}. Verify it against the original e-invoice.", [
+				view.suggested_price_base_qty,
+			])
+		);
+	}
 	if (view.issue) {
 		lines.push(view.issue);
 	} else if (
 		view.qty != null &&
-		(view.needs_confirmation ||
+		(row.price_base_qty_missing ||
+			view.needs_confirmation ||
 			view.source_unit !== view.uom ||
 			(view.is_stock_item && view.stock_uom !== view.uom))
 	) {
@@ -315,6 +330,7 @@ async function show_uom(frm, row) {
 			item_code: row.item_code,
 			uom: row.uom || null,
 			supplier_uom: row.supplier_uom || null,
+			confirmed_price_base_qty: row.confirmed_price_base_qty || 0,
 		};
 		if (!row.supplier_uom) entry.toggle_display("supplier_uom", false);
 		entry.toggle_display("uom_preview", false);
@@ -324,7 +340,8 @@ async function show_uom(frm, row) {
 			frm.doc.name !== args.name ||
 			row.item_code !== args.item_code ||
 			(row.uom || null) !== args.uom ||
-			(row.supplier_uom || null) !== args.supplier_uom
+			(row.supplier_uom || null) !== args.supplier_uom ||
+			(row.confirmed_price_base_qty || 0) !== args.confirmed_price_base_qty
 		)
 			return;
 		frm.uom_previews[row.name] = view;

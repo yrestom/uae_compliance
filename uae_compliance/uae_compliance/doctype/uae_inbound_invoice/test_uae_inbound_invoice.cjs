@@ -279,3 +279,30 @@ test("discard an old conversion after the user selects another item", async () =
 	assert.equal(visible.supplier_uom, false);
 	assert.equal(entry.html, "&lt;Review TABLE>");
 });
+
+test("price suggestions require individual verification and update the live preview", async () => {
+	const { row, frm, frappe, expand, entry, trigger } = await form({
+		uom_previews: {
+			line: { suggested_price_base_qty: 12, issue: "Check the original" },
+		},
+	});
+	frm.doc.purchase_order = null;
+	Object.assign(row, {
+		price_base_qty_missing: 1,
+		qty: 120,
+		source_uom: "H87",
+	});
+	await expand();
+	assert.match(entry.html, /Suggested Price Base Qty: 12/);
+	assert.equal(row.confirmed_price_base_qty, undefined);
+	frappe.xcall = async (method, args) => {
+		assert.equal(method, path + ".preview_uom");
+		assert.equal(args.confirmed_price_base_qty, 12);
+		return { source_unit: "Nos", qty: 120, uom: "Nos", rate: 100 / 12 };
+	};
+	row.confirmed_price_base_qty = 12;
+	await trigger("confirmed_price_base_qty");
+	assert.match(entry.html, /120 Nos × AED 8.333/);
+	assert.doesNotMatch(entry.html, /Suggested Price/);
+	assert.equal(row.price_base_qty, undefined);
+});
