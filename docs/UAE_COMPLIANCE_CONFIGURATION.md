@@ -9,7 +9,9 @@
 ## Master data
 - Company, Customer and Supplier hold **TRN**, **TIN (Peppol)** and Arabic names. Address holds the emirate and designated zone.
 - **UAE Designated Zone** is seeded from secondary sources and is admin-editable; re-verify against the FTA legislation page.
-- **VAT Category** on Item, Item Tax Template and item rows (Standard Rated / Zero Rated / Exempt / Out of Scope; blank means defaulted later).
+- **VAT Category** comes from **Item Tax Template** for item exceptions. Select a template directly on a line or set a default in **Taxes** on **Item** or **Item Group**. Staff can review the resulting category on the Sales Invoice row.
+- After a UAE company has an **Output VAT Account**, installation, the upgrade patch and saving **UAE Compliance Settings** add missing [sales Item Tax Templates](UAE_COMPLIANCE_USER_GUIDE.md#choose-a-sales-item-tax-template). Use a ledger ERPNext accepts in **Item Tax Template**, normally an account of type **Tax**. An unsupported ledger prevents template creation for that row.
+- An enabled template for this company with the same VAT category, output account, rate and **Not Applicable** setting counts even under a local name. A 0% rate alone still permits a share of **Actual** VAT. The supplied 0% templates exclude the output account. If a name is taken, the new template has a numbered title. Existing templates and assignments stay unchanged. After changing accounts, review your existing item defaults and open drafts.
 - Item Tax Template has a **Fetch VAT Accounts** button that adds the company's Output/Input accounts.
 - **UAE Exemption Reason** is the list of VAT exemption reason codes (IBT-186). It starts with the four codes of the specification, and finance maintains it: nothing already edited is overwritten on migrate. The **VAT Exemption Reason** is a Link to it on the Item Tax Template, the Item and the item rows. An exempt row takes the reason of its Item Tax Template, else of its Item, and an exempt row without one blocks saving an in-scope e-invoice.
 - Each e-invoice line uses the **UN/ECE Code** (`uae_uncefact_code`) on its **UOM**. UAE Compliance fills blank codes at installation. If you install the app before ERPNext setup, it also fills codes when the setup wizard finishes. Existing sites get a one-time update on migration. The app preserves codes you entered and fills blanks only for existing units named Nos (H87), Unit, Kg, Gram, Litre, Meter, Box, Pair, Hour, Day, Month or Pkt. Enter any missing codes on the UOM before saving an e-invoice. There is no fallback to H87.
@@ -26,6 +28,26 @@ Create a **UAE VAT Return** for the company and period, then **Generate Return**
 
 ## E-invoicing
 Open **UAE Compliance Settings** and add a row per company: tick **Enabled**, choose the **Provider** and **Environment** (Sandbox or Production), set **E-Invoice From** (invoices dated earlier are not sent), and fill in the provider's connection fields. **Retry Limit** (default 5) applies to all companies. **Block Cancellation After an E-Invoice Was Sent** (off by default) refuses to cancel any invoice whose sending was attempted, including a rejected one, so that a credit note is issued instead. **Exclude Sales Within the VAT Group** leaves out sales to a customer that is an internal customer (Represents Company) of another member of the invoicing company's UAE Tax Group, up to the date in **Exclude Until** (31 December 2028 for 24 months from 1 January 2027). **Require HSN/SAC Code on Items** is on by default. The company needs its **TIN (Peppol)** (the Peppol endpoint, 10 digits), TRN and **Legal Registration** (type and ID: Trade License with its issuing authority, Emirates ID, Passport with its issuing country, or Cabinet Decision). Invoices to individuals and to customers whose Buyer Category is B2C are not e-invoiced.
+
+**Imports, API and automated billing.** Before submitting an in-scope Sales Invoice, supply `uae_invoice_type` with the exact text **Tax Invoice** or **Commercial Invoice**. For `is_return = 1`, use **Tax Credit Note** or **Commercial Credit Note**. Send the label in English. The app maps it to the provider code. Follow the [line category rules](UAE_COMPLIANCE_USER_GUIDE.md#create-a-sales-invoice) and include this field in any process that submits automatically. Previously submitted documents need no backfill or resubmission.
+
+| Source of an in-scope invoice | Before turning on automatic submission |
+|---|---|
+| **Auto Repeat** | The new invoice reuses the **Invoice Type** selected on the reference. If the reference has no type, clear **Submit on Creation** and choose the type on each draft. Review recurring dates, items and taxes before enabling submission. |
+| **Subscription** | Clear **Submit Generated Invoices** to review each draft unless an integration supplies the type before submission. |
+| **POS closing** | ERPNext submits the consolidated invoice or credit note during closing. Test the closing process for business customers in Sandbox. If it cannot supply the type, use **Sales Invoice** for those in-scope transactions. |
+
+**Transaction Type** on Desk edits the existing checkboxes. For imports and API calls set the relevant fields to 1 and leave the rest clear. The app calculates **Export** and **Simplified Tax Invoice**.
+
+| Selection | Field |
+|---|---|
+| Supply Involving Free Trade Zone | `uae_is_free_zone_supply` |
+| Supply through E-commerce | `uae_is_ecommerce_supply` |
+| Continuous Supply | `uae_is_continuous_supply` |
+| Disclosed Agent Billing | `uae_is_agent_billing` |
+| Summary Invoice | `uae_is_summary_invoice` |
+| Profit Margin Scheme | `uae_is_margin_scheme` |
+| Deemed Supply | `uae_is_deemed_supply` |
 
 **When to send.** In **Company** → **UAE Compliance**, leave **Manual E-Invoice Submission** off for automatic sending on **Submit** (the default). To send separately, check it and save the company. Each eligible Sales Invoice or credit note submitted from then on posts normally and waits at **Pending Submission**. Open the invoice and choose **Send E-Invoice** to queue it. Changing this option affects future submissions only. It leaves existing invoices, validation, retries and incoming documents unchanged.
 

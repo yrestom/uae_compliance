@@ -1,7 +1,7 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from uae_compliance.patches import enable_uom_code_search, fix_uae_form_positions
+from uae_compliance.patches import enable_uom_code_search, fix_uae_form_positions, sales_invoice_details
 from uae_compliance.uae_compliance.constants.custom_fields import CUSTOM_FIELDS
 from uae_compliance.uae_compliance.constants.erpnext_uae_fields import ERPNEXT_UAE_FIELDS
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code, get_unit_options
@@ -154,6 +154,28 @@ class TestSetup(FrappeTestCase):
 		)
 		self.assertEqual(sales.get_field("uae_type_section").insert_after, "uae_einvoice_exclusion_reason")
 
+		self.assertTrue(sales.get_field("uae_type_section").hidden)
+		self.assertLess(fields.index("uae_invoice_type"), fields.index("accounting_dimensions_section"))
+		self.assertLess(fields.index("uae_transaction_type"), fields.index("uae_supply_date"))
+		self.assertLess(fields.index("uae_credit_note_section"), fields.index("items"))
+		self.assertLess(fields.index("taxes_section"), fields.index("uae_emirate"))
+		self.assertLess(fields.index("uae_rc_section"), fields.index("taxes"))
+		self.assertIn("Others", sales.get_field("uae_billing_frequency").options.splitlines())
+
+	def test_invoice_details_upgrade_preserves_custom_positions_and_labels(self):
+		frappe.db.savepoint("before_invoice_layout")
+		self.addCleanup(frappe.clear_cache, doctype="Sales Invoice")
+		self.addCleanup(frappe.db.rollback, save_point="before_invoice_layout")
+		supply = "Sales Invoice-uae_supply_date"
+		principal = "Sales Invoice-uae_principal_trn"
+		frappe.db.set_value("Custom Field", supply, {"label": "Local Supply", "insert_after": "uae_tab"})
+		frappe.db.set_value("Custom Field", principal, "insert_after", "customer")
+
+		sales_invoice_details.execute()
+		self.assertEqual(frappe.db.get_value("Custom Field", supply, "insert_after"), "uae_cb_details_2")
+		self.assertEqual(frappe.db.get_value("Custom Field", supply, "label"), "Local Supply")
+		self.assertEqual(frappe.db.get_value("Custom Field", principal, "insert_after"), "customer")
+
 	def test_uae_form_upgrade_preserves_site_edits(self):
 		frappe.db.savepoint("before_form_upgrade")
 		self.addCleanup(frappe.db.rollback, save_point="before_form_upgrade")
@@ -177,8 +199,8 @@ class TestSetup(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Custom Field", name, "insert_after"), "accounting_tab")
 		self.assertEqual(frappe.db.get_value("Custom Field", name, "label"), "Local Registration")
 
-	def test_emirate_is_read_only_after_upgrade(self):
-		"""An existing site stored the VAT Emirate with fetch_if_empty; the upgrade must clear it."""
+	def test_only_sales_invoice_allows_changing_the_vat_emirate(self):
+		"""Keep the default address fetch locked on orders and deliveries."""
 		for doctype in ("Sales Invoice", "Sales Order", "Delivery Note"):
 			name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": "uae_emirate"})
 			frappe.db.set_value("Custom Field", name, {"fetch_if_empty": 1, "read_only": 0})
@@ -190,7 +212,7 @@ class TestSetup(FrappeTestCase):
 				{"dt": doctype, "fieldname": "uae_emirate"},
 				["fetch_if_empty", "read_only"],
 			)
-			self.assertEqual(tuple(values), (0, 1), doctype)
+			self.assertEqual(tuple(values), (1, 0) if doctype == "Sales Invoice" else (0, 1), doctype)
 
 	def test_no_doctype_name_clashes_with_other_apps(self):
 		ours = frappe.get_all("DocType", filters={"module": "UAE Compliance"}, pluck="name")

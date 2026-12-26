@@ -4,15 +4,20 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_url_to_form, get_url_to_list, getdate
+from frappe.utils import cint, comma_and, flt, get_url_to_form, get_url_to_list, getdate
 
 from uae_compliance.uae_compliance.constants import SALES_REVERSE_CHARGE_TYPES
 from uae_compliance.uae_compliance.constants.pint_ae import CREDIT_REASONS
 from uae_compliance.uae_compliance.einvoice.buyer import buyer_issues, buyer_trn
-from uae_compliance.uae_compliance.einvoice.pint_ae_builder import PintAEBuilder, get_item_gtin
+from uae_compliance.uae_compliance.einvoice.pint_ae_builder import (
+	PintAEBuilder,
+	get_item_gtin,
+	invoice_type_for,
+)
 from uae_compliance.uae_compliance.einvoice.unit_codes import get_unit_code
 from uae_compliance.uae_compliance.einvoice.validators import require_hsn_sac_code
 from uae_compliance.uae_compliance.overrides.party import customer_issues
+from uae_compliance.uae_compliance.overrides.sales_vat import get_sales_vat_issues
 from uae_compliance.uae_compliance.utils.company import UAE
 
 
@@ -29,13 +34,109 @@ def _issue(field, reason, doctype=None, name=None, row=None):
 			f'<button type="button" class="btn btn-link p-0 uae-invoice-field" '
 			f'data-field="{field}" data-row="{cint(row)}">{escape(label)}</button>'
 		)
-	return f"<li>{link} — {escape(reason)}</li>"
+	reason = escape(reason).replace("\n", "<br>")
+	return f"<li>{link} — {reason}</li>"
+
+
+def _as_list(issues):
+	return "<ul>" + "".join(issues) + "</ul>" if issues else ""
+
+
+def _commercial_rows(rows):
+	return bool(rows) and all(row.uae_vat_category in ("Exempt", "Out of Scope") for row in rows)
+
+
+def _invoice_type_message(rows, selected, expected, is_return):
+	action = _("Select {0} as the Invoice Type.").format(_(expected))
+	if selected not in ("Tax Invoice", "Tax Credit Note", "Commercial Invoice", "Commercial Credit Note"):
+		return action
+	if is_return != (selected in ("Tax Credit Note", "Commercial Credit Note")):
+		reason = _("Is Return is checked.") if is_return else _("Is Return is unchecked.")
+		return f"{reason} {action}"
+
+	details = [_("Invoice Type and VAT Category mismatch.")]
+	if selected in ("Tax Invoice", "Tax Credit Note"):
+		details.append(_("All items are Exempt or Out of Scope."))
+		rule = _("At least one item must be Standard Rated or Zero Rated.")
+	else:
+		rule = _("All items must be Exempt or Out of Scope.")
+		for category, label in (
+			("Standard Rated", _("Standard Rated")),
+			("Zero Rated", _("Zero Rated (0% VAT)")),
+		):
+			numbers = [row.idx or i for i, row in enumerate(rows, 1) if row.uae_vat_category == category]
+			if numbers:
+				message = _("Row {0} is {1}.") if len(numbers) == 1 else _("Rows {0} are {1}.")
+				details.append(message.format(comma_and(numbers, add_quotes=False), label))
+
+	review = _("If you intended to issue a {0}, review the Item Tax Template on each affected row.").format(
+		_(selected)
+	)
+	change = _("If the VAT categories are correct, select {0}.").format(_(expected))
+	return "\n".join((" ".join(details), f"{review} {rule}", change))
+
+
+def submission_issues(doc, setting) -> tuple[str, str]:
+	"""Warn on drafts. Recheck the user's choice and ERPNext's final VAT before posting."""
+	rows = doc.get("items") or []
+	issues = []
+	if setting:
+		selected = doc.get("uae_invoice_type")
+		commercial = _commercial_rows(rows)
+		is_return = bool(cint(doc.get("is_return")))
+		expected = invoice_type_for(is_return=is_return, commercial=commercial)
+		if not commercial and selected in ("Commercial Invoice", "Commercial Credit Note"):
+			# A change of type must not silently drop previously selected flags.
+			issues.extend(_commercial_flag_issues(doc))
+		if not selected:
+			issues.append(_issue("uae_invoice_type", _("Select the Invoice Type before submitting.")))
+		elif rows and selected != expected:
+			issues.append(
+				_issue("uae_invoice_type", _invoice_type_message(rows, selected, expected, is_return))
+			)
+		if (
+			rows
+			and not (setting.provider == "Microvista" and commercial)
+			and not frappe.get_cached_value("Company", doc.company, "uae_trn")
+		):
+			issues.append(
+				_issue(
+					"uae_trn", _("The seller has no VAT registration number (TRN)."), "Company", doc.company
+				)
+			)
+		if doc.get("uae_billing_frequency") == "Others":
+			note = (doc.get("uae_invoice_note") or "").strip()
+			if setting.provider != "Microvista":
+				issues.append(
+					_issue(
+						"uae_billing_frequency",
+						_(
+							"This integration supports Others only for Microvista. Select a different Frequency of Billing."
+						),
+					)
+				)
+			elif not note:
+				issues.append(_issue("uae_invoice_note", _("Explain the billing frequency in Invoice Note.")))
+			elif len(note) > 300:
+				issues.append(
+					_issue("uae_invoice_note", _("Shorten Invoice Note to 300 characters for Microvista."))
+				)
+
+	vat = (
+		[
+			_issue("item_tax_template" if idx else "taxes", reason, row=idx)
+			for idx, reason in get_sales_vat_issues(doc, electronic=bool(setting))
+		]
+		if rows
+		else []
+	)
+	return _as_list(issues + vat), _as_list(vat)
 
 
 def invoice_issues(doc, setting) -> str:
 	"""The invoice has already been checked for scope and had its VAT categories and export flag set."""
 	rows = doc.get("items") or []
-	commercial = bool(rows) and all(row.uae_vat_category in ("Exempt", "Out of Scope") for row in rows)
+	commercial = _commercial_rows(rows)
 	customer = frappe.get_doc("Customer", doc.customer)
 	issues = []
 	buyer = dict(customer_issues(customer))
@@ -61,7 +162,7 @@ def invoice_issues(doc, setting) -> str:
 	issues.extend(_document_issues(doc, commercial))
 	issues.extend(_supply_issues(doc, setting.provider))
 	issues.extend(_line_issues(doc, rows))
-	return "<ul>" + "".join(issues) + "</ul>" if issues else ""
+	return _as_list(issues)
 
 
 def _address_issues(doc):
@@ -104,20 +205,24 @@ def _address_issues(doc):
 				yield _issue(key, _("Enter {0} for the {1}.").format(title, label), "Address", name)
 
 
+def _commercial_flag_issues(doc):
+	for field, label in (
+		("uae_is_summary_invoice", _("Summary Invoice")),
+		("uae_is_margin_scheme", _("Profit Margin Scheme")),
+		("uae_is_deemed_supply", _("Deemed Supply")),
+	):
+		if doc.get(field):
+			yield _issue(
+				"uae_transaction_type",
+				_(
+					"Remove {0} from Transaction Type or review the Invoice Type and item VAT categories."
+				).format(label),
+			)
+
+
 def _document_issues(doc, commercial):
 	if commercial:
-		for field, label in (
-			("uae_is_summary_invoice", _("Summary Invoice")),
-			("uae_is_margin_scheme", _("Profit Margin Scheme")),
-			("uae_is_deemed_supply", _("Deemed Supply")),
-		):
-			if doc.get(field):
-				yield _issue(
-					field,
-					_(
-						"Clear {0} or add a taxable line. It cannot apply to a commercial invoice or credit note."
-					).format(label),
-				)
+		yield from _commercial_flag_issues(doc)
 
 	if doc.get("is_return"):
 		reason = doc.get("uae_credit_note_reason_code")
@@ -213,6 +318,12 @@ def _line_issues(doc, rows):
 			yield _issue(
 				"uae_margin_purchase_price",
 				_("Enter the Margin Scheme Purchase Price to calculate VAT on the margin."),
+				row=idx,
+			)
+		if doc.get("uae_is_margin_scheme") and row.uae_vat_category != "Standard Rated":
+			yield _issue(
+				"item_tax_template",
+				_("Profit Margin Scheme requires Standard Rated items. Check the Item Tax Template."),
 				row=idx,
 			)
 		if reverse and row.uae_vat_category != "Standard Rated":

@@ -299,6 +299,14 @@ class TestOmegaOne(EInvoiceTestCase):
 		self.assertEqual(sent["reference"], "SINV-2")
 		self.assertNotIn("lines", sent)
 
+	def test_volume_discount_never_searches_for_a_blank_invoice_reference(self):
+		document = self.document()
+		document.model["credit_note"] = {"reason_code": "VD", "preceding_number": None}
+		fake = FakeOmega({("GET", "/credit-notes"): page([])})
+		with patch(REQUEST, fake), self.assertRaisesRegex(ProviderRejectedError, "original invoice"):
+			self.provider.submit(document, "LOG-3")
+		self.assertEqual(fake.paths(), ["GET /credit-notes"])
+
 	def test_a_credit_note_for_an_unknown_invoice_is_refused(self):
 		document = self.document()
 		model = {**document.model, "credit_note": {"preceding_number": "SINV-9"}}
