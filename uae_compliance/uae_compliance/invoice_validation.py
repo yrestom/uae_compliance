@@ -34,7 +34,8 @@ def _issue(field, reason, doctype=None, name=None, row=None):
 			f'<button type="button" class="btn btn-link p-0 uae-invoice-field" '
 			f'data-field="{field}" data-row="{cint(row)}">{escape(label)}</button>'
 		)
-	return f"<li>{link} — {escape(reason)}</li>"
+	reason = escape(reason).replace("\n", "<br>")
+	return f"<li>{link} — {reason}</li>"
 
 
 def _as_list(issues):
@@ -53,22 +54,26 @@ def _invoice_type_message(rows, selected, expected, is_return):
 		reason = _("Is Return is checked.") if is_return else _("Is Return is unchecked.")
 		return f"{reason} {action}"
 
+	details = [_("Invoice Type and VAT Category mismatch.")]
 	if selected in ("Tax Invoice", "Tax Credit Note"):
-		return _("All items are Exempt or Out of Scope. Select {0} as the Invoice Type.").format(_(expected))
+		details.append(_("All items are Exempt or Out of Scope."))
+		rule = _("At least one item must be Standard Rated or Zero Rated.")
+	else:
+		rule = _("All items must be Exempt or Out of Scope.")
+		for category, label in (
+			("Standard Rated", _("Standard Rated")),
+			("Zero Rated", _("Zero Rated (0% VAT)")),
+		):
+			numbers = [row.idx or i for i, row in enumerate(rows, 1) if row.uae_vat_category == category]
+			if numbers:
+				message = _("Row {0} is {1}.") if len(numbers) == 1 else _("Rows {0} are {1}.")
+				details.append(message.format(comma_and(numbers, add_quotes=False), label))
 
-	rule = _("Use {0} only when all items are Exempt or Out of Scope.").format(_(selected))
-	zero_rows = [row.idx or i for i, row in enumerate(rows, 1) if row.uae_vat_category == "Zero Rated"]
-	if not zero_rows:
-		return f"{rule} {action}"
-
-	reason = (
-		_("Row {0} is Zero Rated (0% VAT).")
-		if len(zero_rows) == 1
-		else _("Rows {0} are Zero Rated (0% VAT).")
-	).format(comma_and(zero_rows, add_quotes=False))
-	return _("{0} Select {1} as the Invoice Type even when VAT is zero. {2}").format(
-		reason, _(expected), rule
+	review = _("If you intended to issue a {0}, review the Item Tax Template on each affected row.").format(
+		_(selected)
 	)
+	change = _("If the VAT categories are correct, select {0}.").format(_(expected))
+	return "\n".join((" ".join(details), f"{review} {rule}", change))
 
 
 def submission_issues(doc, setting) -> tuple[str, str]:
