@@ -192,6 +192,63 @@
 		);
 	}
 
+	function isCommercial(doc) {
+		return (
+			!doc.docstatus &&
+			doc.uae_invoice_type ===
+				(doc.is_return ? "Commercial Credit Note" : "Commercial Invoice")
+		);
+	}
+
+	function templateChange(row, template) {
+		return { row, template, itemCode: row.item_code, previous: row.item_tax_template };
+	}
+
+	// Use the same item event as a manual selection. ERPNext loads the tax map and
+	// recalculates totals without replacing the invoice's other charges.
+	async function setTemplates(frm, changes) {
+		const doc = frm.doc;
+		for (const { row, template, itemCode, previous } of changes) {
+			if (frm.doc !== doc || !isCommercial(doc)) return;
+			// Each lookup can finish after the user edits another row.
+			if (
+				doc.items[row.idx - 1] !== row ||
+				row.item_code !== itemCode ||
+				row.item_tax_template !== previous
+			) {
+				continue;
+			}
+			await frappe.model.set_value(row.doctype, row.name, "item_tax_template", template);
+		}
+	}
+
+	function offerCommercialCorrection(frm, result) {
+		const doc = frm.doc;
+		if (!result.out_of_scope_templates || !isCommercial(doc)) return;
+		frm.uae_commercial_doc = doc;
+		if (frm.read_only || frm.fields_dict.items.get_status() !== "Write") return;
+
+		const changes = [];
+		for (const [index, template] of result.out_of_scope_templates.entries()) {
+			if (template) changes.push(templateChange(doc.items[index], template));
+		}
+		if (!changes.length) return;
+		const revision = frm.uae_check_revision;
+		frm.add_custom_button(__("Apply Out of Scope"), () => {
+			frappe.confirm(
+				__(
+					"Apply Out of Scope to rows {0}? This replaces their Item Tax Templates and recalculates VAT. Continue only if these supplies are outside the scope of VAT.",
+					[changes.map(({ row }) => row.idx).join(", ")]
+				),
+				() => {
+					if (frm.doc === doc && revision === frm.uae_check_revision) {
+						return setTemplates(frm, changes);
+					}
+				}
+			);
+		});
+	}
+
 	function applyPreview(frm, result) {
 		if (result.applicable === undefined) return;
 		const doc = frm.doc;
@@ -204,6 +261,7 @@
 			.find(".control-label")
 			.toggleClass("reqd", result.applicable);
 		showOtherFrequency(frm, result.allow_other_frequency);
+		offerCommercialCorrection(frm, result);
 
 		// Refresh derived read-only displays without making a saved invoice dirty.
 		if (Boolean(doc.uae_is_export) !== Boolean(result.export)) {
@@ -224,14 +282,45 @@
 		}
 	}
 
-	function checkDraft(frm) {
+	function preview(frm) {
 		return frappe.call({
 			method: "uae_compliance.uae_compliance.overrides.sales_invoice.preview",
 			args: { invoice: JSON.stringify(frm.doc), details: 1 },
 		});
 	}
 
+	async function checkDraft(frm, saving = false) {
+		const doc = frm.doc;
+		const revision = frm.uae_check_revision;
+		const response = await preview(frm);
+		if (frm.doc !== doc || revision !== frm.uae_check_revision) return response;
+		const pending = frm.uae_template_defaults;
+		frm.uae_template_defaults = null;
+		const templates = response.message.out_of_scope_templates;
+		if (!pending || !templates || !isCommercial(doc) || frm.read_only) return response;
+
+		// Only newly selected items default. Switching the type of an existing
+		// invoice must leave its rows alone until the user confirms a correction.
+		const changes = [];
+		for (const [index, row] of doc.items.entries()) {
+			const entry = pending.get(row.name);
+			if (!entry || entry.item_code !== row.item_code || row.item_tax_template) continue;
+			const template = entry.template || templates[index];
+			if (template) changes.push(templateChange(row, template));
+		}
+		if (changes.length) {
+			await setTemplates(frm, changes);
+			// The new template event queues another preview. Save needs its errors now.
+			if (saving) return preview(frm);
+		}
+		return response;
+	}
+
 	function clearWarning(frm) {
+		if (frm.uae_commercial_doc) {
+			frm.remove_custom_button(__("Apply Out of Scope"));
+			frm.uae_commercial_doc = null;
+		}
 		frm.uae_warning?.remove();
 		frm.uae_warning = null;
 		frm.uae_tax_warning?.remove();
@@ -313,7 +402,21 @@
 					if (cur_frm === frm) goToField(frm, event.currentTarget.dataset);
 				});
 		},
+		onload_post_render(frm) {
+			// ERPNext registers its per-item query in onload. Keep its original
+			// company, item, date and rate filters for both kinds of invoice.
+			const original = frm.fields_dict.items.grid.get_field("item_tax_template").get_query;
+			frm.set_query("item_tax_template", "items", (doc, cdt, cdn) => {
+				const options = original(doc, cdt, cdn);
+				if (frm.uae_commercial_doc !== doc || !isCommercial(doc)) return options;
+				return {
+					...options,
+					query: "uae_compliance.uae_compliance.overrides.sales_invoice.commercial_template_query",
+				};
+			});
+		},
 		refresh(frm) {
+			frm.uae_template_defaults = null;
 			showOtherFrequency(frm, false);
 			refreshTypes(frm);
 			scheduleCheck(frm);
@@ -327,7 +430,7 @@
 			// Show all gaps together before Desk's individual mandatory checks.
 			const {
 				message: { errors: message },
-			} = await checkDraft(frm);
+			} = await checkDraft(frm, true);
 			if (message) {
 				frappe.validated = false;
 				frappe.msgprint({
@@ -341,6 +444,7 @@
 
 	for (const field of ["uae_invoice_type", "is_return"]) {
 		frappe.ui.form.on("Sales Invoice", field, (frm) => {
+			frm.uae_template_defaults = null;
 			refreshTypes(frm);
 			scheduleCheck(frm);
 		});
@@ -388,21 +492,39 @@
 	}
 	frappe.ui.form.on("Sales Invoice Item", "item_tax_template", (frm, cdt, cdn) => {
 		const item = frappe.get_doc(cdt, cdn);
+		// A rate lookup with no matching item rule returns undefined. Respect
+		// explicit selections and a user clearing the Link instead.
+		if (item?.item_tax_template !== undefined) frm.uae_template_defaults?.delete(cdn);
 		if (item && !item.item_tax_template) {
 			item.uae_vat_category = "";
 			item.uae_exemption_reason_code = "";
 		}
 		scheduleCheck(frm);
 	});
+	for (const field of ["item_code", "item_name", "rate"]) {
+		frappe.ui.form.on("Sales Invoice Item", field, (frm, cdt, cdn) => {
+			const row = frappe.get_doc(cdt, cdn);
+			if (row && isCommercial(frm.doc)) {
+				// Rate changes can clear a manually selected template when the
+				// Item and its group have no rule. Keep it if ERPNext returns none.
+				const newItem = field === "item_code" || (field === "item_name" && !row.item_code);
+				if (newItem || (field === "rate" && row.item_tax_template)) {
+					frm.uae_template_defaults ||= new Map();
+					frm.uae_template_defaults.set(cdn, {
+						item_code: row.item_code,
+						template: newItem ? null : row.item_tax_template,
+					});
+				}
+			}
+			scheduleCheck(frm);
+		});
+	}
 	for (const field of [
 		"items_add",
 		"items_remove",
 		"items_move",
-		"item_code",
-		"item_name",
 		"uom",
 		"qty",
-		"rate",
 		"uae_vat_category",
 		"uae_margin_purchase_price",
 	]) {

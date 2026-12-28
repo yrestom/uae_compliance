@@ -1,4 +1,5 @@
 import frappe
+from erpnext.controllers.queries import get_tax_template
 from frappe import _
 from frappe.utils import cint, date_diff, flt, getdate
 
@@ -25,6 +26,8 @@ from uae_compliance.uae_compliance.utils.company import is_uae_company
 from uae_compliance.uae_compliance.utils.print_data import get_value_before_credit_note
 from uae_compliance.uae_compliance.utils.rounding import warn_if_not_commercial_rounding
 from uae_compliance.uae_compliance.utils.tax_account import (
+	get_input_vat_account,
+	get_output_vat_account,
 	is_einvoicing_company,
 	is_output_vat_account,
 )
@@ -99,7 +102,7 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 
 	doc["taxes"] = [frappe._dict(row) for row in doc.get("taxes") or []]
 	warnings, tax_warning = submission_issues(doc, setting)
-	return {
+	result = {
 		"errors": errors,
 		"warnings": warnings,
 		"tax_warning": tax_warning,
@@ -108,6 +111,91 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 		"export": doc.uae_is_export,
 		"categories": [row.uae_vat_category for row in rows],
 	}
+	if setting and doc.uae_invoice_type in ("Commercial Invoice", "Commercial Credit Note"):
+		result["out_of_scope_templates"] = _out_of_scope_templates(doc, rows)
+	return result
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def commercial_template_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Restrict ERPNext's row-specific choices to the two commercial VAT categories."""
+	company = filters.get("company")
+	if not company:
+		return []
+
+	criteria = {"company": company, "disabled": 0, "uae_vat_category": ["in", ["Exempt", "Out of Scope"]]}
+	if filters.get("item_code"):
+		# ERPNext's custom query ignores extra Link filters. Intersect with its results
+		# to retain Item and Item Group rules for the date, tax category and rate.
+		criteria["name"] = ["in", _item_template_names(filters, txt)]
+	elif txt:
+		criteria["name"] = ["like", f"%{txt}%"]
+
+	return frappe.get_list(
+		"Item Tax Template",
+		filters=criteria,
+		as_list=True,
+		order_by="name asc",
+		start=start,
+		page_length=page_len,
+	)
+
+
+def _item_template_names(filters, txt=""):
+	return [row[0] for row in get_tax_template("Item Tax Template", txt, "name", 0, 0, filters)]
+
+
+def _out_of_scope_templates(doc, rows):
+	"""Suggest safe defaults to Desk only. Never change VAT on Save, import or type change."""
+	output = get_output_vat_account(doc.company)
+	candidates = []
+	if output:
+		for name in frappe.get_list(
+			"Item Tax Template",
+			filters={"company": doc.company, "disabled": 0, "uae_vat_category": "Out of Scope"},
+			pluck="name",
+			order_by="name asc",
+		):
+			# Avoid applying unrelated rates or overriding charges from a custom template.
+			taxes = frappe.get_cached_doc("Item Tax Template", name).taxes
+			if (
+				len(taxes) == 1
+				and taxes[0].tax_type == output
+				and not taxes[0].tax_rate
+				and taxes[0].not_applicable
+			):
+				candidates.append(name)
+
+	defaults = [None] * len(rows)
+	if not candidates:
+		return defaults
+
+	vat_accounts = {output, get_input_vat_account(doc.company)}
+	for index, row in enumerate(rows):
+		if not (row.item_code or row.item_name) or row.uae_vat_category in ("Exempt", "Out of Scope"):
+			continue
+		if row.item_tax_template:
+			# Replacing the template discards every rate it overrides, including freight and excise.
+			source = frappe.get_cached_doc("Item Tax Template", row.item_tax_template)
+			if any(tax.tax_type not in vat_accounts for tax in source.taxes):
+				continue
+		if not row.item_code:
+			defaults[index] = candidates[0]
+			continue
+		allowed = _item_template_names(
+			{
+				"company": doc.company,
+				"item_code": row.item_code,
+				"item_group": row.item_group,
+				"valid_from": doc.posting_date,
+				"tax_category": doc.tax_category,
+				"base_net_rate": row.base_net_rate,
+			}
+		)
+		defaults[index] = next((name for name in candidates if name in allowed), None)
+
+	return defaults
 
 
 def get_dashboard_data(data):

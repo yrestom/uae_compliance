@@ -30,7 +30,7 @@ After you save a UAE company's **Output VAT Account**, look for these options in
 
 For **Exempt**, select the correct **VAT Exemption Reason** on the template or the item. The template takes priority. Finance maintains the codes and descriptions in **UAE Exemption Reason**. The app leaves the reason blank on a new template so you can choose the one that applies.
 
-If you maintain your own templates, **Fetch VAT Accounts** adds missing VAT accounts. Check the rate and **Not Applicable** for each account. The supplied sales templates cover the output account only.
+If you maintain your own templates, **Fetch VAT Accounts** adds missing VAT accounts. Check the rate and **Not Applicable** for each account. The supplied sales templates cover the output account only. For automatic **Out of Scope** selection, the company needs an enabled template with just its **Output VAT Account** at 0% and **Not Applicable** checked. Select a custom template with extra accounts manually after checking its effect on charges.
 
 ### Set up a company customer
 
@@ -83,9 +83,18 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
 | At least one Standard Rated (S), Zero Rated (Z), reverse charge (AE) or margin scheme (N) line, subject to the scheme rules | Tax Invoice (380) | Tax Credit Note (381) |
 | Only Exempt (E), Out of Scope (O) or a mix of these two | Commercial Invoice (480) | Commercial Credit Note (81) |
 
-Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove incompatible selections yourself.
+Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove any incompatible transaction types.
 
 **Duplicate** starts with a blank **Invoice Type**. **Auto Repeat** reuses an explicit choice from the reference invoice. If it has none, [review each draft](UAE_COMPLIANCE_CONFIGURATION.md#e-invoicing) before submitting.
+
+### Enter a commercial invoice or credit note
+
+1. Choose **Commercial Invoice** or **Commercial Credit Note** before adding items. For an in-scope sale, the form fills **Out of Scope** on a new item when ERPNext supplies no template and a suitable company template is available. Check the classification before you submit.
+2. For an exempt supply, choose an **Exempt** template and check **VAT Exemption Reason**. The **Item Tax Template** list shows only **Exempt** and **Out of Scope** choices allowed for the item. If none appear, check the **Item** and **Item Group** tax rules with your accountant.
+3. Changing **Invoice Type** leaves existing templates in place. To correct several rows, choose **Apply Out of Scope**, review the row numbers and confirm only if all listed supplies are outside the scope of VAT. Existing **Exempt** and **Out of Scope** rows keep their treatment. The action skips templates that also set charges such as freight or excise. For these rows, select a commercial template that keeps the required charges.
+4. Check that Output VAT is zero and any other charges are correct. For example, an exempt item of AED 100 and an out-of-scope item of AED 100 total AED 200 before other charges. You can keep a 5% sales template if the item templates bring VAT to zero.
+
+These changes apply to the current invoice only. Imports and API submissions must supply the correct item templates.
 
 ### Correct a VAT warning
 
