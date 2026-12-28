@@ -404,3 +404,189 @@ test("a deleted VAT row produces one linked warning at each location until corre
 	assert.equal(requests.length, 3);
 	assert.deepEqual(targets, ["taxes", "taxes"]);
 });
+
+function commercial(rows, credit = false) {
+	const context = details();
+	const { frm, frappe, handlers, events, requests, fire } = context;
+	const item = handlers["Sales Invoice Item"];
+	const buttons = new Map();
+	const changes = [];
+	const link = {
+		get_query: (doc, cdt, cdn) => ({
+			query: "erpnext.controllers.queries.get_tax_template",
+			filters: { company: doc.company, item_code: frappe.get_doc(cdt, cdn).item_code },
+		}),
+	};
+	frm.fields_dict.items.grid = {
+		get_field: () => link,
+		get_row: () => ({ refresh_field() {} }),
+	};
+	frm.set_query = (field, table, query) => {
+		assert.equal(field, "item_tax_template");
+		assert.equal(table, "items");
+		link.get_query = query;
+	};
+	frm.add_custom_button = (name, callback) => buttons.set(name, callback);
+	frm.remove_custom_button = (name) => buttons.delete(name);
+	frm.doc.is_return = Number(credit);
+	frm.doc.uae_invoice_type = credit ? "Commercial Credit Note" : "Commercial Invoice";
+	frm.doc.items = rows.map((template, index) => ({
+		doctype: "Sales Invoice Item",
+		idx: index + 1,
+		name: "row" + index,
+		item_code: "item" + index,
+		item_tax_template: template,
+	}));
+	frappe.get_doc = (cdt, cdn) => frm.doc.items.find((row) => row.name === cdn);
+	frappe.model = {
+		async set_value(cdt, cdn, field, value) {
+			assert.equal(cdt, "Sales Invoice Item");
+			assert.equal(field, "item_tax_template");
+			changes.push([cdn, value]);
+			frappe.get_doc(cdt, cdn)[field] = value;
+			item[field](frm, cdt, cdn);
+		},
+	};
+	const edit = (field, index = 0) => item[field](frm, "Sales Invoice Item", "row" + index);
+	async function preview(templates) {
+		const task = fire();
+		await new Promise(setImmediate);
+		requests.at(-1).reply({
+			applicable: Boolean(templates),
+			categories: [],
+			out_of_scope_templates: templates,
+		});
+		await task;
+	}
+	events.onload_post_render(frm);
+	return { ...context, buttons, changes, link, edit, preview };
+}
+
+test("new commercial items default only after native item rules have settled", async () => {
+	for (const credit of [false, true]) {
+		const { frm, changes, edit, preview } = commercial(["", "", "", "", ""], credit);
+		for (const row of frm.doc.items) edit("item_code", row.idx - 1);
+		frm.doc.items[1].item_tax_template = "Exempt";
+		frm.doc.items[2].item_tax_template = "Standard";
+		frm.doc.items[3].item_tax_template = "Zero";
+		await preview(["Outside", null, "Outside", "Outside", null]);
+		assert.deepEqual(changes, [["row0", "Outside"]]);
+		assert.equal(frm.doc.items[1].item_tax_template, "Exempt");
+		assert.equal(frm.doc.items[2].item_tax_template, "Standard");
+		assert.equal(frm.doc.items[3].item_tax_template, "Zero");
+	}
+});
+
+test("existing commercial conflicts require confirmation, retaining exempt and outside rows", async () => {
+	const { events, frm, frappe, preview, changes, buttons, link } = commercial([
+		"",
+		"Zero",
+		"Exempt",
+		"Outside",
+	]);
+	events.uae_invoice_type(frm);
+	await preview(["Outside", "Outside", null, null]);
+	const query = link.get_query(frm.doc, "Sales Invoice Item", "row1");
+	assert.match(query.query, /commercial_template_query$/);
+	assert.deepEqual(query.filters, { company: "Seller", item_code: "item1" });
+	let confirm;
+	frappe.confirm = (message, callback) => {
+		assert.match(message, /recalculates VAT/);
+		confirm = callback;
+	};
+	buttons.get("Apply Out of Scope")();
+	assert.equal(changes.length, 0);
+	await confirm();
+	assert.deepEqual(changes, [
+		["row0", "Outside"],
+		["row1", "Outside"],
+	]);
+	await preview([null, null, null, null]);
+	assert.equal(buttons.size, 0);
+	frm.doc.uae_invoice_type = "Tax Invoice";
+	assert.equal(
+		link.get_query(frm.doc, "Sales Invoice Item", "row1").query,
+		"erpnext.controllers.queries.get_tax_template"
+	);
+});
+
+test("corrections and defaults skip items edited or removed during a tax lookup", async () => {
+	for (const bulk of [true, false]) {
+		const rows = Array(5).fill(bulk ? "Standard" : "");
+		const { frm, frappe, edit, changes, preview, events, buttons } = commercial(rows);
+		const suggestions = rows.map(() => "Outside");
+		const write = frappe.model.set_value;
+		let resume;
+		frappe.model.set_value = async (...args) => {
+			await write(...args);
+			if (args[1] === "row0") await new Promise((resolve) => (resume = resolve));
+		};
+
+		let task;
+		if (bulk) {
+			events.uae_invoice_type(frm);
+			await preview(suggestions);
+			frappe.confirm = (_, confirm) => (task = confirm());
+			buttons.get("Apply Out of Scope")();
+		} else {
+			rows.forEach((_, index) => edit("item_code", index));
+			task = preview(suggestions);
+		}
+
+		await new Promise(setImmediate);
+		frm.doc.items[1].item_tax_template = "Exempt";
+		edit("item_tax_template", 1);
+		frm.doc.items[2].item_code = "Different";
+		edit("item_code", 2);
+		frm.doc.items.pop();
+		resume();
+		await task;
+		assert.equal(frm.doc.items[1].item_tax_template, "Exempt");
+		assert.deepEqual(changes, [
+			["row0", "Outside"],
+			["row3", "Outside"],
+		]);
+	}
+});
+
+test("rate lookup without a rule retains a selection but respects manual clearing", async () => {
+	const { edit, preview, changes, frm } = commercial(["Exempt", "Outside"]);
+	for (const row of frm.doc.items) {
+		edit("rate", row.idx - 1);
+		row.item_tax_template = row.idx === 1 ? undefined : "";
+		edit("item_tax_template", row.idx - 1);
+	}
+	await preview(["Outside", "Outside"]);
+	assert.deepEqual(changes, [["row0", "Exempt"]]);
+});
+
+test("commercial defaults ignore stale, excluded and submitted drafts", async () => {
+	for (const action of ["switch", "replace", "exclude", "submit", "reload"]) {
+		const { events, frm, edit, fire, requests, changes } = commercial([""]);
+		edit("item_code");
+		const task = fire();
+		await new Promise(setImmediate);
+		if (action === "switch") {
+			frm.doc.uae_invoice_type = "Tax Invoice";
+			events.uae_invoice_type(frm);
+		}
+		if (action === "replace") frm.doc.items[0].item_code = "Other";
+		if (action === "submit") frm.doc.docstatus = 1;
+		if (action === "reload") frm.doc = { ...frm.doc };
+		requests[0].reply(action === "exclude" ? {} : { out_of_scope_templates: ["Outside"] });
+		await task;
+		assert.deepEqual(changes, []);
+	}
+});
+
+test("immediate Save applies new row defaults before checking the final draft", async () => {
+	const { events, frm, edit, requests, frappe } = commercial([""]);
+	edit("item_code");
+	const task = events.validate(frm);
+	requests[0].reply({ errors: "Old error", out_of_scope_templates: ["Outside"] });
+	await new Promise(setImmediate);
+	assert.equal(requests[1].doc.items[0].item_tax_template, "Outside");
+	requests[1].reply({ errors: "" });
+	await task;
+	assert.equal(frappe.validated, true);
+});

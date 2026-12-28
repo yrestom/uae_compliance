@@ -12,7 +12,7 @@ from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
 from uae_compliance.uae_compliance.einvoice.validators import validate_xml
-from uae_compliance.uae_compliance.overrides.sales_invoice import preview
+from uae_compliance.uae_compliance.overrides.sales_invoice import commercial_template_query, preview
 
 
 class TestSalesInvoiceType(PipelineTestCase):
@@ -95,6 +95,144 @@ class TestSalesInvoiceType(PipelineTestCase):
 		doc.reload()
 		doc.uae_invoice_type = "Tax Invoice"
 		self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
+
+	def test_commercial_preview_recommends_a_template_without_changing_the_sale(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service"}, {"item_code": "_Test EInv Exempt"}])
+		self.assertNotIn("out_of_scope_templates", preview(doc.as_json(), details=1))
+		doc.uae_invoice_type = "Commercial Invoice"
+		doc.save().reload()
+		reason = doc.items[1].uae_exemption_reason_code
+		self.assertTrue(reason)
+		self.assertEqual(doc.grand_total, 205)
+		self.assertFalse(doc.items[0].item_tax_template)
+		details = preview(doc.as_json(), details=1)
+		self.assertEqual(details["categories"], ["Standard Rated", "Exempt"])
+		template, exempt = details["out_of_scope_templates"]
+		self.assertTrue(template)
+		self.assertIsNone(exempt)
+		self.assertIn("Row 1 is Standard Rated", details["warnings"])
+
+		# Apply the suggested line template as Desk would. Keep the 5% header and exemption intact.
+		doc.items[0].item_tax_template = template
+		doc.save().reload()
+		self.assertEqual(doc.taxes[0].rate, 5)
+		self.assertEqual(doc.taxes[0].tax_amount, 0)
+		self.assertEqual(doc.items[1].uae_exemption_reason_code, reason)
+		self.assertEqual(preview(doc.as_json(), details=1)["out_of_scope_templates"], [None, None])
+		with patch("frappe.enqueue"):
+			doc.submit().reload()
+		self.assertEqual(doc.grand_total, 200)
+		model = json.loads(self.log_of(doc).payload)
+		self.assertEqual(model["type_code"], "480")
+		self.assertEqual([line["category_code"] for line in model["lines"]], ["O", "E"])
+
+	def test_commercial_template_choices_respect_item_rules_and_search(self):
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service"}, {"item_code": "_Test EInv Zero"}],
+			uae_invoice_type="Commercial Invoice",
+		)
+		template, restricted = preview(doc.as_json(), details=1)["out_of_scope_templates"]
+		self.assertTrue(template)
+		self.assertIsNone(restricted)
+
+		def search(item_code, txt=""):
+			filters = {
+				"company": self.company,
+				"valid_from": ["<=", self.date],
+				"item_code": item_code,
+				"item_group": "All Item Groups",
+			}
+			return [r[0] for r in commercial_template_query("Item Tax Template", txt, "name", 0, 20, filters)]
+
+		options = search("_Test EInv Service")
+		self.assertIn(template, options)
+		self.assertEqual(
+			{frappe.get_cached_value("Item Tax Template", name, "uae_vat_category") for name in options},
+			{"Exempt", "Out of Scope"},
+		)
+		self.assertEqual(search("_Test EInv Zero"), [])
+		self.assertEqual(search("_Test EInv Service", template), [template])
+		self.assertEqual(search(None, template), [template])
+		self.assertTrue(search("_Test EInv Exempt"))
+		self.assertNotIn(template, search("_Test EInv Exempt"))
+
+	def test_commercial_correction_supports_shared_vat_templates(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service"}], uae_invoice_type="Commercial Invoice")
+		template = frappe.new_doc("Item Tax Template")
+		template.title = "_Test Shared VAT"
+		template.company = self.company
+		template.uae_vat_category = "Standard Rated"
+		for account in (self.output, self.input):
+			template.append("taxes", {"tax_type": account, "tax_rate": 5})
+		doc.items[0].item_tax_template = template.insert().name
+		self.assertTrue(preview(doc.as_json(), details=1)["out_of_scope_templates"][0])
+
+	def test_commercial_correction_leaves_item_charge_overrides_for_manual_review(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service"}], uae_invoice_type="Commercial Invoice")
+		freight = frappe.new_doc("Account")
+		freight.company = self.company
+		freight.account_name = "_Test Item Freight"
+		freight.account_type = "Chargeable"
+		freight.parent_account = frappe.get_cached_value(
+			"Account", doc.items[0].income_account, "parent_account"
+		)
+		freight.insert()
+		doc.append(
+			"taxes",
+			{
+				"account_head": freight.name,
+				"charge_type": "On Net Total",
+				"description": "Freight",
+				"rate": 0,
+			},
+		)
+		template = frappe.new_doc("Item Tax Template")
+		template.title = "_Test Freight Override"
+		template.company = self.company
+		template.uae_vat_category = "Standard Rated"
+		template.append("taxes", {"tax_type": freight.name, "tax_rate": 10})
+		template.insert()
+		doc.items[0].item_tax_template = template.name
+		doc.save().reload()
+		self.assertEqual(doc.grand_total, 115)
+		self.assertEqual(preview(doc.as_json(), details=1)["out_of_scope_templates"], [None])
+
+		# A suitable custom commercial template retains the AED 10 freight override.
+		template = frappe.copy_doc(template)
+		template.title = "_Test Out of Scope with Freight"
+		template.uae_vat_category = "Out of Scope"
+		template.append("taxes", {"tax_type": self.output, "tax_rate": 0, "not_applicable": 1})
+		doc.items[0].item_tax_template = template.insert().name
+		doc.save().reload()
+		self.assertEqual(doc.grand_total, 110)
+
+	def test_commercial_credit_keeps_charges_and_rejects_fixed_output_vat(self):
+		doc = self.invoice([{"item_code": "_Test EInv Service"}], uae_invoice_type="Commercial Invoice")
+		doc.is_return = 1
+		doc.uae_invoice_type = "Commercial Credit Note"
+		doc.uae_credit_note_reason_code = "VD"
+		doc.uae_credit_note_reason = "Volume discount"
+		doc.items[0].qty = -1
+		template = preview(doc.as_json(), details=1)["out_of_scope_templates"][0]
+		self.assertTrue(template)
+		doc.items[0].item_tax_template = template
+		doc.append(
+			"taxes",
+			{
+				"charge_type": "Actual",
+				"account_head": doc.items[0].income_account,
+				"description": "Freight",
+				"tax_amount": -10,
+			},
+		)
+		doc.save().reload()
+		self.assertEqual(doc.grand_total, -110)
+		self.assertFalse(preview(doc.as_json(), details=1)["tax_warning"])
+		doc.taxes[0].charge_type = "Actual"
+		doc.taxes[0].tax_amount = -5
+		with self.assertRaisesRegex(EInvoiceError, "Output VAT"):
+			doc.submit()
+		self.assert_not_posted(doc)
 
 	def test_mixed_invoice_identifies_each_incompatible_category(self):
 		doc = self.invoice(
