@@ -232,13 +232,17 @@ Each receipt appears in **UAE E-Invoice Log** with **Direction** set to **Inboun
 
 A green **Test Connection** result confirms access and a matching environment. Orange means the provider responded but the app could not verify the environment. For **Omega One**, confirm that the API key belongs to the intended company and environment. The warning does not block sending or receiving invoices. If the check fails, ask your administrator to [review the provider settings](UAE_COMPLIANCE_CONFIGURATION.md#environment-checks).
 
-For either background action, wait for the result in Desk. To review the documents, open **UAE E-Invoice Log** and filter by **Company**, **Provider**, **Environment** and **Direction**.
+For **Fetch Purchase Invoices** and **Sync Invoice Status**, **Queued** confirms that Desk accepted the request. Keep Desk open for the result. If the message reports an environment mismatch, compare the saved **Environment** and **Endpoint URL** with the provider's settings. After correcting the settings, run **Test Connection** and repeat the action.
+
+**Sync Invoice Status** reports how many checks succeeded and how many failed. If any checks fail, the message gives one reason. Orange means some checks succeeded. Red means all checks failed. To review the documents, open **UAE E-Invoice Log** and filter by **Company**, **Provider**, **Environment** and **Direction**.
+
+Open an **Outbound** log marked **Submitted** or **Delivered** and click **Check Status** to check one invoice. If you see **Status Check Failed**, the log keeps its previous status and **Provider Reference**. Follow the instructions in the message and click **Check Status** again. This does not resend the invoice.
 
 For **Microvista**, large fetches save documents in batches and continue automatically. You can review saved documents while the fetch runs. Wait for one result covering all batches. If the fetch stops, run **Fetch Purchase Invoices** again to pick up the remaining documents.
 
 **Fetch Purchase Invoices** shows how many new documents were logged, including those marked **Invalid**. A green result with zero new documents means there was nothing new to log. If some invoice details could not be fetched, the result shows the failure count in orange, or in red if no new documents were logged. Documents already logged are kept and skipped on the next run.
 
-If **Tronstride** lists a document but its XML file is unavailable, run **Fetch Purchase Invoices** again later to retry the download. For other providers, check **Error Log** before retrying.
+If **Tronstride** lists a document but its XML file is unavailable, run **Fetch Purchase Invoices** again later to retry the download. If another provider cannot return individual documents, ask your administrator to check **Error Log**.
 
 ### Prepare a received invoice
 

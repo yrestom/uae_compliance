@@ -10,7 +10,7 @@ from frappe.utils import escape_html
 from frappe.utils.background_jobs import get_queues_timeout, is_job_enqueued
 from requests.exceptions import RequestException
 
-from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError, provider_error_message
 from uae_compliance.uae_compliance.einvoice.registry import get_client, get_provider_class
 from uae_compliance.uae_compliance.utils.rounding import warn_if_not_commercial_rounding
 
@@ -201,7 +201,7 @@ def _queue_action(action, setting, company, provider, environment):
 	row = _saved_company(setting, company, provider, environment)
 	if not enqueue_action(action, row):
 		return _("This action is already queued or running for {0}.").format(row.company)
-	return _("Queued for {0}. Results will appear in UAE E-Invoice Log.").format(row.company)
+	return _("Queued for {0}. You will see a message when the job finishes.").format(row.company)
 
 
 def enqueue_action(action, row, *, scheduled=False, progress=None, alternate=False):
@@ -275,16 +275,17 @@ def _run_action(
 				indicator = "orange" if count else "red"
 		else:
 			row = _saved_company(setting, company, provider, environment)
-			checked, failed = poll_company(row.company, row.provider, row.environment)
+			checked, failed, reason = poll_company(row.company, row.provider, row.environment)
 			message = _("Invoice statuses checked for {0}: {1}. Failed checks: {2}.").format(
 				label, checked, failed
 			)
 			if failed:
-				indicator = "orange"
-	except Exception:
+				message += " " + (reason or provider_error_message(None))
+				indicator = "orange" if checked else "red"
+	except Exception as error:
 		if scheduled:
 			raise
-		message = _("The action failed for {0}. Check the saved settings and Error Log.").format(label)
+		message = _("The action failed for {0}. {1}").format(label, provider_error_message(error))
 		_notify(title, message, "red", after_commit=False)
 		raise
 

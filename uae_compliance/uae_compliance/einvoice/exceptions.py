@@ -1,6 +1,12 @@
 import frappe
+from frappe import _
+from frappe.utils import escape_html
 
-from uae_compliance.exceptions import ServiceProviderError
+from uae_compliance.exceptions import (
+	GatewayTimeoutError,
+	ServiceProviderError,
+	ServiceProviderLimitExceededError,
+)
 
 
 class EInvoiceError(frappe.ValidationError):
@@ -16,4 +22,17 @@ class ProviderRejectedError(EInvoiceError):
 
 
 class ProviderEnvironmentError(ServiceProviderError):
-	"""A safe, local explanation of why the environment check stopped a write before it began."""
+	"""A safe, local explanation of a failed provider environment check."""
+
+
+def provider_error_message(error: Exception | None) -> str:
+	"""Only local environment errors have displayable text. Provider replies can echo secrets."""
+	if isinstance(error, ProviderEnvironmentError):
+		return escape_html(str(error))
+	if isinstance(error, GatewayTimeoutError):
+		return _("The provider did not respond in time. Try again later.")
+	if isinstance(error, ServiceProviderLimitExceededError):
+		return _("The provider has limited requests for this account. Try again later.")
+	return _(
+		"Run Test Connection in UAE Compliance Settings and try again. If the problem continues, ask your administrator to check Error Log."
+	)

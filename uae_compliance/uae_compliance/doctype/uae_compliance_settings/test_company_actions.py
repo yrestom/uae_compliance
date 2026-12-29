@@ -6,7 +6,11 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import background_jobs
 
-from uae_compliance.exceptions import ServiceProviderError
+from uae_compliance.exceptions import (
+	GatewayTimeoutError,
+	ServiceProviderError,
+	ServiceProviderLimitExceededError,
+)
 from uae_compliance.tests import make_uae_company
 from uae_compliance.uae_compliance.doctype.uae_compliance_settings import uae_compliance_settings as actions
 from uae_compliance.uae_compliance.einvoice import inbound, pipeline
@@ -21,6 +25,7 @@ from uae_compliance.uae_compliance.einvoice.asp_clients.test_tronstride import (
 from uae_compliance.uae_compliance.einvoice.asp_clients.test_tronstride import (
 	reply as tronstride_reply,
 )
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError
 from uae_compliance.uae_compliance.einvoice.registry import get_client
 
 SETTINGS = "UAE Compliance Settings"
@@ -300,6 +305,32 @@ class TestCompanyActions(IntegrationTestCase):
 		self.assertEqual(failure["message"]["indicator"], "red")
 		self.assertFalse(failure["after_commit"])
 
+	def test_failed_fetch_shows_the_setting_to_correct_only_to_the_requester(self):
+		self.microvista("C123")
+		self.row.endpoint_url += "/wrong-path"
+		self.settings.save()
+		job = self.queue(actions.fetch_purchase_invoices)
+		with patch.object(microvista.requests, "post") as request:
+			self.assertRaises(ProviderEnvironmentError, job)
+			request.assert_not_called()
+		(failure,) = action_messages()
+		self.assertEqual(failure["user"], self.manager)
+		self.assertFalse(failure["after_commit"])
+		self.assertEqual(failure["message"]["title"], "Fetch Purchase Invoices")
+		self.assertEqual(failure["message"]["indicator"], "red")
+		self.assertIn(self.company, failure["message"]["message"])
+		self.assertIn("approved Sandbox API address", failure["message"]["message"])
+
+	def test_failed_fetch_hides_raw_errors_and_scheduled_fetch_stays_silent(self):
+		job = self.queue(actions.fetch_purchase_invoices)
+		with patch.object(MockASP, "fetch_inbound", side_effect=ServiceProviderError("test-secret")):
+			self.assertRaises(ServiceProviderError, job)
+			with self.assertRaises(ServiceProviderError):
+				actions._run_action("fetch", **self.args, scheduled=True)
+		(failure,) = action_messages()
+		self.assertIn("Test Connection", failure["message"]["message"])
+		self.assertNotIn("test-secret", failure["message"]["message"])
+
 	def test_fetch_logs_new_documents_only_for_selected_company(self):
 		job = self.queue(actions.fetch_purchase_invoices)
 		document = InboundDocument(provider_reference="new", xml=b"<malformed>")
@@ -404,6 +435,57 @@ class TestCompanyActions(IntegrationTestCase):
 		self.assertTrue(frappe.publish_realtime.call_args.kwargs["after_commit"])
 		self.assertEqual(frappe.db.count(LOG, {"company": self.company, "status": "Cleared"}), 3)
 
+	def test_manual_status_check_preserves_the_log_and_only_shows_safe_advice(self):
+		log = frappe.get_doc(LOG, {"company": self.company, "provider_reference": "sent"})
+		self.addCleanup(frappe.clear_messages)
+		for error, advice in (
+			(ProviderEnvironmentError("Check Environment."), "Check Environment."),
+			(GatewayTimeoutError("test-secret"), "did not respond"),
+			(ServiceProviderLimitExceededError("test-secret"), "limited requests"),
+			(ServiceProviderError("test-secret"), "Test Connection"),
+		):
+			frappe.clear_messages()
+			with (
+				self.subTest(error=type(error).__name__),
+				patch.object(MockASP, "get_status", side_effect=error),
+				patch.object(frappe, "log_error") as log_error,
+			):
+				log.check_status()
+				log_error.assert_called_once()
+				(message,) = frappe.get_message_log()
+				self.assertEqual(message["title"], "Status Check Failed")
+				self.assertEqual(message["indicator"], "red")
+				self.assertIn(advice, message["message"])
+				self.assertNotIn("test-secret", message["message"])
+				log.reload()
+				self.assertEqual(log.status, "Submitted")
+				self.assertEqual(log.provider_reference, "sent")
+				self.assertTrue(log.last_attempt_on)
+
+		frappe.clear_messages()
+		with patch.object(MockASP, "get_status", return_value=StatusResult("Cleared")):
+			log.check_status()
+		self.assertFalse(frappe.get_message_log())
+		log.reload()
+		self.assertEqual(log.status, "Cleared")
+
+	def test_mixed_sync_summarizes_the_failure_once_and_preserves_success(self):
+		job = self.queue(actions.sync_invoice_status)
+		with (
+			patch.object(
+				MockASP,
+				"get_status",
+				side_effect=[ProviderEnvironmentError("Check Environment."), StatusResult("Cleared")],
+			),
+			patch.object(frappe, "log_error"),
+		):
+			job()
+		(notice,) = action_messages()
+		self.assertEqual(notice["user"], self.manager)
+		self.assertEqual(notice["message"]["indicator"], "orange")
+		self.assertIn("1. Failed checks: 1. Check Environment.", notice["message"]["message"])
+		self.assertEqual(frappe.db.count(LOG, {"company": self.company, "status": "Cleared"}), 2)
+
 	def test_failed_poll_leaves_status_and_reports_failure(self):
 		job = self.queue(actions.sync_invoice_status)
 		with (
@@ -415,8 +497,11 @@ class TestCompanyActions(IntegrationTestCase):
 			frappe.db.get_value(LOG, {"company": self.company, "provider_reference": "sent"}, "status"),
 			"Submitted",
 		)
-		self.assertIn("Failed checks: 2", frappe.publish_realtime.call_args.kwargs["message"]["message"])
-		self.assertEqual(frappe.publish_realtime.call_args.kwargs["message"]["indicator"], "orange")
+		(notice,) = action_messages()
+		self.assertIn("Failed checks: 2", notice["message"]["message"])
+		self.assertIn("Test Connection", notice["message"]["message"])
+		self.assertNotIn("offline", notice["message"]["message"])
+		self.assertEqual(notice["message"]["indicator"], "red")
 
 
 class TestConcurrentFetch(IntegrationTestCase):

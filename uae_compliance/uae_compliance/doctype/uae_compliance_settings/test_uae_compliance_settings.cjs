@@ -15,6 +15,7 @@ function form() {
   const handlers = {};
   const calls = [];
   const messages = [];
+  const alerts = [];
   const row = {
     name: "second",
     enabled: 1,
@@ -43,12 +44,13 @@ function form() {
     },
     call: (request) => calls.push(request),
     msgprint: (text) => messages.push(text),
+    show_alert: (text) => alerts.push(text),
     utils: { escape_html: (text) => text.replaceAll("&", "&amp;") },
   };
   vm.runInNewContext(script, { frappe, locals, __: (text) => text });
   const click = (action, dirty = false) =>
     handlers[action]({ is_dirty: () => dirty }, table.name, row.name);
-  return { calls, messages, click, row };
+  return { calls, messages, alerts, click, row };
 }
 
 for (const action of [
@@ -57,7 +59,7 @@ for (const action of [
   "sync_invoice_status",
 ]) {
   test(`${action} uses only the selected row's identity and displays the response as text`, () => {
-    const { calls, messages, click } = form();
+    const { calls, messages, alerts, click } = form();
     assert.equal(
       table.fields.find((field) => field.fieldname === action)?.fieldtype,
       "Button"
@@ -82,7 +84,8 @@ for (const action of [
         indicator: "green",
       });
     } else {
-      assert.deepEqual(messages, ["Demo &amp; Co."]);
+      assert.deepEqual(alerts, ["Demo &amp; Co."]);
+      assert.deepEqual(messages, []);
     }
   });
 }
