@@ -1,0 +1,62 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const script = fs.readFileSync(require.resolve("./uae_e_invoice_log.js"), "utf8");
+const receipt = {
+	name: "LOG-1",
+	direction: "Inbound",
+	status: "Invalid",
+	xml: "<Invoice/>",
+};
+
+function form(doc, { writable = true, isNew = false, result = "Delivered" } = {}) {
+	const buttons = {};
+	const events = [];
+	const frm = {
+		doc,
+		is_new: () => isNew,
+		has_perm: (permission) => writable && permission === "write",
+		add_custom_button: (label, fn) => (buttons[label] = fn),
+		reload_doc: () => events.push("reload"),
+	};
+	const frappe = {
+		ui: { form: { on: (doctype, handlers) => handlers.refresh(frm) } },
+		xcall: (method, args) => {
+			events.push([method, { ...args }]);
+			return result;
+		},
+		show_alert: (alert) => events.push(alert.indicator),
+	};
+	vm.runInNewContext(script, { frappe, __: (text) => text });
+	return { buttons, events };
+}
+
+test("Revalidate sends only the saved name and reloads both outcomes", async () => {
+	for (const result of ["Delivered", "Invalid"]) {
+		const { buttons, events } = form(receipt, { result });
+		await buttons.Revalidate();
+		assert.deepEqual(events, [
+			["uae_compliance.uae_compliance.einvoice.inbound.revalidate", { name: "LOG-1" }],
+			"reload",
+			result === "Delivered" ? "green" : "orange",
+		]);
+	}
+});
+
+test("Only saved invalid inbound XML with write access offers Revalidate", () => {
+	assert.deepEqual(form(receipt, { writable: false }).buttons, {});
+	assert.deepEqual(form(receipt, { isNew: true }).buttons, {});
+	assert.deepEqual(form({ ...receipt, xml: "" }).buttons, {});
+	assert.deepEqual(form({ ...receipt, status: "Delivered" }).buttons, {});
+	const outbound = {
+		...receipt,
+		direction: "Outbound",
+		__onload: { can_retry: true },
+	};
+	assert.deepEqual(Object.keys(form(outbound).buttons), ["Retry"]);
+	assert.deepEqual(Object.keys(form({ direction: "Outbound", status: "Submitted" }).buttons), [
+		"Check Status",
+	]);
+});
