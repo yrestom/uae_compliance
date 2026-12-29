@@ -257,6 +257,12 @@ If Microvista omits required totals, **Review Reason** names the missing amounts
 
 The same provider reference is skipped on later fetches. A second reference for the same seller and UUID in the same company and environment stays in the log. Different details for that UUID require review. **Invalid** documents and uncertain or unsupported document types stay in the log for investigation. Check **Errors** or **Status Detail**.
 
+### Revalidate a received document
+
+1. Open the **Inbound** record in **UAE E-Invoice Log** and read **Errors**. If the buyer identifiers differ, confirm the document belongs to your company. Correct any mistakes in **Company** → **UAE Compliance** → **TIN (Peppol)** or **TRN** and save.
+2. Return to the **Invalid** log and choose **Revalidate**. This checks the saved **XML** without downloading or deleting anything. The button requires Write access to the log and is available only when the log contains XML.
+3. If the status becomes **Delivered**, check **Status Detail** for the **UAE Inbound Invoice** or review instructions. No purchase is posted. If the log stays **Invalid**, check the updated **Errors**. Ask the supplier or provider to correct any errors in the original XML.
+
 ### Review a supplier credit note
 
 1. In **UAE Inbound Invoice**, filter **Document Type** by **Credit Note**. Open the note and check **Credit Note Reason**, **Preceding Invoices**, **Items** and **Totals**. The quantities and amounts keep the supplier's signs. A positive amount on a supplier credit reduces a purchase.
