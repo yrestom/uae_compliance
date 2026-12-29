@@ -59,6 +59,19 @@ def get_client(company: str) -> ASPClient:
 	return build_client(row)
 
 
+def get_webhook_client(setting: str, provider: str) -> ASPClient:
+	"""Register only with the provider saved on the row that will own the webhook secret."""
+	row = frappe.get_doc("UAE E-Invoice Company Setting", setting)
+	if not row.enabled or row.provider != provider:
+		frappe.throw(
+			_(
+				"Save UAE Compliance Settings with {0} enabled for this company before registering the webhook."
+			).format(provider)
+		)
+
+	return build_client(row)
+
+
 def build_client(row) -> ASPClient:
 	"""Build the adapter from the same settings row used to select the invoice logs."""
 	secret = get_decrypted_password(row.doctype, row.name, "client_secret", raise_exception=False)

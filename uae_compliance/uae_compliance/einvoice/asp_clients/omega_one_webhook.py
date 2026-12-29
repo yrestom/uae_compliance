@@ -15,7 +15,7 @@ from frappe.utils import get_url
 from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_FAILED, STATUS_GENERATED, STATUS_INVALID
-from uae_compliance.uae_compliance.einvoice.registry import get_client
+from uae_compliance.uae_compliance.einvoice.registry import get_webhook_client
 
 SETTING = "UAE E-Invoice Company Setting"
 LOG = "UAE E-Invoice Log"
@@ -135,9 +135,7 @@ def webhook_url(setting: str, extra: dict) -> str:
 def register_webhook(setting: str) -> str:
 	"""Make the webhook for a company row at the provider and keep its secret."""
 	frappe.only_for("System Manager")
-	row = frappe.get_doc(SETTING, setting)
-	secret, tested = get_client(row.company).register_webhook(
-		webhook_url(setting, json.loads(row.extra_config) if row.extra_config else {})
-	)
+	client = get_webhook_client(setting, PROVIDER)
+	secret, tested = client.register_webhook(webhook_url(setting, client.config.extra))
 	set_encrypted_password(SETTING, setting, secret, "webhook_secret")
 	return _("Webhook registered. Omega One's test call: {0}").format(tested)
