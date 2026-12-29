@@ -10,6 +10,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	StatusResult,
 	SubmitResult,
 )
+from uae_compliance.uae_compliance.einvoice.asp_clients.tronstride_webhook import webhook_url
 
 # The tests create their own companies and accounts. Frappe seeds the currencies.
 IGNORE_TEST_RECORD_DEPENDENCIES = ["Company", "Account", "Currency"]
@@ -134,6 +135,17 @@ class TestUAEEInvoiceCompanies(FrappeTestCase):
 	def test_valid_settings_save(self):
 		self._row()
 		self.settings.save()
+
+	def test_long_webhook_url_survives_a_settings_save(self):
+		self._row(provider="Tronstride", enabled=0)
+		self.settings.save()
+		row = self.settings.companies[0]
+		url = webhook_url(row.name, {"webhook_base_url": "https://accounting-sandbox.example.com"})
+		self.assertGreater(len(url), 140)
+		row.webhook_url = url
+		self.settings.save()
+		self.settings.reload()
+		self.assertEqual(self.settings.companies[0].webhook_url, url)
 
 	def test_an_unknown_provider_is_refused(self):
 		self._row(provider="Nobody")
