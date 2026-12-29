@@ -60,7 +60,12 @@ for (const action of COMPANY_ACTIONS) {
 			},
 			freeze: true,
 			callback({ message }) {
-				if (action !== "test_connection" || row.provider === "Mock") {
+				if (action !== "test_connection") {
+					// The worker's final result uses the dialog, even when it arrives immediately.
+					frappe.show_alert(frappe.utils.escape_html(message));
+					return;
+				}
+				if (row.provider === "Mock") {
 					frappe.msgprint(frappe.utils.escape_html(message));
 					return;
 				}

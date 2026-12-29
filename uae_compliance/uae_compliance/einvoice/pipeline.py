@@ -5,6 +5,7 @@ it is queued automatically or held until the user chooses Send E-Invoice. The sc
 transient failures with backoff and polls until the invoice is Cleared (reported to the FTA) or Rejected."""
 
 import json
+from functools import partial
 
 import frappe
 from frappe import _
@@ -35,6 +36,7 @@ from uae_compliance.uae_compliance.einvoice.exceptions import (
 	EInvoiceNotSupportedError,
 	ProviderEnvironmentError,
 	ProviderRejectedError,
+	provider_error_message,
 )
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document, build_xml
 from uae_compliance.uae_compliance.einvoice.registry import get_client, get_company_setting
@@ -385,7 +387,7 @@ def _client_for(log):
 	reference of a document is only meaningful to the provider and environment that issued it."""
 	row = get_company_setting(log.company)
 	if row and (row.provider != log.provider or row.environment != log.environment):
-		raise ServiceProviderError(
+		raise ProviderEnvironmentError(
 			_("The provider settings of {0} changed since {1} was created ({2}, {3}).").format(
 				log.company, log.name, log.provider, log.environment
 			)
@@ -420,7 +422,7 @@ def _handle_transient_failure(log, error: Exception) -> None:
 	_set_status(log, STATUS_GENERATED, _("Will retry in {0} minutes").format(delay))
 
 
-def poll_log(log: str) -> bool | None:
+def poll_log(log: str, *, errors: list[str] | None = None) -> bool | None:
 	"""Ask the provider where a sent document stands."""
 	name = log
 	frappe.db.get_value(LOG, name, "name", for_update=True)
@@ -430,10 +432,13 @@ def poll_log(log: str) -> bool | None:
 
 	try:
 		result = _client_for(log).get_status(log.provider_reference)
-	except Exception:
+	except Exception as error:
 		# A failed check is not a failed invoice: try again at the next poll, after the others.
 		frappe.log_error(title=f"E-invoice status check failed: {log.name}")
 		frappe.db.set_value(LOG, name, "last_attempt_on", now_datetime())
+		if errors is not None and not errors:
+			# One explanation per manual action, even when a batch checks many invoices.
+			errors.append(provider_error_message(error))
 		return False
 
 	log.response = result.raw_response or log.response
@@ -525,7 +530,7 @@ def _receive_pending(company: str):
 	return receive_one_at_a_time(company)
 
 
-def poll_company(company: str, provider: str, environment: str) -> tuple[int, int]:
+def poll_company(company: str, provider: str, environment: str) -> tuple[int, int, str | None]:
 	"""Check sent invoices for the selected account, without running the scheduler's submission step."""
 	logs = frappe.get_list(
 		LOG,
@@ -541,14 +546,16 @@ def poll_company(company: str, provider: str, environment: str) -> tuple[int, in
 		limit=0,
 	)
 	checked = failed = 0
+	errors = []
+	check = partial(poll_log, errors=errors)
 	for name in logs:
-		result = _run(poll_log, name)
+		result = _run(check, name)
 		if result is True:
 			checked += 1
 		elif result is False:
 			failed += 1
 
-	return checked, failed
+	return checked, failed, errors[0] if errors else None
 
 
 def _run(function, name: str):
