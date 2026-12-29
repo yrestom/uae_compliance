@@ -20,6 +20,7 @@ from frappe.utils import cint, get_url
 from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_FAILED, STATUS_GENERATED, STATUS_INVALID
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError
 from uae_compliance.uae_compliance.einvoice.registry import get_webhook_client
 
 SETTING = "UAE E-Invoice Company Setting"
@@ -169,7 +170,15 @@ def register_webhook(setting: str) -> str:
 	verify and test the address."""
 	frappe.only_for("System Manager")
 	client = get_webhook_client(setting, PROVIDER)
-	secret, _unused = client.register_webhook(webhook_url(setting, client.config.extra))
+	message = None
+	try:
+		secret, _unused = client.register_webhook(webhook_url(setting, client.config.extra))
+	except ProviderEnvironmentError as error:
+		message = str(error)
+
+	if message is not None:
+		frappe.throw(message, title=_("Webhook Not Registered"))
+
 	set_encrypted_password(SETTING, setting, secret, "webhook_secret")
 	# Tronstride's verification is a call to this site that needs the secret, and it is another request:
 	# it can only read the secret once it has been committed.

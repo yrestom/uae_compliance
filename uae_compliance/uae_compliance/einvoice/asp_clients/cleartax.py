@@ -25,6 +25,7 @@ import base64
 import hashlib
 import json
 from datetime import date, timedelta
+from typing import ClassVar
 
 import frappe
 import requests
@@ -70,6 +71,10 @@ NO_RATE_CATEGORIES = ("E", "O")
 class ClearTaxASP(ASPClient):
 	name = "ClearTax"
 	required_settings = ("endpoint_url", "client_secret")
+	environment_hosts: ClassVar[dict[str, str]] = {
+		"api-sandbox.mea.cleartax.com": "Sandbox",
+		"api.mea.cleartax.com": "Production",
+	}
 
 	# ------------------------------------------------------------------ connection
 
@@ -146,13 +151,20 @@ class ClearTaxASP(ASPClient):
 	def _send(self, method: str, path: str, **kwargs):
 		"""One HTTP call. Timeouts, throttling and server errors are transient, so they raise errors the
 		pipeline retries."""
+		self.validate_environment()
 		try:
-			response = requests.request(method, self._url(path), timeout=self.timeout, **kwargs)
+			response = requests.request(
+				method, self._url(path), allow_redirects=False, timeout=self.timeout, **kwargs
+			)
 		except requests.Timeout as e:
 			raise GatewayTimeoutError(_("ClearTax did not answer in time")) from e
 		except requests.ConnectionError as e:
 			raise ServiceProviderError(_("Could not reach ClearTax: {0}").format(str(e)[:200])) from e
 
+		if 300 <= response.status_code < 400:
+			raise ServiceProviderError(
+				_("{0} redirected the request. Check the Endpoint URL.").format(self.name)
+			)
 		if response.status_code == 429:
 			raise ServiceProviderLimitExceededError(_("ClearTax is rate limiting this account"))
 		if response.status_code >= 500:
@@ -218,7 +230,7 @@ class ClearTaxASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
-	def validate_credentials(self) -> None:
+	def _check_credentials(self) -> None:
 		with filelock(f"cleartax_token_{self._account()}", timeout=30):
 			frappe.cache().set_value(self._token_key(), self._create_token())
 

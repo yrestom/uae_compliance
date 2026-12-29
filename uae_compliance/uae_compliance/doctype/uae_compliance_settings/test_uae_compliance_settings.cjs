@@ -75,9 +75,40 @@ for (const action of [
       }
     );
     calls[0].callback({ message: "Demo & Co." });
-    assert.deepEqual(messages, ["Demo &amp; Co."]);
+    if (action === "test_connection") {
+      assert.deepEqual({ ...messages[0] }, {
+        title: "Test Connection",
+        message: "Demo &amp; Co.",
+        indicator: "green",
+      });
+    } else {
+      assert.deepEqual(messages, ["Demo &amp; Co."]);
+    }
   });
 }
+
+test("Test Connection shows an orange warning for an unverified environment", () => {
+  const { calls, messages, click, row } = form();
+  row.provider = "Omega One";
+  click("test_connection");
+  calls[0].callback({
+    message: { message: "Check the key for Demo & Co.", indicator: "orange" },
+  });
+  assert.equal(messages.length, 1);
+  assert.deepEqual({ ...messages[0] }, {
+    title: "Test Connection",
+    message: "Check the key for Demo &amp; Co.",
+    indicator: "orange",
+  });
+});
+
+test("Mock keeps its local message without a verified connection indicator", () => {
+  const { calls, messages, click, row } = form();
+  row.provider = "Mock";
+  click("test_connection");
+  calls[0].callback({ message: "Mock runs locally for Demo & Co." });
+  assert.deepEqual(messages, ["Mock runs locally for Demo &amp; Co."]);
+});
 
 test("new, disabled and edited rows do not send requests", () => {
   const { calls, messages, click, row } = form();
