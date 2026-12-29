@@ -8,7 +8,13 @@ from erpnext.controllers.sales_and_purchase_return import get_stock_qty_left_to_
 from frappe import _
 from frappe.utils import flt, getdate
 
-from uae_compliance.uae_compliance.einvoice.inbound_purchase import _line_data, _same_party
+from uae_compliance.uae_compliance.einvoice.inbound_purchase import (
+	_line_data,
+	_same_party,
+	apply_document_discount,
+	document_discount,
+	supplier_line_amount,
+)
 from uae_compliance.uae_compliance.einvoice.inbound_transactions import PI, matching_bills, returned_stock
 from uae_compliance.uae_compliance.einvoice.reconciliation import bill_numbers_match
 from uae_compliance.uae_compliance.utils.tax_account import get_input_vat_account, get_item_wise_vat
@@ -109,6 +115,7 @@ def _match_rows(doc, plan, lock):
 		)
 		return
 	vat = get_item_wise_vat(original)
+	discount = document_discount(doc)
 	for line in plan.lines.values():
 		row = line.row
 		if doc.credit_note_reason_code == "DL8.61.1.A" and (
@@ -126,7 +133,10 @@ def _match_rows(doc, plan, lock):
 			and item.net_rate >= 0
 			and item.uom == row.uom
 			and item.conversion_factor == line.factor
-			and not flt(item.net_rate * line.qty - flt(row.net_amount), item.precision("net_amount"))
+			and not flt(
+				(item.rate if discount else item.net_rate) * line.qty - flt(row.net_amount),
+				item.precision("net_amount"),
+			)
 		]
 		if len(matches) != 1:
 			issues.append(
@@ -179,9 +189,13 @@ def purchase_plan(doc, transactions, current=None):
 	issues.extend(plan.warnings)
 	plan.warnings.clear()
 	precision = doc.precision("grand_total")
+	discount = document_discount(doc)
 	if (
-		flt(sum(flt(row.net_amount) for row in doc.items) - flt(doc.net_total), precision)
-		or flt(sum(flt(row.tax_amount) for row in doc.items) - flt(doc.tax_amount), precision)
+		flt(sum(flt(row.net_amount) for row in doc.items) - discount - flt(doc.net_total), precision)
+		or (
+			not discount
+			and flt(sum(flt(row.tax_amount) for row in doc.items) - flt(doc.tax_amount), precision)
+		)
 		or flt(flt(doc.net_total) + flt(doc.tax_amount) - flt(doc.grand_total), precision)
 	):
 		issues.append(_("Review the credit totals, VAT and any adjustments outside the supplier lines."))
@@ -224,6 +238,12 @@ def _note_issues(doc, plan, note):
 				item.idx
 			)
 			return
+		if document_discount(doc) and flt(
+			item.net_amount - original.net_rate * item.qty, item.precision("net_amount")
+		):
+			yield _("Row {0}: the adjusted net amount must reverse the original purchase rate.").format(
+				item.idx
+			)
 		line = unused.pop(item.uae_inbound_invoice_item, None)
 		if note.uae_inbound_invoice and (
 			not line
@@ -231,7 +251,7 @@ def _note_issues(doc, plan, note):
 			or (item.po_detail or None) != (original.po_detail or None)
 			or (item.pr_detail or None) != (original.pr_detail or None)
 			or flt(item.qty + line.qty, item.precision("qty"))
-			or flt(item.net_amount + line.row.net_amount, item.precision("net_amount"))
+			or flt(supplier_line_amount(doc, item) + line.row.net_amount, item.precision("net_amount"))
 		):
 			yield _("Row {0}: keep the original invoice row, quantity and amount from {1}.").format(
 				item.idx, doc.name
@@ -283,6 +303,9 @@ def make_draft(doc, transactions, doctype, plan=None):
 		item.qty = item.received_qty = -line.qty
 		item.stock_qty = -line.qty * line.factor
 		item.rejected_qty = 0
+		if document_discount(doc):
+			item.mapped_additional_discount_amount = 0
+	apply_document_discount(doc, note)
 	note.calculate_taxes_and_totals()
 	if issues := list(_note_issues(doc, plan, note)):
 		frappe.throw(issues, as_list=True)

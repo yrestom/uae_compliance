@@ -26,6 +26,7 @@ def receive_credit(
 	split=False,
 	item_type=None,
 	omit_base=False,
+	allowance=0,
 ):
 	detail = credit_detail(number, number, reason)
 	detail["Buyer"].clear()
@@ -51,7 +52,10 @@ def receive_credit(
 			first = detail["Items"][0]
 			first.update(InvoicedQuantity=qty / 2, InvoiceLineNetAmount=net / 2, VatLineAmount=vat / 2)
 			detail["Items"].append(dict(first, InvoiceLineIdentifier="20"))
+		net -= allowance
+		vat = net * 0.05
 		detail["InvoiceDetail"].update(
+			SUMofDocumentLevelallowances=allowance,
 			InvoiceTotalAmountWithoutTax=net,
 			InvoiceTotalTaxAmount=vat,
 			InvoiceTotalAmountWithTax=net + vat,
