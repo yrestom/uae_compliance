@@ -15,7 +15,11 @@ from uae_compliance.tests import (
 )
 from uae_compliance.uae_compliance.einvoice import pipeline, scope
 from uae_compliance.uae_compliance.einvoice.asp_client import StatusResult, SubmitResult
-from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError, ProviderRejectedError
+from uae_compliance.uae_compliance.einvoice.exceptions import (
+	EInvoiceError,
+	ProviderEnvironmentError,
+	ProviderRejectedError,
+)
 from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase, _text
 
 
@@ -825,9 +829,9 @@ class TestScheduler(PipelineTestCase):
 
 
 class TestCancellation(PipelineTestCase):
-	def test_cancelling_after_a_status_check_keeps_the_rejection(self):
-		frappe.db.savepoint("before_rejection")
-		self.addCleanup(frappe.db.rollback, save_point="before_rejection")
+	def cancellation_manager(self):
+		frappe.db.savepoint("before_cancellation")
+		self.addCleanup(frappe.db.rollback, save_point="before_cancellation")
 		manager = frappe.new_doc(
 			"User",
 			email=f"cancel-{frappe.generate_hash(length=10)}@example.com",
@@ -836,6 +840,52 @@ class TestCancellation(PipelineTestCase):
 		)
 		manager.append_roles("Accounts Manager")
 		manager.insert()
+		return manager.name
+
+	def test_an_environment_check_does_not_count_as_a_send(self):
+		manager = self.cancellation_manager()
+		doc, _enqueue = self.submit()
+		log = self.log_of(doc)
+		with patch(
+			"uae_compliance.uae_compliance.einvoice.asp_clients.mock.MockASP.submit",
+			side_effect=ProviderEnvironmentError("Expected SANDBOX"),
+		):
+			pipeline.submit_log(log.name)
+		log.reload()
+		self.assertEqual(log.status, "Generated")
+		self.assertEqual(log.errors, "Expected SANDBOX")
+		self.assertTrue(log.next_attempt_on)
+		self.assertFalse(log.last_attempt_on)
+
+		self.enterContext(self.set_user(manager))
+		doc.reload()
+		doc.cancel()
+		doc.reload()
+		self.assertEqual(doc.docstatus, 2)
+
+	def test_an_environment_check_does_not_erase_an_earlier_timeout(self):
+		manager = self.cancellation_manager()
+		enable_einvoicing(self.company, behavior="timeout")
+		doc, _enqueue = self.submit()
+		log = self.log_of(doc)
+		pipeline.submit_log(log.name)
+		log.reload()
+		previous = log.last_attempt_on
+		with patch(
+			"uae_compliance.uae_compliance.einvoice.asp_clients.mock.MockASP.submit",
+			side_effect=ProviderEnvironmentError("Expected SANDBOX"),
+		):
+			pipeline.submit_log(log.name)
+		log.reload()
+		self.assertEqual(log.last_attempt_on, previous)
+
+		self.enterContext(self.set_user(manager))
+		doc.reload()
+		with self.assertRaisesRegex(frappe.ValidationError, "outcome is not known"):
+			doc.cancel()
+
+	def test_cancelling_after_a_status_check_keeps_the_rejection(self):
+		manager = self.cancellation_manager()
 		doc, _enqueue = self.submit()
 		log = self.settle(self.log_of(doc), polls=0)
 		result = StatusResult("Rejected", "Unknown participant", '{"status": "Rejected"}')
@@ -844,7 +894,7 @@ class TestCancellation(PipelineTestCase):
 		):
 			pipeline.poll_log(log.name)
 
-		self.enterContext(self.set_user(manager.name))
+		self.enterContext(self.set_user(manager))
 		doc.reload()
 		doc.cancel()
 		doc.reload()
