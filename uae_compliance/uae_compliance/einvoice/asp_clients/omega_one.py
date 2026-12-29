@@ -58,7 +58,7 @@ class OmegaOneASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
-	def validate_credentials(self) -> None:
+	def _check_credentials(self) -> None:
 		self._request("GET", "/ping")
 
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:

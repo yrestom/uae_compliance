@@ -156,14 +156,14 @@ def _saved_company(setting: str, company: str, provider: str, environment: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def test_connection(setting: str, company: str, provider: str, environment: str) -> str:
+def test_connection(setting: str, company: str, provider: str, environment: str) -> str | dict:
 	row = _saved_company(setting, company, provider, environment)
 	client = get_client(row.company)
 	if row.provider == "Mock":
 		return _("Mock runs locally for {0}. No external connection was made.").format(row.company)
 
 	try:
-		client.validate_credentials()
+		verified = client.validate_credentials()
 	except ProviderEnvironmentError as error:
 		message = str(error)
 	except (frappe.ValidationError, RequestException):
@@ -171,7 +171,19 @@ def test_connection(setting: str, company: str, provider: str, environment: str)
 			"Could not connect to {0} ({1}) for {2}. Check the endpoint, credentials and company details."
 		).format(row.provider, row.environment, escape_html(row.company))
 	else:
-		return _("Connected to {0} ({1}) for {2}.").format(row.provider, row.environment, row.company)
+		if verified:
+			return _("Connected to {0} ({1}) for {2}.").format(row.provider, row.environment, row.company)
+
+		if row.provider == "Omega One":
+			message = _(
+				"Connected to Omega One successfully. The environment could not be verified. "
+				"Please confirm that the API Key belongs to the intended company and environment."
+			)
+		else:
+			message = _(
+				"Connected to {0}. The environment could not be verified. Confirm the Endpoint URL and Environment with the provider."
+			).format(row.provider)
+		return {"message": message, "indicator": "orange"}
 
 	# Leave the exception handler before throwing. Provider messages can echo credentials in a traceback.
 	frappe.throw(message)
