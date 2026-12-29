@@ -216,6 +216,46 @@ def require_hsn_sac_code() -> bool:
 	return True if value is None else bool(cint(value))
 
 
+def adjustment_totals(node, *, errors=None, by_category=None) -> tuple[float, float]:
+	"""Direct UBL allowances and charges only. Price discounts are already in PriceAmount."""
+	allowance = charge = 0.0
+	for row in _x(node, "cac:AllowanceCharge"):
+		indicator = _text(row, "cbc:ChargeIndicator")
+		amount = _text(row, "cbc:Amount")
+		if indicator not in ("true", "1", "false", "0") or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", amount):
+			if errors is not None:
+				errors.append(_("Each allowance or charge needs a valid charge indicator and amount."))
+			continue
+
+		value = flt(amount)
+		is_charge = indicator in ("true", "1")
+		if is_charge:
+			charge += value
+		else:
+			allowance += value
+
+		if errors is None:
+			continue
+		currency = _text(node.getroottree().getroot(), "cbc:DocumentCurrencyCode")
+		if _x(row, "cbc:Amount")[0].get("currencyID") != currency:
+			errors.append(_("Allowance and charge amounts must use the document currency."))
+
+		if by_category is not None:
+			category = _text(row, "cac:TaxCategory/cbc:ID")
+			rate = _text(row, "cac:TaxCategory/cbc:Percent")
+			if (
+				len(_x(row, "cac:TaxCategory")) != 1
+				or category not in ("S", "AE", "Z", "E", "O")
+				or (category in ("S", "AE") and flt(rate) <= 0)
+				or (category in ("Z", "E", "O") and flt(rate))
+			):
+				errors.append(_("Check the VAT category and rate of each document allowance or charge."))
+				continue
+			key = (category, flt(rate))
+			by_category[key] = by_category.get(key, 0) + (value if is_charge else -value)
+	return allowance, charge
+
+
 def _check_lines(xml, line_tag: str, is_credit_note: bool) -> list[str]:
 	errors = []
 	lines = _x(xml, f"cac:{line_tag}")
@@ -232,9 +272,12 @@ def _check_lines(xml, line_tag: str, is_credit_note: bool) -> list[str]:
 		price = flt(_text(line, "cac:Price/cbc:PriceAmount"))
 		base = flt(_text(line, "cac:Price/cbc:BaseQuantity")) or 1
 
-		if abs(net - quantity * price / base) > TOLERANCE:
+		allowance, charge = adjustment_totals(line, errors=errors)
+		if abs(net - (quantity * price / base - allowance + charge)) > TOLERANCE:
 			errors.append(
-				_("Line {0}: the line amount {1} is not quantity times net price.").format(number, net)
+				_(
+					"Line {0}: the line amount {1} is not quantity times net price after line allowances and charges."
+				).format(number, net)
 			)
 
 		category = _text(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:ID")
@@ -325,11 +368,7 @@ def _check_totals(xml, line_tag: str) -> list[str]:
 	if abs(flt(_text(xml, monetary + "LineExtensionAmount")) - lines_total) > TOLERANCE:
 		errors.append(_("The sum of the line amounts does not match the invoice total."))
 
-	exclusive = flt(_text(xml, monetary + "TaxExclusiveAmount"))
-	if abs(exclusive - lines_total) > TOLERANCE:
-		errors.append(_("The total excluding VAT is not the sum of the line amounts."))
-
-	# Each VAT breakdown is the sum of the lines under its category and rate.
+	# Line amounts already include line adjustments. Apply document amounts only to their VAT group.
 	by_category: dict[tuple[str, float], float] = {}
 	for line in lines:
 		key = (
@@ -337,6 +376,20 @@ def _check_totals(xml, line_tag: str) -> list[str]:
 			flt(_text(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:Percent")),
 		)
 		by_category[key] = by_category.get(key, 0) + flt(_text(line, "cbc:LineExtensionAmount"))
+
+	allowance, charge = adjustment_totals(xml, errors=errors, by_category=by_category)
+	declared_allowance = _text(xml, monetary + "AllowanceTotalAmount")
+	declared_charge = _text(xml, monetary + "ChargeTotalAmount")
+	if (allowance and not declared_allowance) or abs(flt(declared_allowance) - allowance) > TOLERANCE:
+		errors.append(_("The allowance total does not match the document allowances."))
+	if (charge and not declared_charge) or abs(flt(declared_charge) - charge) > TOLERANCE:
+		errors.append(_("The charge total does not match the document charges."))
+
+	exclusive = flt(_text(xml, monetary + "TaxExclusiveAmount"))
+	if abs(exclusive - (lines_total - allowance + charge)) > TOLERANCE:
+		errors.append(
+			_("The total excluding VAT is not the sum of the lines after document allowances and charges.")
+		)
 
 	subtotals = _x(xml, "cac:TaxTotal[cac:TaxSubtotal]/cac:TaxSubtotal")
 	tax_total = flt(_text(xml, "cac:TaxTotal[cac:TaxSubtotal]/cbc:TaxAmount"))
@@ -353,7 +406,11 @@ def _check_totals(xml, line_tag: str) -> list[str]:
 		taxable = flt(_text(subtotal, "cbc:TaxableAmount"))
 		tax = flt(_text(subtotal, "cbc:TaxAmount"))
 		if abs(taxable - by_category.get(key, 0)) > TOLERANCE:
-			errors.append(_("The taxable amount of category {0} is not the sum of its lines.").format(key[0]))
+			errors.append(
+				_(
+					"The taxable amount of category {0} is not the sum of its lines after document allowances and charges."
+				).format(key[0])
+			)
 		expected_tax = 0 if key[0] in ("AE", "N") else taxable * key[1] / 100
 		if abs(tax - expected_tax) > TOLERANCE:
 			errors.append(_("A VAT breakdown amount does not equal its taxable amount times its rate."))
