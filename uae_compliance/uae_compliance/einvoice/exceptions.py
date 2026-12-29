@@ -1,4 +1,5 @@
 import frappe
+import requests
 from frappe import _
 from frappe.utils import escape_html
 
@@ -29,10 +30,13 @@ def provider_error_message(error: Exception | None) -> str:
 	"""Only local environment errors have displayable text. Provider replies can echo secrets."""
 	if isinstance(error, ProviderEnvironmentError):
 		return escape_html(str(error))
-	if isinstance(error, GatewayTimeoutError):
+	cause = error.__cause__ if isinstance(error, ServiceProviderError) else error
+	if isinstance(error, GatewayTimeoutError) or isinstance(cause, requests.Timeout):
 		return _("The provider did not respond in time. Try again later.")
 	if isinstance(error, ServiceProviderLimitExceededError):
 		return _("The provider has limited requests for this account. Try again later.")
+	if isinstance(cause, requests.ConnectionError):
+		return _("Could not reach the provider. Check the connection and try again.")
 	return _(
 		"Run Test Connection in UAE Compliance Settings and try again. If the problem continues, ask your administrator to check Error Log."
 	)
