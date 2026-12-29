@@ -8,7 +8,9 @@ from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_FAILED
 from uae_compliance.uae_compliance.einvoice import registry
+from uae_compliance.uae_compliance.einvoice.asp_client import ProviderConfig
 from uae_compliance.uae_compliance.einvoice.asp_clients import tronstride_webhook as webhook
+from uae_compliance.uae_compliance.einvoice.asp_clients.tronstride import TronstrideASP
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 
 SECRET = "whsec_test"
@@ -248,6 +250,39 @@ class TestRegistration(FrappeTestCase):
 				with self.assertRaisesRegex(frappe.ValidationError, "Save UAE Compliance Settings"):
 					webhook.register_webhook("ROW")
 				build.assert_not_called()
+
+	def test_an_environment_error_is_shown_before_registering_or_changing_the_secret(self):
+		client = TronstrideASP(
+			ProviderConfig(
+				company="C",
+				environment="Sandbox",
+				client_id="20",
+				extra={"webhook_base_url": "https://site.example"},
+			)
+		)
+		for response, reason in (
+			({"einvoiceDefaultEnv": "LIVE"}, "LIVE. UAE Compliance Settings requires SANDBOX"),
+			(
+				ProviderRejectedError("private provider details"),
+				"Could not verify the Tronstride company environment",
+			),
+		):
+			with (
+				self.subTest(reason=reason),
+				patch.object(webhook.frappe, "only_for"),
+				patch.object(webhook, "get_webhook_client", return_value=client),
+				patch.object(client, "_request", side_effect=[response]) as request,
+				patch.object(webhook, "set_encrypted_password") as store,
+			):
+				frappe.clear_messages()
+				with self.assertRaises(frappe.ValidationError):
+					webhook.register_webhook("ROW")
+				message = frappe.get_message_log()[-1]
+				self.assertEqual(message["indicator"], "red")
+				self.assertIn(reason, message["message"])
+				self.assertNotIn("private provider details", message["message"])
+				request.assert_called_once_with("GET", "/companies/20")
+				store.assert_not_called()
 
 	def run_registration(self, verify=None):
 		row = frappe._dict(company="C", provider="Tronstride", enabled=1)
