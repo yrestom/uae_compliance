@@ -312,7 +312,11 @@ Open the report **UAE Purchase Reconciliation**, choose the company and period a
 
 ### Workspace and status report
 
-The **UAE Compliance** workspace (top level) shows number cards and charts for sent e-invoices (in progress, needing action, cleared this month) and received e-invoices (unmatched, received this month), with shortcuts to the settings, the log, **Inbound Invoices**, the VAT return and the reports. The **UAE E-Invoice Status** report lists the invoices that must be e-invoiced with their status, attempts and first error. Choose **Pending Submission** to find documents awaiting **Send E-Invoice**. Choose **Not Sent** to find invoices that have no log.
+The **UAE Compliance** workspace (top level) shows number cards and charts for sent e-invoices (in progress, needing action, cleared this month) and received e-invoices (unmatched, needing review, received this month), with shortcuts to the settings, the log, **Inbound Invoices**, the VAT return and the reports.
+
+Under **Received E-Invoices**, **Inbound Invoices Needing Review** counts invoices and credit notes whose overall **Status** is **Needs Review**. Select the card to open the filtered list. Open a record and read **Review Reason** to see what needs attention.
+
+The **UAE E-Invoice Status** report lists the invoices that must be e-invoiced with their status, attempts and first error. Choose **Pending Submission** to find documents awaiting **Send E-Invoice**. Choose **Not Sent** to find invoices that have no log.
 
 ## 7. When something looks wrong
 

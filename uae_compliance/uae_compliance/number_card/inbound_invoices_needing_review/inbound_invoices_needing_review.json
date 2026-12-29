@@ -1,0 +1,22 @@
+{
+ "color": "#E24C4C",
+ "creation": "2026-12-29 13:25:27.674602",
+ "docstatus": 0,
+ "doctype": "Number Card",
+ "document_type": "UAE Inbound Invoice",
+ "dynamic_filters_json": "[]",
+ "filters_json": "[[\"UAE Inbound Invoice\", \"status\", \"=\", \"Needs Review\", false]]",
+ "function": "Count",
+ "idx": 0,
+ "is_public": 1,
+ "is_standard": 1,
+ "label": "Inbound Invoices Needing Review",
+ "modified": "2026-12-29 13:25:27.674602",
+ "modified_by": "Administrator",
+ "module": "UAE Compliance",
+ "name": "Inbound Invoices Needing Review",
+ "owner": "Administrator",
+ "show_full_number": 1,
+ "show_percentage_stats": 0,
+ "type": "Document Type"
+}
