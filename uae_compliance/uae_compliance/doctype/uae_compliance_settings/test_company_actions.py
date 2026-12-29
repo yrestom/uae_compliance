@@ -15,6 +15,12 @@ from uae_compliance.uae_compliance.einvoice.asp_clients import microvista
 from uae_compliance.uae_compliance.einvoice.asp_clients.mock import MockASP
 from uae_compliance.uae_compliance.einvoice.asp_clients.test_microvista import TOKEN
 from uae_compliance.uae_compliance.einvoice.asp_clients.test_microvista import reply as microvista_reply
+from uae_compliance.uae_compliance.einvoice.asp_clients.test_tronstride import (
+	REQUEST,
+)
+from uae_compliance.uae_compliance.einvoice.asp_clients.test_tronstride import (
+	reply as tronstride_reply,
+)
 from uae_compliance.uae_compliance.einvoice.registry import get_client
 
 SETTINGS = "UAE Compliance Settings"
@@ -117,6 +123,32 @@ class TestCompanyActions(IntegrationTestCase):
 		self.settings.save()
 		self.args["provider"] = "Microvista"
 		self.addCleanup(frappe.cache.delete_value, get_client(self.company)._token_key())
+
+	def test_tronstride_connection_shows_the_environment_without_exposing_provider_errors(self):
+		self.row.update(
+			{
+				"provider": "Tronstride",
+				"client_id": "163",
+				"client_secret": "test-secret",
+				"endpoint_url": "https://asp.example",
+			}
+		)
+		self.settings.save()
+		self.args["provider"] = "Tronstride"
+		with patch(REQUEST, return_value=tronstride_reply({"einvoiceDefaultEnv": "SANDBOX"})):
+			self.assertIn("Connected to Tronstride", actions.test_connection(**self.args))
+		for reply, message in (
+			(tronstride_reply({"einvoiceDefaultEnv": "LIVE"}), "LIVE.*SANDBOX"),
+			(tronstride_reply({"einvoiceDefaultEnv": "test-secret"}), "did not confirm"),
+			(tronstride_reply({"error": "test-secret"}, status=400), "Could not verify"),
+		):
+			with (
+				patch(REQUEST, return_value=reply),
+				self.assertRaisesRegex(frappe.ValidationError, message) as caught,
+			):
+				actions.test_connection(**self.args)
+			self.assertNotIn("test-secret", str(caught.exception))
+			self.assertIsNone(caught.exception.__context__)
 
 	def test_connection_checks_the_saved_microvista_account_without_importing(self):
 		self.microvista("C123")

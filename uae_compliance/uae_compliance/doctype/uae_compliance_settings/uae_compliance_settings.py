@@ -10,6 +10,7 @@ from frappe.utils import escape_html
 from frappe.utils.background_jobs import get_queues_timeout, is_job_enqueued
 from requests.exceptions import RequestException
 
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError
 from uae_compliance.uae_compliance.einvoice.registry import get_client, get_provider_class
 from uae_compliance.uae_compliance.utils.rounding import warn_if_not_commercial_rounding
 
@@ -161,17 +162,17 @@ def test_connection(setting: str, company: str, provider: str, environment: str)
 
 	try:
 		client.validate_credentials()
+	except ProviderEnvironmentError as error:
+		message = str(error)
 	except (frappe.ValidationError, RequestException):
-		# Leave the exception handler before throwing. Provider messages can echo credentials in a traceback.
-		pass
+		message = _(
+			"Could not connect to {0} ({1}) for {2}. Check the endpoint, credentials and company details."
+		).format(row.provider, row.environment, escape_html(row.company))
 	else:
 		return _("Connected to {0} ({1}) for {2}.").format(row.provider, row.environment, row.company)
 
-	frappe.throw(
-		_(
-			"Could not connect to {0} ({1}) for {2}. Check the endpoint, credentials and company details."
-		).format(row.provider, row.environment, escape_html(row.company))
-	)
+	# Leave the exception handler before throwing. Provider messages can echo credentials in a traceback.
+	frappe.throw(message)
 
 
 @frappe.whitelist(methods=["POST"])

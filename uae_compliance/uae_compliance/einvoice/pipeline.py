@@ -33,6 +33,7 @@ from uae_compliance.uae_compliance.einvoice.company_checks import validate_compa
 from uae_compliance.uae_compliance.einvoice.exceptions import (
 	EInvoiceError,
 	EInvoiceNotSupportedError,
+	ProviderEnvironmentError,
 	ProviderRejectedError,
 )
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document, build_xml
@@ -340,13 +341,13 @@ def submit_log(log: str) -> None:
 		return
 
 	log.attempts = cint(log.attempts) + 1
+	previous_attempt = log.last_attempt_on
 
 	try:
 		client = _client_for(log)
 		# Only a call that can reach the provider makes the outcome uncertain; a settings problem
 		# found before it leaves the invoice as unsent as it was.
 		# Manual Retry resets attempts, but a previous send can still be awaiting its answer.
-		retrying = bool(log.last_attempt_on)
 		log.last_attempt_on = now_datetime()
 		result = client.submit(
 			OutgoingDocument(
@@ -354,7 +355,7 @@ def submit_log(log: str) -> None:
 				uuid=log.uuid,
 				xml=log.xml.encode(),
 				model=json.loads(log.payload) if log.payload else {},
-				metadata={"company": log.company, "retrying": retrying},
+				metadata={"company": log.company, "retrying": bool(previous_attempt)},
 			),
 			log.idempotency_key,
 		)
@@ -363,6 +364,9 @@ def submit_log(log: str) -> None:
 		log.errors = str(e)
 		_set_status(log, STATUS_REJECTED, _("Rejected by the provider"))
 	except Exception as e:
+		if isinstance(e, ProviderEnvironmentError):
+			# No write was attempted. An earlier timeout may still be unresolved.
+			log.last_attempt_on = previous_attempt
 		_handle_transient_failure(log, e)
 	else:
 		log.provider_reference = result.provider_reference

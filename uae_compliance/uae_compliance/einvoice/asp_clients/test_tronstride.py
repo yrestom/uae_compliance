@@ -22,7 +22,7 @@ from uae_compliance.uae_compliance.einvoice.asp_clients.tronstride import (
 	TronstrideASP,
 	unwrap_document,
 )
-from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError, ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.inbound import parse_document
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
 from uae_compliance.uae_compliance.einvoice.registry import get_provider_class
@@ -84,6 +84,7 @@ def fake_submission(answers=None, **draft_changes):
 	return FakeTronstride(
 		{
 			("GET", "/eInvoiceEntry"): listing([]),
+			("GET", "/companies/20"): reply({"einvoiceDefaultEnv": "SANDBOX"}),
 			("POST", "/eInvoiceEntry/createFull"): reply({"success": True, "entryId": 7}),
 			("PUT", "/eInvoiceEntry/7"): reply({"id": 7, "status": "SUBMITTED"}),
 			**(answers or {}),
@@ -113,7 +114,7 @@ class TestTronstride(EInvoiceTestCase):
 	# ---------------------------------------------------------------- connection
 
 	def test_the_key_goes_in_the_header(self):
-		fake = FakeTronstride({("GET", "/companies/20"): reply({"id": 20})})
+		fake = fake_submission()
 		with patch(REQUEST, fake):
 			self.provider.validate_credentials()
 
@@ -168,7 +169,7 @@ class TestTronstride(EInvoiceTestCase):
 
 	def test_the_client_id_must_be_the_company_number(self):
 		self.provider.config.client_id = "ACME"
-		self.assertRaises(ProviderRejectedError, self.provider.validate_credentials)
+		self.assertRaises(ProviderEnvironmentError, self.provider.validate_credentials)
 
 	# ---------------------------------------------------------------- submit
 
@@ -184,6 +185,7 @@ class TestTronstride(EInvoiceTestCase):
 			fake.paths(),
 			[
 				"GET /eInvoiceEntry",
+				"GET /companies/20",
 				"POST /eInvoiceEntry/createFull",
 				"GET /eInvoiceEntry/7",
 				"PUT /eInvoiceEntry/7",
@@ -249,6 +251,57 @@ class TestTronstride(EInvoiceTestCase):
 		self.assertLessEqual(params["startDate"], document.model["issue_date"])
 		self.assertGreaterEqual(params["endDate"], document.model["issue_date"])
 
+	def test_production_accepts_a_live_company(self):
+		document = self.document()
+		self.provider.config.environment = "Production"
+		fake = fake_submission(
+			{("GET", "/companies/20"): reply({"einvoiceDefaultEnv": "LIVE"})}, environment="LIVE"
+		)
+		with patch(REQUEST, fake):
+			result = self.provider.submit(document, "LOG-1")
+
+		self.assertEqual(result.status, STATUS_SUBMITTED)
+		self.assertEqual(fake.sent("POST", "/eInvoiceEntry/createFull")["json"]["environment"], "LIVE")
+
+	def test_default_is_rechecked_before_creating_or_overwriting_a_draft(self):
+		document = self.document()
+		held = {"id": 7, "documentId": document.number, "status": "DRAFT"}
+		for setting, expected, changed, rows in (
+			("Sandbox", "SANDBOX", "LIVE", []),
+			("Production", "LIVE", "SANDBOX", [held]),
+		):
+			self.provider.config.environment = setting
+			fake = fake_submission(
+				{
+					("GET", "/eInvoiceEntry"): listing(rows),
+					("GET", "/companies/20"): [
+						reply({"einvoiceDefaultEnv": env}) for env in (expected, changed)
+					],
+				}
+			)
+			with self.subTest(setting=setting), patch(REQUEST, fake):
+				self.provider.validate_credentials()
+				with self.assertRaisesRegex(ProviderEnvironmentError, f"{changed}.*{expected}"):
+					self.provider.submit(document, "LOG-1")
+				self.assertEqual(
+					fake.paths(), ["GET /companies/20", "GET /eInvoiceEntry", "GET /companies/20"]
+				)
+
+	def test_an_unverified_company_stops_the_write_without_rejecting_the_invoice(self):
+		document = self.document()
+		for answer in (
+			reply({}),
+			reply(None),
+			reply({"einvoiceDefaultEnv": "private"}),
+			reply({"error": "private"}, status=404),
+		):
+			fake = fake_submission({("GET", "/companies/20"): answer})
+			with patch(REQUEST, fake), self.assertRaises(ProviderEnvironmentError) as caught:
+				self.provider.submit(document, "LOG-1")
+
+			self.assertNotIn("private", str(caught.exception))
+			self.assertEqual(fake.paths(), ["GET /eInvoiceEntry", "GET /companies/20"])
+
 	def test_differing_totals_stop_before_submitting(self):
 		document = self.document()
 		for field, message in (("taxAmount", "VAT"), ("payableAmount", "payable amount")):
@@ -262,7 +315,7 @@ class TestTronstride(EInvoiceTestCase):
 		document = self.document()
 		fake = fake_submission(environment="LIVE")
 		with patch(REQUEST, fake):
-			with self.assertRaisesRegex(ProviderRejectedError, "LIVE"):
+			with self.assertRaisesRegex(ProviderRejectedError, "different environment.*LIVE"):
 				self.provider.submit(document, "LOG-1")
 
 		self.assertNotIn("PUT /eInvoiceEntry/7", fake.paths())

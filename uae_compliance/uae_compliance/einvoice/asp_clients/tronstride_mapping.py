@@ -83,7 +83,7 @@ def invoice_payload(model: dict, company_id: int, environment: str) -> dict:
 	return _clean(payload)
 
 
-def totals_differ(model: dict, entry: dict, environment: str) -> str:
+def totals_differ(model: dict, entry: dict) -> str:
 	"""A message when the stored entry is not what we sent, else an empty string. Tronstride rebuilds
 	the totals from the lines, so this is the last look before the entry is submitted. An entry reads
 	back under the names it was sent with, not the `legal...EN` names the reference gives."""
@@ -98,9 +98,6 @@ def totals_differ(model: dict, entry: dict, environment: str) -> str:
 		for label, ours, theirs in pairs
 		if abs(flt(ours) - flt(theirs)) > TOLERANCE
 	]
-	# An entry in the wrong environment would be sent on the wrong network.
-	if entry.get("environment") and entry["environment"] != environment:
-		differences.append(_("the entry is in {0}, not {1}").format(entry["environment"], environment))
 
 	return "; ".join(differences)
 
