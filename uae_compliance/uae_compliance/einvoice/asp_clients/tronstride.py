@@ -58,7 +58,7 @@ class TronstrideASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
-	def validate_credentials(self) -> None:
+	def validate_environment(self) -> bool:
 		company_id = self.company_id
 		try:
 			company = self._request("GET", f"/companies/{company_id}")
@@ -83,6 +83,7 @@ class TronstrideASP(ASPClient):
 					"Check the Client ID and make sure the environments match."
 				).format(default, self.environment)
 			)
+		return True
 
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Tronstride has no idempotency key: the document number does that job."""
@@ -92,7 +93,7 @@ class TronstrideASP(ASPClient):
 			return self._result(held["id"], held)
 
 		# Both networks use the same API. The company default can change after Test Connection.
-		self.validate_credentials()
+		self.validate_environment()
 		created = self._request(
 			"POST",
 			"/eInvoiceEntry/createFull",
@@ -121,6 +122,7 @@ class TronstrideASP(ASPClient):
 		return self._result(entry_id, submitted)
 
 	def get_status(self, provider_reference: str) -> StatusResult:
+		self.validate_environment()
 		entry = self._request("GET", f"/eInvoiceEntry/{provider_reference}")
 		status, detail = mapping.map_status(entry)
 		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(entry))
@@ -128,6 +130,7 @@ class TronstrideASP(ASPClient):
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The entries received in the last `inbound_days` days that are not logged yet, each with the
 		document as received."""
+		self.validate_environment()
 		self.inbound_failures = 0
 		known = known_references or set()
 		days = cint(self.config.extra.get("inbound_days")) or 30
@@ -154,6 +157,7 @@ class TronstrideASP(ASPClient):
 		The subscription still has to be verified (`verify_webhook`), and that is a call from Tronstride
 		to us that is signed with the secret, so the caller must keep the secret first. There is only
 		one subscription per company and environment; one for another address is not ours to change."""
+		self.validate_environment()
 		held = self._subscription()
 		if held and held["url"] != url:
 			raise ProviderRejectedError(

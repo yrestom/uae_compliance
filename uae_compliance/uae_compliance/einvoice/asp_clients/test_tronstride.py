@@ -49,7 +49,7 @@ class FakeTronstride:
 
 	def __init__(self, answers, **draft_changes):
 		self.draft_changes = draft_changes
-		self.answers = answers
+		self.answers = {("GET", "/companies/20"): reply({"einvoiceDefaultEnv": "SANDBOX"}), **answers}
 		self.calls = []
 
 	def __call__(self, method, url, **kwargs):
@@ -84,7 +84,6 @@ def fake_submission(answers=None, **draft_changes):
 	return FakeTronstride(
 		{
 			("GET", "/eInvoiceEntry"): listing([]),
-			("GET", "/companies/20"): reply({"einvoiceDefaultEnv": "SANDBOX"}),
 			("POST", "/eInvoiceEntry/createFull"): reply({"success": True, "entryId": 7}),
 			("PUT", "/eInvoiceEntry/7"): reply({"id": 7, "status": "SUBMITTED"}),
 			**(answers or {}),
@@ -455,6 +454,19 @@ class TestTronstride(EInvoiceTestCase):
 		status, detail = mapping.map_status({"status": "REJECTED", "rejectionReason": "Buyer unknown"})
 		self.assertEqual((status, detail), (STATUS_REJECTED, "Buyer unknown"))
 
+	def test_environment_failure_stops_status_fetch_and_webhook_registration(self):
+		for method, args in (
+			(self.provider.get_status, ("7",)),
+			(self.provider.fetch_inbound, ()),
+			(self.provider.register_webhook, (self.URL,)),
+		):
+			for outcome in (reply({"einvoiceDefaultEnv": "LIVE"}), requests.Timeout()):
+				with self.subTest(method=method.__name__), patch(REQUEST, side_effect=[outcome]) as request:
+					self.assertRaises(ProviderEnvironmentError, method, *args)
+					request.assert_called_once()
+					self.assertEqual(request.call_args.args[0], "GET")
+					self.assertTrue(request.call_args.args[1].endswith("/companies/20"))
+
 	def test_get_status_reads_the_entry(self):
 		fake = FakeTronstride(
 			{
@@ -523,7 +535,7 @@ class TestTronstride(EInvoiceTestCase):
 		with patch(REQUEST, fake), self.assertRaisesRegex(ProviderRejectedError, "elsewhere.example"):
 			self.provider.register_webhook(self.URL)
 
-		self.assertEqual(fake.paths(), ["GET /webhookSubscriptions"])
+		self.assertEqual(fake.paths(), ["GET /companies/20", "GET /webhookSubscriptions"])
 
 	def test_a_subscription_of_the_other_environment_is_not_in_the_way(self):
 		live = self.subscription(environment="LIVE", url="https://elsewhere.example/hook")

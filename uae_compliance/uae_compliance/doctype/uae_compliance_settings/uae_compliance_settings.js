@@ -60,7 +60,15 @@ for (const action of COMPANY_ACTIONS) {
 			},
 			freeze: true,
 			callback({ message }) {
-				frappe.msgprint(frappe.utils.escape_html(message));
+				if (action !== "test_connection" || row.provider === "Mock") {
+					frappe.msgprint(frappe.utils.escape_html(message));
+					return;
+				}
+				frappe.msgprint({
+					title: __("Test Connection"),
+					message: frappe.utils.escape_html(message.message ?? message),
+					indicator: message.indicator ?? "green",
+				});
 			},
 		});
 	});

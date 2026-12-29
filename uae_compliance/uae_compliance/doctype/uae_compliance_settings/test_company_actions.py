@@ -116,7 +116,7 @@ class TestCompanyActions(IntegrationTestCase):
 				"provider": "Microvista",
 				"client_id": "test-id",
 				"client_secret": "test-secret",
-				"endpoint_url": "https://asp.example",
+				"endpoint_url": "https://sandbox-api-ae.microvistatech.com",
 				"extra_config": frappe.as_json({"client_code": code}),
 			}
 		)
@@ -149,6 +149,43 @@ class TestCompanyActions(IntegrationTestCase):
 				actions.test_connection(**self.args)
 			self.assertNotIn("test-secret", str(caught.exception))
 			self.assertIsNone(caught.exception.__context__)
+
+	def test_omega_one_warns_only_after_a_successful_ping(self):
+		self.row.update(
+			{"provider": "Omega One", "client_secret": "test-secret", "endpoint_url": "https://omega.example"}
+		)
+		self.settings.save()
+		self.args["provider"] = "Omega One"
+		with patch("requests.request", return_value=tronstride_reply({"data": {}})) as request:
+			result = actions.test_connection(**self.args)
+			request.assert_called_once()
+			self.assertEqual(request.call_args.args, ("GET", "https://omega.example/ping"))
+		self.assertEqual(result["indicator"], "orange")
+		self.assertIn("API Key", result["message"])
+		self.assertIn("could not be verified", result["message"])
+		with patch("requests.request", return_value=tronstride_reply({"error": "test-secret"}, status=401)):
+			with self.assertRaisesRegex(frappe.ValidationError, "Could not connect") as caught:
+				actions.test_connection(**self.args)
+			self.assertNotIn("test-secret", str(caught.exception))
+
+	def test_wrong_cleartax_address_blocks_only_the_affected_company(self):
+		self.row.update(
+			{
+				"provider": "ClearTax",
+				"client_secret": "test-secret",
+				"endpoint_url": "https://api.mea.cleartax.com",
+			}
+		)
+		self.settings.save()
+		self.args["provider"] = "ClearTax"
+		with patch("requests.request") as request:
+			with self.assertRaisesRegex(frappe.ValidationError, "Production.*Sandbox"):
+				actions.test_connection(**self.args)
+			other = self.settings.companies[0]
+			self.assertIn(
+				"Mock", actions.test_connection(other.name, other.company, other.provider, other.environment)
+			)
+			request.assert_not_called()
 
 	def test_connection_checks_the_saved_microvista_account_without_importing(self):
 		self.microvista("C123")

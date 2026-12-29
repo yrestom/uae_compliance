@@ -21,6 +21,7 @@ taxpayer."""
 import hashlib
 from datetime import date, timedelta
 from time import monotonic
+from typing import ClassVar
 
 import frappe
 import requests
@@ -78,6 +79,8 @@ COMMERCIAL_TYPES = (OUT_OF_SCOPE_INVOICE_TYPE_CODE, OUT_OF_SCOPE_CREDIT_NOTE_TYP
 class MicrovistaASP(ASPClient):
 	name = "Microvista"
 	required_settings = ("endpoint_url", "client_id", "client_secret")
+	environment_hosts: ClassVar[dict[str, str]] = {"sandbox-api-ae.microvistatech.com": "Sandbox"}
+	require_known_sandbox = True
 
 	# ------------------------------------------------------------------ connection
 
@@ -154,14 +157,21 @@ class MicrovistaASP(ASPClient):
 	def _send(self, path: str, *, authenticated: bool = True, token: str | None = None, **kwargs):
 		"""One HTTP call. Timeouts, throttling and server errors are transient, so they raise errors the
 		pipeline retries."""
+		self.validate_environment()
 		headers = self._headers(token) if authenticated else {"Content-Type": "application/json"}
 		try:
-			response = requests.post(self._url(path), headers=headers, timeout=self.timeout, **kwargs)
+			response = requests.post(
+				self._url(path), headers=headers, allow_redirects=False, timeout=self.timeout, **kwargs
+			)
 		except requests.Timeout as e:
 			raise GatewayTimeoutError(_("Microvista did not answer in time")) from e
 		except requests.ConnectionError as e:
 			raise ServiceProviderError(_("Could not reach Microvista: {0}").format(str(e)[:200])) from e
 
+		if 300 <= response.status_code < 400:
+			raise ServiceProviderError(
+				_("{0} redirected the request. Check the Endpoint URL.").format(self.name)
+			)
 		if response.status_code == 429:
 			raise ServiceProviderLimitExceededError(_("Microvista is rate limiting this account"))
 		if response.status_code >= 500:
@@ -230,7 +240,7 @@ class MicrovistaASP(ASPClient):
 
 	# ------------------------------------------------------------------ the interface
 
-	def validate_credentials(self) -> None:
+	def _check_credentials(self) -> None:
 		# Token issuance does not check x-clientCode. Read one page without fetching or logging invoices.
 		if self.config.extra.get("client_code") == "CLIENT_CODE":
 			raise ServiceProviderError(_("Replace CLIENT_CODE in Extra Configuration."))

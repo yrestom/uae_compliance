@@ -8,6 +8,12 @@ uae_compliance.constants.einvoice."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import ClassVar
+from urllib.parse import urlsplit
+
+from frappe import _
+
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError
 
 
 @dataclass
@@ -72,6 +78,9 @@ class ASPClient(ABC):
 	name: str = ""
 	#: Settings the adapter cannot work without; checked when the settings are saved.
 	required_settings: tuple[str, ...] = ()
+	#: Only hosts confirmed for this provider. A custom endpoint may have no known environment.
+	environment_hosts: ClassVar[dict[str, str]] = {}
+	require_known_sandbox = False
 
 	def __init__(self, config: ProviderConfig):
 		self.config = config
@@ -93,8 +102,47 @@ class ASPClient(ABC):
 		`inbound_failures` for this fetch."""
 		return []
 
-	def validate_credentials(self) -> None:
-		"""Raise if the configured credentials do not work."""
+	def validate_environment(self) -> bool:
+		"""True for a verified match, False if unsupported. A mismatch or a failed check must stop the call."""
+		if not self.environment_hosts:
+			return False
+
+		try:
+			url = urlsplit(self.config.endpoint_url)
+			host = (url.hostname or "").rstrip(".")
+			port = url.port
+		except ValueError:
+			raise ProviderEnvironmentError(_("Check the Endpoint URL for {0}.").format(self.name)) from None
+
+		if url.scheme != "https" or not host or url.username is not None or url.query or url.fragment:
+			raise ProviderEnvironmentError(
+				_("Enter the HTTPS API base in Endpoint URL for {0}.").format(self.name)
+			)
+
+		expected = self.config.environment
+		actual = self.environment_hosts.get(host)
+		if actual and actual != expected:
+			raise ProviderEnvironmentError(
+				_(
+					"The {0} Endpoint URL is for {1}. UAE Compliance Settings requires {2}. Check the Endpoint URL and Environment."
+				).format(self.name, actual, expected)
+			)
+		if actual and port in (None, 443) and not url.path.strip("/"):
+			return True
+		if self.require_known_sandbox and expected == "Sandbox":
+			raise ProviderEnvironmentError(
+				_("The Endpoint URL for {0} must be the approved Sandbox API address.").format(self.name)
+			)
+		return False
+
+	def validate_credentials(self) -> bool:
+		"""Test access and return whether the environment was verified."""
+		verified = self.validate_environment()
+		self._check_credentials()
+		return verified
+
+	def _check_credentials(self) -> None:
+		"""Run any access check needed in addition to the environment check."""
 		return None
 
 	def register_webhook(self, url: str) -> tuple[str, str]:
