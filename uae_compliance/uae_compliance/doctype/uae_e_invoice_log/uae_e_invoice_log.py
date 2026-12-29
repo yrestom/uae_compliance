@@ -48,4 +48,11 @@ class UAEEInvoiceLog(Document):
 		from uae_compliance.uae_compliance.einvoice.pipeline import poll_log
 
 		frappe.has_permission(self.doctype, "write", doc=self, throw=True)
-		poll_log(self.name)
+		errors = []
+		poll_log(self.name, errors=errors)
+		if errors:
+			frappe.msgprint(
+				_("The invoice status has not changed. {0}").format(errors[0]),
+				title=_("Status Check Failed"),
+				indicator="red",
+			)

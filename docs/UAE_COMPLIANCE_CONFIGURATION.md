@@ -67,7 +67,7 @@ Each invoice shows its e-invoice status; the **UAE E-Invoice Log** holds the XML
 Save **UAE Compliance Settings**, then expand an enabled row in **E-Invoice Companies**. Users need write access to the settings and read access to the table at permission level 1. **Sync Invoice Status** checks only the **UAE E-Invoice Log** records the user can read. The default **System Manager** and **Accounts Manager** roles have these rights.
 
 - **Test Connection** uses the saved provider credentials. Review the [environment check](#environment-checks) before testing an invoice. To verify that the provider accepts an invoice, complete a separate sandbox submission.
-- **Fetch Purchase Invoices** and **Sync Invoice Status** require a worker listening on the `long` queue. Both work with the scheduler paused. Keep Desk open to see the result. See [the user guide](UAE_COMPLIANCE_USER_GUIDE.md#check-one-companys-connection-and-invoices) for the records each action updates.
+- **Fetch Purchase Invoices** and **Sync Invoice Status** require a worker listening on the `long` queue. Both work with the scheduler paused. The user who starts the action receives the result in Desk. If the user sees **Queued** but no result, check the worker and the site's Socket.IO connection. For technical details of a failed action, check **Error Log**. See [the user guide](UAE_COMPLIANCE_USER_GUIDE.md#check-one-companys-connection-and-invoices) for the records each action updates.
 
 ### Environment checks
 
