@@ -240,7 +240,7 @@ If **Tronstride** lists a document but its XML file is unavailable, run **Fetch 
 
 ### Prepare a received invoice
 
-1. After a scheduled fetch or **Fetch Purchase Invoices**, open **UAE Inbound Invoice** in the **UAE Compliance** workspace. Filter by **Company**, **Environment**, **Supplier** or **Status**. Open the invoice and check **Invoice No**, **Invoice Date** and **Seller Name** against the **E-Invoice Log**.
+1. After a scheduled fetch or **Fetch Purchase Invoices**, go to **UAE Compliance** → **Shortcuts** → **Inbound Invoices**. Filter by **Company**, **Environment**, **Supplier** or **Status**. Open the invoice and check **Invoice No**, **Invoice Date** and **Seller Name** against the **E-Invoice Log**.
 2. Check **Supplier**. A unique TIN or TRN match fills it in. If the identifiers are missing, ambiguous or disagree, select the supplier and save to match its part numbers. This changes only the current invoice.
 3. Check **Purchase Order**. A clear supplier reference can select it for you. If needed, choose one submitted order for this company, supplier and currency with goods still to receive or amounts still to bill. You can work without an order where Buying Settings allow it. Select a **Warehouse** if the order and item defaults do not supply the correct one. Ordinary services need no warehouse.
 4. Review **Items**. Check the seller's description, quantity, **Net Price**, **Net Amount** and **VAT**. A buyer code, **Supplier Part Number** or order line can identify the item. Expand any **Needs Review** row and check **Seller Item Code** and **Item Code**.
@@ -312,7 +312,7 @@ Open the report **UAE Purchase Reconciliation**, choose the company and period a
 
 ### Workspace and status report
 
-The **UAE Compliance** workspace (top level) shows number cards and charts for sent e-invoices (in progress, needing action, cleared this month) and received e-invoices (unmatched, received this month), with shortcuts to the settings, the log, the VAT return and the reports. The **UAE E-Invoice Status** report lists the invoices that must be e-invoiced with their status, attempts and first error. Choose **Pending Submission** to find documents awaiting **Send E-Invoice**. Choose **Not Sent** to find invoices that have no log.
+The **UAE Compliance** workspace (top level) shows number cards and charts for sent e-invoices (in progress, needing action, cleared this month) and received e-invoices (unmatched, received this month), with shortcuts to the settings, the log, **Inbound Invoices**, the VAT return and the reports. The **UAE E-Invoice Status** report lists the invoices that must be e-invoiced with their status, attempts and first error. Choose **Pending Submission** to find documents awaiting **Send E-Invoice**. Choose **Not Sent** to find invoices that have no log.
 
 ## 7. When something looks wrong
 
