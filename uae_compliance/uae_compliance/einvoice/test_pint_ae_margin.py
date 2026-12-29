@@ -36,7 +36,9 @@ class MarginTestCase(EInvoiceTestCase):
 		taxes = [
 			{"charge_type": "Actual", "account_head": self.output, "description": "VAT", "tax_amount": vat}
 		]
-		return self.invoice(rows, submit=submit, uae_is_margin_scheme=1, taxes=taxes)
+		return self.invoice(
+			rows, submit=submit, uae_is_margin_scheme=1, taxes=taxes, uae_invoice_type="Tax Invoice"
+		)
 
 	def xml(self, doc):
 		return etree.fromstring(build_xml(doc)[0])
@@ -45,6 +47,7 @@ class MarginTestCase(EInvoiceTestCase):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_invoice_type = "Tax Credit Note"
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
 		credit.uae_credit_note_reason_code = "DL8.61.1.D"

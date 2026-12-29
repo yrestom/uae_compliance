@@ -11,6 +11,7 @@ from uae_compliance.uae_compliance.setup import (
 	hide_erpnext_uae_fields,
 	set_default_settings,
 )
+from uae_compliance.uae_compliance.setup.sales_item_tax_templates import create_sales_item_tax_templates
 from uae_compliance.uae_compliance.utils.migration import (
 	migrate_item_vat_flags,
 	migrate_master_data,
@@ -34,5 +35,6 @@ def after_install() -> None:
 	migrate_item_vat_flags()
 	backfill_credit_note_original_value()
 	migrate_vat_settings()
+	create_sales_item_tax_templates()
 	migrate_master_data()
 	migrate_purchase_reverse_charge()

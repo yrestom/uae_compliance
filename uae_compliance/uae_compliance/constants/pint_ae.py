@@ -15,9 +15,16 @@ ENDPOINT_EXPORT = "9900000099"
 INVOICE_TYPE_CODE = "380"
 CREDIT_NOTE_TYPE_CODE = "381"
 # A document whose lines are all exempt or out of scope is an "out of scope" invoice (rule ibr-151-ae
-# keeps such lines off 380/381, and ibr-122-ae keeps 480/81 to E, O and Z).
+# keeps such lines off 380/381, and ibr-122-ae keeps 480/81 to E and O).
 OUT_OF_SCOPE_INVOICE_TYPE_CODE = "480"
 OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE = "81"
+INVOICE_TYPE_CODES = {
+	"Tax Invoice": INVOICE_TYPE_CODE,
+	"Commercial Invoice": OUT_OF_SCOPE_INVOICE_TYPE_CODE,
+	"Tax Credit Note": CREDIT_NOTE_TYPE_CODE,
+	"Commercial Credit Note": OUT_OF_SCOPE_CREDIT_NOTE_TYPE_CODE,
+}
+INVOICE_TYPE_SELECT_OPTIONS = "\n" + "\n".join(INVOICE_TYPE_CODES)
 NO_VAT_CATEGORY_CODES = ("E", "O")
 
 # Type of goods subject to the reverse charge (BTAE-09, rule ibr-006-ae). The code list has no entry for
@@ -116,8 +123,7 @@ UNIT_CODES = {
 ITEM_TYPE_CODES = {"Goods": "G", "Services": "S", "Both": "B"}
 ITEM_TYPE_SELECT_OPTIONS = "\n" + "\n".join(ITEM_TYPE_CODES)
 
-# Frequency of billing (BTAE-06, rule ibr-005-ae). "Others" (OTH) needs an invoice note, which the
-# builder does not write, so it is not offered.
+# Frequency of billing (BTAE-06). "Others" (OTH) requires an invoice note (ibr-160-ae).
 BILLING_FREQUENCIES = {
 	"Daily": "DLY",
 	"Weekly": "WKY",
@@ -128,6 +134,7 @@ BILLING_FREQUENCIES = {
 	"Quarterly": "QTR",
 	"Yearly": "YRL",
 	"Half-Yearly": "HYR",
+	"Others": "OTH",
 }
 BILLING_FREQUENCY_SELECT_OPTIONS = "\n" + "\n".join(BILLING_FREQUENCIES)
 

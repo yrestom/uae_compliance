@@ -154,6 +154,10 @@ class OmegaOneASP(ASPClient):
 
 	def _make_credit_note(self, model: dict, idempotency_key: str) -> dict:
 		number = model["credit_note"]["preceding_number"]
+		if not number:
+			raise ProviderRejectedError(
+				_("Omega One requires an original invoice and cannot issue a standalone volume discount.")
+			)
 		original = self._find_by_reference(INVOICES, number)
 		if not original:
 			if self._awaits_sending(number):

@@ -156,13 +156,184 @@ class TestSalesInvoice(FrappeTestCase):
 		doc.insert()
 		self.assertEqual(doc.items[0].uae_vat_category, "Exempt")
 
-	def test_a_row_without_a_template_follows_the_vat_charged(self):
-		doc = make_sales_invoice([{"item_code": self.standard.name}]).insert()
-		self.assertEqual(doc.items[0].uae_vat_category, "Standard Rated")
+	def test_deleting_output_vat_warns_then_blocks_posting(self):
+		from uae_compliance.uae_compliance.overrides.sales_invoice import preview
 
-		doc.taxes = []
-		doc.save()
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
+		template = frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"title": "_Test VAT Output 5%",
+				"company": self.company,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"rate": 5,
+						"account_head": self.output,
+						"description": "VAT",
+					}
+				],
+			}
+		).insert()
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "rate": 500}],
+			uae_emirate="Dubai",
+			taxes_and_charges=template.name,
+		).insert()
+		self.assertEqual(doc.grand_total, 525)
+		with change_settings("Accounts Settings", {"add_taxes_from_taxes_and_charges_template": 0}):
+			doc.set("taxes", [])
+			doc.save().reload()
+			self.assertEqual(doc.items[0].uae_vat_category, "Standard Rated")
+			self.assertEqual(doc.grand_total, 500)
+			self.assertIn("Expected Output VAT", str(preview(doc.as_json(), details=1)))
+			with self.assertRaisesRegex(frappe.ValidationError, "Expected Output VAT.*25"):
+				doc.submit()
+			doc.reload()
+			self.assertEqual(doc.docstatus, 0)
+			self.assertFalse(
+				frappe.db.exists("GL Entry", {"voucher_type": "Sales Invoice", "voucher_no": doc.name})
+			)
+			self.assertFalse(frappe.db.exists("UAE E-Invoice Log", {"reference_name": doc.name}))
+			doc.taxes_and_charges = ""
+			doc.save()
+			with self.assertRaisesRegex(frappe.ValidationError, "Expected Output VAT"):
+				doc.submit()
+
+		doc.reload()
+		doc.append(
+			"taxes",
+			{"charge_type": "On Net Total", "rate": 5, "account_head": self.output, "description": "VAT"},
+		)
+		doc.save().submit()
+		self.assertEqual(doc.reload().grand_total, 525)
+
+	def test_vat_template_rate_cannot_be_edited_even_if_the_item_supplies_five_percent(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"title": "_Test SI Explicit Output Rate",
+				"company": self.company,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"rate": 5,
+						"account_head": self.output,
+						"description": "VAT",
+					}
+				],
+			}
+		).insert()
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "rate": 500, "vat_rate": 5}],
+			rate=3,
+			uae_emirate="Dubai",
+			taxes_and_charges=template.name,
+		).insert()
+		self.assertEqual(doc.grand_total, 525)
+		with self.assertRaisesRegex(frappe.ValidationError, "must agree"):
+			doc.submit()
+
+	def test_freight_is_not_vat_and_a_stale_out_of_scope_category_is_not_evidence(self):
+		from uae_compliance.uae_compliance.overrides.sales_vat import get_sales_vat_issues
+
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "rate": 500}],
+			taxes=[
+				{
+					"charge_type": "Actual",
+					"account_head": self.input,
+					"description": "Freight",
+					"tax_amount": 25,
+				}
+			],
+			uae_emirate="Dubai",
+		).insert()
+		self.assertEqual(doc.grand_total, 525)
+		with self.assertRaisesRegex(frappe.ValidationError, "Expected Output VAT"):
+			doc.submit()
+		doc.reload()
+		doc.items[0].uae_vat_category = "Out of Scope"
+		self.assertIn("Item Tax Template", get_sales_vat_issues(doc)[0][1])
+
+	def test_explicit_zero_template_and_unregistered_seller_can_have_no_vat(self):
+		from uae_compliance.uae_compliance.overrides.sales_vat import get_sales_vat_issues
+
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "item_tax_template": self._template("Zero Rated").name}],
+			taxes=[],
+		).insert()
 		self.assertEqual(doc.items[0].uae_vat_category, "Zero Rated")
+		self.assertEqual(get_sales_vat_issues(doc), [])
+		frappe.db.set_value("Company", self.company, "uae_trn", "")
+		untaxed = make_sales_invoice([{"item_code": self.standard.name}], taxes=[]).insert()
+		self.assertEqual(get_sales_vat_issues(untaxed), [])
+
+	def test_invalid_manual_vat_and_wrong_fixed_amount_cannot_be_submitted(self):
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
+		for rate in (0, 3, 10, None):
+			with self.subTest(rate=rate):
+				doc = make_sales_invoice(
+					[{"item_code": self.standard.name, "rate": 500}],
+					uae_emirate="Dubai",
+					rate=rate or 0,
+				)
+				if rate is None:
+					doc.taxes[0].update({"charge_type": "Actual", "tax_amount": 10})
+				doc.insert().reload()
+				with self.assertRaisesRegex(frappe.ValidationError, "Expected Output VAT"):
+					doc.submit()
+
+	def test_mixed_invoice_partial_credit_and_correction(self):
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "qty": 2}, {"item_code": self.zero.name}],
+			uae_emirate="Dubai",
+		).insert()
+		doc.submit().reload()
+		self.assertEqual(doc.grand_total, 310)
+		credit = make_return_doc("Sales Invoice", doc.name)
+		credit.uae_credit_note_reason = "Returned"
+		credit.uae_credit_note_reason_code = "DL8.61.1.D"
+		credit.items = credit.items[:1]
+		credit.items[0].qty = -1
+		credit.insert()
+		self.assertEqual(credit.grand_total, -105)
+		credit.items[0].item_tax_template = self._template("Zero Rated").name
+		credit.save()
+		with self.assertRaisesRegex(frappe.ValidationError, "original invoice"):
+			credit.submit()
+		credit.reload()
+		credit.items[0].item_tax_template = None
+		credit.save().submit()
+		self.assertEqual(credit.reload().grand_total, -105)
+
+	def test_rounding_and_full_discount_preserve_the_category(self):
+		from uae_compliance.uae_compliance.overrides.sales_vat import get_sales_vat_issues
+
+		for price, discount in ((0.01, 0), (500, 500)):
+			doc = make_sales_invoice(
+				[{"item_code": self.standard.name, "rate": price}],
+				uae_emirate="Dubai",
+				apply_discount_on="Net Total",
+				discount_amount=discount,
+			).insert()
+			self.assertEqual(doc.items[0].uae_vat_category, "Standard Rated")
+			self.assertEqual(doc.total_taxes_and_charges, 0)
+			self.assertEqual(get_sales_vat_issues(doc), [])
+
+	def test_inclusive_price_and_invoice_discount(self):
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "rate": 525}],
+			uae_emirate="Dubai",
+			apply_discount_on="Grand Total",
+			discount_amount=105,
+		)
+		doc.taxes[0].included_in_print_rate = 1
+		doc.insert().submit()
+		self.assertEqual(doc.reload().grand_total, 420)
+		self.assertEqual(doc.total_taxes_and_charges, 20)
 
 	def test_changing_the_item_tax_template_changes_the_category(self):
 		doc = make_sales_invoice([{"item_code": self.standard.name}]).insert()

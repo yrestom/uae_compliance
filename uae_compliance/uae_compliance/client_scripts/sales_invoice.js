@@ -36,8 +36,8 @@ function show_einvoice_status(frm) {
 	if (frm.is_new() || !status) return;
 
 	const color = EINVOICE_STATUS_COLORS[status] || "gray";
-	frm.dashboard.set_headline_alert(
-		`${__("E-Invoice Status")}: <strong>${__(status)}</strong>`,
-		color
-	);
+	const log = frm.doc.uae_einvoice_log;
+	const text = frappe.utils.escape_html(__(status));
+	const link = log ? frappe.utils.get_form_link("UAE E-Invoice Log", log, true, text) : text;
+	frm.dashboard.set_headline_alert(`${__("E-Invoice Status")}: <strong>${link}</strong>`, color);
 }
