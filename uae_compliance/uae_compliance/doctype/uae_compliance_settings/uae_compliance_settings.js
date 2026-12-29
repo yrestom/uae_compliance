@@ -33,14 +33,22 @@ frappe.ui.form.on("UAE Compliance Settings", {
 	},
 });
 
+function can_run_company_action(frm, row) {
+	if (frm.is_dirty() || row.__islocal) {
+		frappe.msgprint(__("Save UAE Compliance Settings before running this action."));
+		return false;
+	}
+	if (!row.enabled) {
+		frappe.msgprint(__("Enable this company and save UAE Compliance Settings before running this action."));
+		return false;
+	}
+	return true;
+}
+
 for (const action of COMPANY_ACTIONS) {
 	frappe.ui.form.on("UAE E-Invoice Company Setting", action, (frm, cdt, cdn) => {
 		const row = locals[cdt][cdn];
-		if (frm.is_dirty() || row.__islocal) {
-			frappe.msgprint(__("Save UAE Compliance Settings before running this action."));
-			return;
-		}
-		if (!row.enabled) return;
+		if (!can_run_company_action(frm, row)) return;
 
 		return frappe.call({
 			method: `uae_compliance.uae_compliance.doctype.uae_compliance_settings.uae_compliance_settings.${action}`,
@@ -76,13 +84,15 @@ frappe.ui.form.on("UAE E-Invoice Company Setting", {
 	},
 
 	register_webhook(frm, cdt, cdn) {
-		frappe
-			.call({
-				method: `${WEBHOOK_MODULES[locals[cdt][cdn].provider]}.register_webhook`,
-				args: { setting: cdn },
-				freeze: true,
-			})
-			.then((r) => frappe.msgprint(r.message));
+		const row = locals[cdt][cdn];
+		if (!can_run_company_action(frm, row)) return;
+
+		return frappe.call({
+			method: `${WEBHOOK_MODULES[row.provider]}.register_webhook`,
+			args: { setting: cdn },
+			freeze: true,
+			callback: (r) => frappe.msgprint(r.message),
+		});
 	},
 
 	provider(frm, cdt, cdn) {

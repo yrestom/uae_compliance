@@ -20,7 +20,7 @@ from frappe.utils import cint, get_url
 from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_FAILED, STATUS_GENERATED, STATUS_INVALID
-from uae_compliance.uae_compliance.einvoice.registry import get_client
+from uae_compliance.uae_compliance.einvoice.registry import get_webhook_client
 
 SETTING = "UAE E-Invoice Company Setting"
 LOG = "UAE E-Invoice Log"
@@ -168,11 +168,8 @@ def register_webhook(setting: str) -> str:
 	"""Make the subscription for a company row at Tronstride, keep its secret, and have Tronstride
 	verify and test the address."""
 	frappe.only_for("System Manager")
-	row = frappe.get_doc(SETTING, setting)
-	client = get_client(row.company)
-	secret, _unused = client.register_webhook(
-		webhook_url(setting, json.loads(row.extra_config) if row.extra_config else {})
-	)
+	client = get_webhook_client(setting, PROVIDER)
+	secret, _unused = client.register_webhook(webhook_url(setting, client.config.extra))
 	set_encrypted_password(SETTING, setting, secret, "webhook_secret")
 	# Tronstride's verification is a call to this site that needs the secret, and it is another request:
 	# it can only read the secret once it has been committed.
