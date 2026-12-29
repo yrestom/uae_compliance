@@ -35,7 +35,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	SubmitResult,
 )
 from uae_compliance.uae_compliance.einvoice.asp_clients import tronstride_mapping as mapping
-from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError, ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import ROOTS
 from uae_compliance.uae_compliance.einvoice.registry import register_provider
 
@@ -59,7 +59,30 @@ class TronstrideASP(ASPClient):
 	# ------------------------------------------------------------------ the interface
 
 	def validate_credentials(self) -> None:
-		self._request("GET", f"/companies/{self.company_id}")
+		company_id = self.company_id
+		try:
+			company = self._request("GET", f"/companies/{company_id}")
+		except (ProviderRejectedError, ServiceProviderError, requests.RequestException):
+			raise ProviderEnvironmentError(
+				_(
+					"Could not verify the Tronstride company environment. Check the connection, Client ID and credentials."
+				)
+			) from None
+
+		default = company.get("einvoiceDefaultEnv") if isinstance(company, dict) else None
+		if default not in ENVIRONMENTS.values():
+			raise ProviderEnvironmentError(
+				_(
+					"Tronstride did not confirm the company environment. Check the default environment in Tronstride."
+				)
+			)
+		if default != self.environment:
+			raise ProviderEnvironmentError(
+				_(
+					"The default environment in Tronstride is {0}. UAE Compliance Settings requires {1}. "
+					"Check the Client ID and make sure the environments match."
+				).format(default, self.environment)
+			)
 
 	def submit(self, document: OutgoingDocument, idempotency_key: str) -> SubmitResult:
 		"""Tronstride has no idempotency key: the document number does that job."""
@@ -68,6 +91,8 @@ class TronstrideASP(ASPClient):
 		if held and held.get("status") not in mapping.EDITABLE_STATUSES:
 			return self._result(held["id"], held)
 
+		# Both networks use the same API. The company default can change after Test Connection.
+		self.validate_credentials()
 		created = self._request(
 			"POST",
 			"/eInvoiceEntry/createFull",
@@ -75,7 +100,15 @@ class TronstrideASP(ASPClient):
 		)
 		entry_id = created["entryId"]
 		entry = self._request("GET", f"/eInvoiceEntry/{entry_id}")
-		if difference := mapping.totals_differ(model, entry, self.environment):
+		environment = entry.get("environment")
+		if environment and environment != self.environment:
+			raise ProviderRejectedError(
+				_(
+					"Tronstride saved the draft in a different environment ({0}). "
+					"Submission stopped. Check the draft and the company default in Tronstride."
+				).format(environment if environment in ENVIRONMENTS.values() else _("unknown"))
+			)
+		if difference := mapping.totals_differ(model, entry):
 			raise ProviderRejectedError(
 				_("Tronstride's figures differ from the invoice, so it was not submitted: {0}.").format(
 					difference
@@ -222,8 +255,8 @@ class TronstrideASP(ASPClient):
 	def company_id(self) -> int:
 		company_id = cint(self.config.client_id)
 		if not company_id:
-			raise ProviderRejectedError(
-				_("Client Id must be the Tronstride company id, a number from GET /companies.")
+			raise ProviderEnvironmentError(
+				_("Client ID must be the Tronstride company ID, a number from GET /companies.")
 			)
 
 		return company_id
