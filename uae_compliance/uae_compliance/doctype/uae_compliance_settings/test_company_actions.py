@@ -3,6 +3,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 
 import frappe
+import requests
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import background_jobs
 
@@ -438,10 +439,14 @@ class TestCompanyActions(FrappeTestCase):
 	def test_manual_status_check_preserves_the_log_and_only_shows_safe_advice(self):
 		log = frappe.get_doc(LOG, {"company": self.company, "provider_reference": "sent"})
 		self.addCleanup(frappe.clear_messages)
+		unreachable = ServiceProviderError("test-secret")
+		unreachable.__cause__ = requests.ConnectionError("test-secret")
 		for error, advice in (
 			(ProviderEnvironmentError("Check Environment."), "Check Environment."),
 			(GatewayTimeoutError("test-secret"), "did not respond"),
 			(ServiceProviderLimitExceededError("test-secret"), "limited requests"),
+			(unreachable, "Could not reach the provider. Check the connection and try again."),
+			(requests.ConnectTimeout("test-secret"), "did not respond"),
 			(ServiceProviderError("test-secret"), "Test Connection"),
 		):
 			frappe.clear_messages()
