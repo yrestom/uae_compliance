@@ -226,7 +226,7 @@ Each receipt appears in **UAE E-Invoice Log** with **Direction** set to **Inboun
 
 | Button | What happens |
 |---|---|
-| **Test Connection** | Shows the result of the provider's connection check immediately. It sends no invoice and creates no invoice log. **Mock** runs locally. |
+| **Test Connection** | Checks access immediately. For **Tronstride**, it also checks that the company's default environment matches **Environment**. It sends no invoice and creates no invoice log. **Mock** runs locally. |
 | **Fetch Purchase Invoices** | Queues a check for received invoices. New documents appear in **UAE E-Invoice Log** with **Direction** set to **Inbound**. This leaves your Purchase Invoices unchanged. |
 | **Sync Invoice Status** | Queues a status check for **Outbound** logs marked **Submitted** or **Delivered** with a provider reference. It updates the corresponding Sales Invoices without sending or retrying them. |
 
@@ -334,6 +334,7 @@ The **UAE E-Invoice Status** report lists the invoices that must be e-invoiced w
 | "VAT Charged Under a Zero Rate Template" | An item's Item Tax Template raised a 0% tax template. Use a tax template that charges VAT, or remove the Item Tax Template from the item. |
 | "Customer Address Missing" | Select the customer address on the invoice: the customer has a TRN, or the invoice is sent as an e-invoice. |
 | "E-Invoice Was Attempted" | **Block Cancellation After an E-Invoice Was Sent** is on in UAE Compliance Settings. Issue a credit note. |
-| E-invoice stays Generated | The provider was unreachable; it retries on its own. Check **Status Detail** on the log. |
+| E-invoice stays Generated | Check **Errors** on the log for the cause and **Status Detail** for the next retry. |
+| Tronstride environment check failed before saving a draft | Ask your administrator to [check the company and environment](UAE_COMPLIANCE_CONFIGURATION.md#tronstride) and run **Test Connection** again. The app retries automatically while the log shows **Generated**. If it reaches **Failed**, use **Retry** on the log after the settings are corrected. |
 | Log says provider settings changed | The log was created under another provider or environment. Restore the settings, then use **Retry**. |
 | "Return Out of Date" when filing | Documents of the period changed after the return was generated. Generate it again. |
