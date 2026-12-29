@@ -21,6 +21,7 @@ from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoi
 	find_supplier,
 	prepare_invoice,
 )
+from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import CREDIT_NOTE_TYPES
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS
 from uae_compliance.uae_compliance.einvoice.registry import build_client, get_company_setting
@@ -283,14 +284,7 @@ def _log_document(row, document) -> None:
 		}
 	)
 
-	problems = []
-	try:
-		details = _read_details(document)
-		issued = _issue_date(details["issue_date"])
-	except ValueError as e:
-		details, issued = {}, None
-		problems.append(str(e))
-
+	details, issued = _validate_receipt(log, document)
 	if details:
 		log.reference_doctype = None
 		log.document_number = details["number"]
@@ -299,10 +293,6 @@ def _log_document(row, document) -> None:
 		log.document_date = issued
 		log.party_name = details["seller_name"]
 		log.party_tin = details["seller_tin"]
-		if frappe.db.exists("Currency", details["currency"]):
-			log.currency = details["currency"]
-		else:
-			problems.append(_("The currency {0} is not known.").format(details["currency"]))
 		log.total_amount = details["payable"]
 		log.tax_amount = flt(details.get("tax_total"))
 		# A model without the taxable amount (the provider's list gives the total and the VAT) has it
@@ -312,19 +302,67 @@ def _log_document(row, document) -> None:
 			if details.get("taxable") is not None
 			else flt(details["payable"]) - flt(details.get("tax_total"))
 		)
-		log.supplier = find_supplier(details)
-		problems += _check_addressee(row.company, details)
-		problems += _check_specification(document)
 		if issued:
 			log.retain_until = max(log.retain_until, add_years(issued, RETENTION_YEARS))
+
+	log.status_detail = _("Received from the provider")
+	log.flags.ignore_permissions = True
+	log.insert()
+	_prepare_if_delivered(log, details, document)
+
+
+@frappe.whitelist(methods=["POST"])
+def revalidate(name: str) -> str:
+	"""Check the original XML against current company data without contacting the provider."""
+	company = frappe.db.get_value(LOG, name, "company")
+	if not company:
+		frappe.throw(_("Select a saved E-Invoice Log with a company."))
+
+	with receive_lock(company):
+		log = frappe.get_doc(LOG, name, for_update=True)
+		if (
+			log.company != company
+			or log.direction != DIRECTION_INBOUND
+			or log.status != STATUS_INVALID
+			or not log.xml
+		):
+			frappe.throw(_("Only invalid inbound documents with saved XML can be revalidated."))
+		if frappe.db.exists(INVOICE, {"einvoice_log": name}):
+			frappe.throw(_("This log already has a UAE Inbound Invoice."))
+
+		document = InboundDocument(log.provider_reference, xml=log.xml.encode())
+		details, _issued = _validate_receipt(log, document)
+		log.save()
+		_prepare_if_delivered(log, details, document)
+		return log.status
+
+
+def _validate_receipt(log, document):
+	problems = []
+	try:
+		details = _read_details(document)
+		issued = _issue_date(details["issue_date"])
+	except ValueError as e:
+		details, issued = {}, None
+		problems.append(str(e))
+
+	if details:
+		if frappe.db.exists("Currency", details["currency"]):
+			log.currency = details["currency"]
 		else:
+			problems.append(_("The currency {0} is not known.").format(details["currency"]))
+		log.supplier = log.supplier or find_supplier(details)
+		problems += _check_addressee(log.company, details)
+		problems += _check_specification(document)
+		if not issued:
 			problems.append(_("The document has no valid issue date."))
 
 	log.errors = "\n".join(problems)
 	log.status = STATUS_INVALID if problems else STATUS_DELIVERED
-	log.status_detail = _("Received from the provider")
-	log.flags.ignore_permissions = True
-	log.insert()
+	return details, issued
+
+
+def _prepare_if_delivered(log, details, document):
 	if log.status == STATUS_DELIVERED:
 		result = prepare_invoice(log, details, document.preparation)
 		log.db_set("status_detail", result)

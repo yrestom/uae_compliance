@@ -339,6 +339,55 @@ class TestInbound(PipelineTestCase):
 		self.assertEqual(log.status, "Invalid")
 		self.assertIn("1777777777", log.errors)
 
+	def _invalid_receipt(self, xml):
+		frappe.db.savepoint("before_revalidate")
+		self.addCleanup(frappe.clear_document_cache, "UAE Compliance Settings", "UAE Compliance Settings")
+		self.addCleanup(frappe.db.rollback, save_point="before_revalidate")
+		self.enterContext(self.set_user(test_company_actions.make_manager()))
+		self.enterContext(patch.object(frappe.local.db, "commit"))
+		self._enable(**{"TO-REVALIDATE": xml})
+		self.assertEqual(inbound.receive(self.company), 1)
+		log = frappe.get_doc(inbound.LOG, {"provider_reference": "TO-REVALIDATE"})
+		self.assertEqual(log.status, "Invalid")
+		return log
+
+	def test_revalidate_after_correcting_company_prepares_one_receipt_without_fetching(self):
+		log = self._invalid_receipt(self._received_xml(buyer_tin="1777777777"))
+		original = (log.xml, log.uuid, log.provider_reference, log.retain_until)
+		frappe.db.set_value("Company", self.company, "uae_tin", "1777777777")
+		with patch.object(inbound, "build_client") as client:
+			self.assertEqual(inbound.revalidate(log.name), "Delivered")
+			self.assertRaises(frappe.ValidationError, inbound.revalidate, log.name)
+			client.assert_not_called()
+
+		log.reload()
+		self.assertEqual((log.xml, log.uuid, log.provider_reference, log.retain_until), original)
+		self.assertEqual((log.status, log.errors), ("Delivered", ""))
+		(invoice,) = frappe.get_all(inbound.INVOICE, filters={"einvoice_log": log.name}, pluck="name")
+		self.assertEqual(log.status_detail, invoice)
+		self.assertEqual(frappe.get_doc(inbound.INVOICE, invoice).uuid, log.uuid)
+
+	def test_revalidate_uses_stored_xml_and_refreshes_remaining_errors(self):
+		xml = self._received_xml(buyer_tin="1777777777")
+		bad = xml.replace("<cbc:DocumentCurrencyCode>AED<", "<cbc:DocumentCurrencyCode>x<")
+		log = self._invalid_receipt(bad)
+		self.assertIn("1777777777", log.errors)
+		frappe.db.set_value("Company", self.company, "uae_tin", "1777777777")
+		self.assertEqual(frappe.call(inbound.revalidate, name=log.name, xml=xml), "Invalid")
+		log.reload()
+		self.assertEqual(log.xml, bad)
+		self.assertNotIn("1777777777", log.errors)
+		self.assertIn("is not known", log.errors)
+		self.assertIn("Specification:", log.errors)
+		self.assertFalse(frappe.db.exists(inbound.INVOICE, {"einvoice_log": log.name}))
+
+	def test_revalidate_refuses_outbound_and_missing_xml(self):
+		log = self._invalid_receipt(self._received_xml(buyer_tin="1777777777"))
+		for values in ({"direction": "Outbound"}, {"direction": "Inbound", "xml": ""}):
+			frappe.db.set_value(inbound.LOG, log.name, values)
+			self.assertRaises(frappe.ValidationError, inbound.revalidate, log.name)
+		self.assertFalse(frappe.db.exists(inbound.INVOICE, {"einvoice_log": log.name}))
+
 	def test_a_document_that_cannot_be_read_is_logged_as_invalid(self):
 		self._enable(**{"REF-6": "<not xml"})
 		inbound.receive(self.company)
