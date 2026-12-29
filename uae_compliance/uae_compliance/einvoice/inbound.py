@@ -25,7 +25,7 @@ from uae_compliance.uae_compliance.einvoice.asp_client import InboundDocument
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista_inbound import CREDIT_NOTE_TYPES
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, ROOTS
 from uae_compliance.uae_compliance.einvoice.registry import build_client, get_company_setting
-from uae_compliance.uae_compliance.einvoice.validators import validate_xml
+from uae_compliance.uae_compliance.einvoice.validators import adjustment_totals, validate_xml
 
 LOG = "UAE E-Invoice Log"
 _NS = {"cac": NAMESPACES["cac"], "cbc": NAMESPACES["cbc"]}
@@ -41,13 +41,7 @@ def _text(node, path: str) -> str:
 
 
 def _invoice_line(line, credit):
-	def amount(charge):
-		return sum(
-			flt(_text(row, "cbc:Amount"))
-			for row in line.xpath("cac:AllowanceCharge", namespaces=_NS)
-			if (_text(row, "cbc:ChargeIndicator") in ("true", "1")) == charge
-		)
-
+	allowance, charge = adjustment_totals(line)
 	item = "cac:Item"
 	tax = f"{item}/cac:ClassifiedTaxCategory"
 	quantity = "cbc:CreditedQuantity" if credit else "cbc:InvoicedQuantity"
@@ -62,8 +56,8 @@ def _invoice_line(line, credit):
 		"price": _text(line, "cac:Price/cbc:PriceAmount"),
 		"price_base_qty": _text(line, "cac:Price/cbc:BaseQuantity"),
 		"price_base_uom": _text(line, "cac:Price/cbc:BaseQuantity/@unitCode"),
-		"allowance_amount": amount(False),
-		"charge_amount": amount(True),
+		"allowance_amount": allowance,
+		"charge_amount": charge,
 		"net_amount": _text(line, "cbc:LineExtensionAmount"),
 		"tax_category": _text(line, f"{tax}/cbc:ID"),
 		"tax_rate": _text(line, f"{tax}/cbc:Percent"),
@@ -93,6 +87,7 @@ def parse_document(xml: bytes) -> dict:
 	type_tag = "InvoiceTypeCode" if kind == "Invoice" else "CreditNoteTypeCode"
 	line_tag = "InvoiceLine" if kind == "Invoice" else "CreditNoteLine"
 	lines = root.xpath(f"cac:{line_tag}", namespaces=_NS)
+	allowance, charge = adjustment_totals(root)
 	reason = _text(root, "cac:DiscrepancyResponse/cbc:ResponseCode")
 	return {
 		"kind": kind,
@@ -111,6 +106,12 @@ def parse_document(xml: bytes) -> dict:
 		"payable": flt(_text(root, "cac:LegalMonetaryTotal/cbc:PayableAmount")),
 		"lines": len(lines),
 		"preparation": {
+			"document_allowance": flt(allowance, 9),
+			"document_charge": flt(charge, 9),
+			"adjustment_categories": [
+				(_text(row, "cac:TaxCategory/cbc:ID"), _text(row, "cac:TaxCategory/cbc:Percent"))
+				for row in root.xpath("cac:AllowanceCharge", namespaces=_NS)
+			],
 			"grand_total": flt(_text(root, "cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount")),
 			"paid_amount": flt(_text(root, "cac:LegalMonetaryTotal/cbc:PrepaidAmount")),
 			"rounding_amount": flt(_text(root, "cac:LegalMonetaryTotal/cbc:PayableRoundingAmount")),
