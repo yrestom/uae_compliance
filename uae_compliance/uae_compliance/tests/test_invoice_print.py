@@ -20,7 +20,9 @@ class TestInvoicePrint(MarginTestCase):
 
 	def test_reprint_uses_the_issued_invoice_without_resending(self):
 		self.enable()
-		doc = self.invoice([{"item_code": "_Test EInv Service", "rate": 14.29}])
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service", "rate": 14.29}], uae_invoice_type="Tax Invoice"
+		)
 		self.assertFalse(uae_invoice_print(doc)["issued"])
 		self.assertFalse(doc.uae_einvoice_uuid)
 		with patch("frappe.enqueue"):
@@ -44,8 +46,13 @@ class TestInvoicePrint(MarginTestCase):
 	def test_credit_reprint_uses_vat_at_issue_and_payable_in_words(self):
 		self.enable()
 		with patch("frappe.enqueue"):
-			doc = self.invoice([{"item_code": "_Test EInv Service", "rate": 418}], submit=True)
+			doc = self.invoice(
+				[{"item_code": "_Test EInv Service", "rate": 418}],
+				submit=True,
+				uae_invoice_type="Tax Invoice",
+			)
 			credit = make_return_doc("Sales Invoice", doc.name)
+			credit.uae_invoice_type = "Tax Credit Note"
 			credit.uae_credit_note_reason = "Returned"
 			credit.uae_credit_note_reason_code = "DL8.61.1.D"
 			credit.insert().submit()
@@ -102,8 +109,13 @@ class TestInvoicePrint(MarginTestCase):
 	def test_commercial_invoice_and_linked_credit(self):
 		self.enable()
 		with patch("frappe.enqueue"):
-			doc = self.invoice([{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}], submit=True)
+			doc = self.invoice(
+				[{"item_code": "_Test EInv Exempt", "rate": 600, "vat_rate": 0}],
+				submit=True,
+				uae_invoice_type="Commercial Invoice",
+			)
 			credit = make_return_doc("Sales Invoice", doc.name)
+			credit.uae_invoice_type = "Commercial Credit Note"
 			credit.uae_credit_note_reason = "Returned"
 			credit.uae_credit_note_reason_code = "DL8.61.1.D"
 			credit.insert().submit()

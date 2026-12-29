@@ -13,6 +13,7 @@ from uae_compliance.uae_compliance.constants.emirates import EMIRATE_SELECT_OPTI
 from uae_compliance.uae_compliance.constants.pint_ae import (
 	BILLING_FREQUENCY_SELECT_OPTIONS,
 	CREDIT_REASON_SELECT_OPTIONS,
+	INVOICE_TYPE_SELECT_OPTIONS,
 	ITEM_TYPE_SELECT_OPTIONS,
 	LEGAL_REGISTRATION_SELECT_OPTIONS,
 )
@@ -69,13 +70,41 @@ def _emirate_tab_fields(insert_after):
 
 
 def _sales_invoice_fields():
-	"""All on one tab, shown only for a UAE company (client_scripts/transaction_tab.js). A Section Break
-	takes every field after it, so the tab sits after the last field before Connections, itself a tab."""
+	"""Keep decisions on Details, exceptional exclusions and delivery history on UAE Compliance."""
 	has_period = "eval:doc.uae_is_summary_invoice || doc.uae_is_continuous_supply"
 	return [
-		_field("uae_tab", "UAE Compliance", "Tab Break", "remarks"),
-		# Supply details
-		_field("uae_supply_date", "Supply Date", "Date", "uae_tab", no_copy=1),
+		_field("uae_details_section", "UAE Invoice Details", "Section Break", "has_subcontracted"),
+		_field(
+			"uae_invoice_type",
+			"Invoice Type",
+			"Select",
+			"uae_details_section",
+			options=INVOICE_TYPE_SELECT_OPTIONS,
+			no_copy=1,
+		),
+		_field(
+			"uae_is_export", "Export", "Check", "uae_invoice_type", read_only=1, depends_on="uae_is_export"
+		),
+		_field("uae_cb_details_1", "", "Column Break", "uae_is_export"),
+		_field("uae_transaction_type", "Transaction Type", "HTML", "uae_cb_details_1", print_hide=1),
+		_field(
+			"uae_free_zone_beneficiary_id",
+			"Free Zone Beneficiary ID",
+			"Data",
+			"uae_transaction_type",
+			depends_on="uae_is_free_zone_supply",
+			mandatory_depends_on="uae_is_free_zone_supply",
+		),
+		_field(
+			"uae_principal_trn",
+			"Principal TRN",
+			"Data",
+			"uae_free_zone_beneficiary_id",
+			depends_on="uae_is_agent_billing",
+			mandatory_depends_on="uae_is_agent_billing",
+		),
+		_field("uae_cb_details_2", "", "Column Break", "uae_principal_trn"),
+		_field("uae_supply_date", "Supply Date", "Date", "uae_cb_details_2", no_copy=1),
 		_field(
 			"uae_supply_date_is_default",
 			"Supply Date Is Default",
@@ -85,13 +114,102 @@ def _sales_invoice_fields():
 			read_only=1,
 			no_copy=1,
 		),
-		_emirate_field("uae_supply_date_is_default"),
-		_field("uae_cb_supply_1", "", "Column Break", "uae_emirate"),
+		# Invoice period
+		_field(
+			"uae_period_section",
+			"Invoice Period",
+			"Section Break",
+			"uae_supply_date_is_default",
+			depends_on=has_period,
+		),
+		_field(
+			"uae_invoice_period_start",
+			"Invoice Period Start",
+			"Date",
+			"uae_period_section",
+			mandatory_depends_on="uae_is_summary_invoice",
+		),
+		_field("uae_cb_period_1", "", "Column Break", "uae_invoice_period_start"),
+		_field(
+			"uae_invoice_period_end",
+			"Invoice Period End",
+			"Date",
+			"uae_cb_period_1",
+			mandatory_depends_on="uae_is_summary_invoice",
+		),
+		_field("uae_cb_period_2", "", "Column Break", "uae_invoice_period_end"),
+		_field(
+			"uae_billing_frequency",
+			"Frequency of Billing",
+			"Select",
+			"uae_cb_period_2",
+			options=BILLING_FREQUENCY_SELECT_OPTIONS,
+			allow_on_submit=1,
+			mandatory_depends_on="uae_is_summary_invoice",
+		),
+		_field(
+			"uae_invoice_note",
+			"Invoice Note",
+			"Small Text",
+			"uae_billing_frequency",
+			depends_on="eval:doc.uae_billing_frequency=='Others'",
+		),
+		# Credit note
+		_field(
+			"uae_credit_note_section",
+			"Credit Note",
+			"Section Break",
+			"uae_invoice_note",
+			depends_on="is_return",
+		),
+		_field("uae_credit_note_reason", "Reason for Credit Note", "Small Text", "uae_credit_note_section"),
+		_field("uae_cb_credit_1", "", "Column Break", "uae_credit_note_reason"),
+		_field(
+			"uae_credit_note_reason_code",
+			"Credit Note Reason Code",
+			"Select",
+			"uae_cb_credit_1",
+			options=CREDIT_REASON_SELECT_OPTIONS,
+		),
+		_field("uae_cb_credit_2", "", "Column Break", "uae_credit_note_reason_code"),
+		_field(
+			"uae_credit_note_original_value",
+			"Value Before This Credit Note",
+			"Currency",
+			"uae_cb_credit_2",
+			options="Company:company:default_currency",
+			read_only=1,
+		),
+		# Default from the company address, preserving an invoice-specific VAT Emirate.
+		{**_emirate_field("shipping_rule"), "fetch_if_empty": 1, "read_only": 0},
+		# Reverse charge
+		_field("uae_rc_section", "Reverse Charge", "Section Break", "named_place"),
+		_field("uae_is_reverse_charge", "Reverse Charge Supply", "Check", "uae_rc_section"),
+		_field("uae_cb_rc_1", "", "Column Break", "uae_is_reverse_charge"),
+		_field(
+			"uae_reverse_charge_type",
+			"Reverse Charge Type",
+			"Select",
+			"uae_cb_rc_1",
+			options=SALES_REVERSE_CHARGE_TYPE_SELECT_OPTIONS,
+			depends_on="uae_is_reverse_charge",
+			mandatory_depends_on="uae_is_reverse_charge",
+		),
+		_field("uae_cb_rc_2", "", "Column Break", "uae_reverse_charge_type"),
+		_field(
+			"uae_rc_declaration",
+			"Recipient Declarations Held",
+			"Check",
+			"uae_cb_rc_2",
+			depends_on="uae_is_reverse_charge",
+			mandatory_depends_on="uae_is_reverse_charge",
+		),
+		_field("uae_tab", "UAE Compliance", "Tab Break", "remarks"),
 		_field(
 			"uae_einvoice_exclusion",
 			"E-Invoice Exclusion",
 			"Select",
-			"uae_cb_supply_1",
+			"uae_tab",
 			options=EXCLUSION_SELECT_OPTIONS,
 		),
 		_field(
@@ -103,8 +221,17 @@ def _sales_invoice_fields():
 			read_only=1,
 			no_copy=1,
 		),
+		_field("uae_cb_supply_1", "", "Column Break", "uae_einvoice_exclusion_from_items"),
+		_field(
+			"uae_is_simplified_tax_invoice",
+			"Simplified Tax Invoice",
+			"Check",
+			"uae_cb_supply_1",
+			read_only=1,
+			depends_on="uae_is_simplified_tax_invoice",
+		),
 		# E-invoice status
-		_field("uae_einvoice_section", "E-Invoice", "Section Break", "uae_einvoice_exclusion_from_items"),
+		_field("uae_einvoice_section", "E-Invoice", "Section Break", "uae_is_simplified_tax_invoice"),
 		_field("uae_einvoice_uuid", "E-Invoice UUID", "Data", "uae_einvoice_section", read_only=1, no_copy=1),
 		_field("uae_cb_einvoice_1", "", "Column Break", "uae_einvoice_uuid"),
 		_field(
@@ -142,96 +269,21 @@ def _sales_invoice_fields():
 			no_copy=1,
 			depends_on="eval:!doc.uae_einvoice_applicable",
 		),
-		# Transaction types: an invoice can be several at once, so these stay checkboxes
-		_field("uae_type_section", "Transaction Type", "Section Break", "uae_einvoice_exclusion_reason"),
-		_field("uae_is_export", "Export", "Check", "uae_type_section", read_only=1),
+		# The native flags remain the source for imports, user selections and existing invoices.
 		_field(
-			"uae_is_simplified_tax_invoice", "Simplified Tax Invoice", "Check", "uae_is_export", read_only=1
+			"uae_type_section", "Transaction Type", "Section Break", "uae_einvoice_exclusion_reason", hidden=1
 		),
-		_field("uae_is_margin_scheme", "Profit Margin Scheme", "Check", "uae_is_simplified_tax_invoice"),
+		_field("uae_is_margin_scheme", "Profit Margin Scheme", "Check", "uae_type_section"),
 		_field("uae_is_deemed_supply", "Deemed Supply", "Check", "uae_is_margin_scheme"),
 		_field("uae_cb_type_1", "", "Column Break", "uae_is_deemed_supply"),
 		_field("uae_is_free_zone_supply", "Supply Involving Free Trade Zone", "Check", "uae_cb_type_1"),
-		_field(
-			"uae_free_zone_beneficiary_id",
-			"Free Zone Beneficiary ID",
-			"Data",
-			"uae_is_free_zone_supply",
-			depends_on="uae_is_free_zone_supply",
-			mandatory_depends_on="uae_is_free_zone_supply",
-		),
-		_field(
-			"uae_is_ecommerce_supply", "Supply through E-commerce", "Check", "uae_free_zone_beneficiary_id"
-		),
+		_field("uae_is_ecommerce_supply", "Supply through E-commerce", "Check", "uae_is_free_zone_supply"),
 		_field("uae_cb_type_2", "", "Column Break", "uae_is_ecommerce_supply"),
 		_field("uae_is_summary_invoice", "Summary Invoice", "Check", "uae_cb_type_2"),
 		_field("uae_is_continuous_supply", "Continuous Supply", "Check", "uae_is_summary_invoice"),
 		_field("uae_is_agent_billing", "Disclosed Agent Billing", "Check", "uae_is_continuous_supply"),
-		_field(
-			"uae_principal_trn",
-			"Principal TRN",
-			"Data",
-			"uae_is_agent_billing",
-			depends_on="uae_is_agent_billing",
-			mandatory_depends_on="uae_is_agent_billing",
-		),
-		# Invoice period
-		_field(
-			"uae_period_section",
-			"Invoice Period",
-			"Section Break",
-			"uae_principal_trn",
-			depends_on=has_period,
-		),
-		_field(
-			"uae_invoice_period_start",
-			"Invoice Period Start",
-			"Date",
-			"uae_period_section",
-			mandatory_depends_on="uae_is_summary_invoice",
-		),
-		_field("uae_cb_period_1", "", "Column Break", "uae_invoice_period_start"),
-		_field(
-			"uae_invoice_period_end",
-			"Invoice Period End",
-			"Date",
-			"uae_cb_period_1",
-			mandatory_depends_on="uae_is_summary_invoice",
-		),
-		_field("uae_cb_period_2", "", "Column Break", "uae_invoice_period_end"),
-		_field(
-			"uae_billing_frequency",
-			"Frequency of Billing",
-			"Select",
-			"uae_cb_period_2",
-			options=BILLING_FREQUENCY_SELECT_OPTIONS,
-			allow_on_submit=1,
-			mandatory_depends_on="uae_is_summary_invoice",
-		),
-		# Reverse charge
-		_field("uae_rc_section", "Reverse Charge", "Section Break", "uae_billing_frequency"),
-		_field("uae_is_reverse_charge", "Reverse Charge Supply", "Check", "uae_rc_section"),
-		_field("uae_cb_rc_1", "", "Column Break", "uae_is_reverse_charge"),
-		_field(
-			"uae_reverse_charge_type",
-			"Reverse Charge Type",
-			"Select",
-			"uae_cb_rc_1",
-			options=SALES_REVERSE_CHARGE_TYPE_SELECT_OPTIONS,
-			depends_on="uae_is_reverse_charge",
-			mandatory_depends_on="uae_is_reverse_charge",
-		),
-		_field("uae_cb_rc_2", "", "Column Break", "uae_reverse_charge_type"),
-		_field(
-			"uae_rc_declaration",
-			"Recipient Declarations Held",
-			"Check",
-			"uae_cb_rc_2",
-			depends_on="uae_is_reverse_charge",
-			mandatory_depends_on="uae_is_reverse_charge",
-		),
 		# Tourist refund
-		_field("uae_tourist_section", "Tourist Refund", "Section Break", "uae_rc_declaration"),
+		_field("uae_tourist_section", "Tourist Refund", "Section Break", "uae_is_agent_billing"),
 		_field(
 			"uae_tourist_refund",
 			"Tax Refund provided to Tourists",
@@ -256,32 +308,6 @@ def _sales_invoice_fields():
 			"uae_cb_tourist_2",
 			depends_on="uae_tourist_refund",
 			mandatory_depends_on="uae_tourist_refund",
-		),
-		# Credit note
-		_field(
-			"uae_credit_note_section",
-			"Credit Note",
-			"Section Break",
-			"uae_tourist_departure_date",
-			depends_on="is_return",
-		),
-		_field("uae_credit_note_reason", "Reason for Credit Note", "Small Text", "uae_credit_note_section"),
-		_field("uae_cb_credit_1", "", "Column Break", "uae_credit_note_reason"),
-		_field(
-			"uae_credit_note_reason_code",
-			"Credit Note Reason Code",
-			"Select",
-			"uae_cb_credit_1",
-			options=CREDIT_REASON_SELECT_OPTIONS,
-		),
-		_field("uae_cb_credit_2", "", "Column Break", "uae_credit_note_reason_code"),
-		_field(
-			"uae_credit_note_original_value",
-			"Value Before This Credit Note",
-			"Currency",
-			"uae_cb_credit_2",
-			options="Company:company:default_currency",
-			read_only=1,
 		),
 	]
 
@@ -630,7 +656,7 @@ CUSTOM_FIELDS = {
 }
 
 
-NON_FIELD_TYPES = ("Tab Break", "Section Break", "Column Break")
+NON_FIELD_TYPES = ("Tab Break", "Section Break", "Column Break", "HTML")
 
 
 def get_value_fieldnames(doctype: str) -> list[str]:

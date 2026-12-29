@@ -24,6 +24,10 @@ class PipelineTestCase(EInvoiceTestCase):
 		super().setUp()
 		enable_einvoicing(self.company)
 
+	def invoice(self, *args, **kwargs):
+		kwargs.setdefault("uae_invoice_type", "Tax Invoice")
+		return super().invoice(*args, **kwargs)
+
 	def submit(self, **kwargs):
 		"""A submitted invoice, with the background job it queues captured instead of run."""
 		with patch("frappe.enqueue") as enqueue:
@@ -924,6 +928,7 @@ class TestCreditNote(PipelineTestCase):
 
 		original, _enqueue = self.submit()
 		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_invoice_type = "Tax Credit Note"
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
 		credit.uae_credit_note_reason_code = "DL8.61.1.D"
@@ -953,6 +958,7 @@ class TestCreditNote(PipelineTestCase):
 
 		original, _enqueue = self.submit()
 		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_invoice_type = "Tax Credit Note"
 		credit.uae_emirate = "Dubai"
 		credit.uae_credit_note_reason = "Returned"
 		credit.items[0].qty = -1

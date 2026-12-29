@@ -16,7 +16,9 @@ from uae_compliance.uae_compliance.einvoice.validators import validate_xml
 
 class TestEInvoiceAdvance(EInvoiceTestCase):
 	def test_retry_keeps_the_allocated_advance_after_a_later_payment(self):
-		doc = self.invoice([{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}])
+		doc = self.invoice(
+			[{"item_code": "_Test EInv Service", "qty": 10, "rate": 750}], uae_invoice_type="Tax Invoice"
+		)
 		previous = enable_einvoicing(
 			self.company,
 			provider="Tronstride",
