@@ -7,6 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from uae_compliance.uae_compliance.constants.einvoice import STATUS_FAILED
+from uae_compliance.uae_compliance.einvoice import registry
 from uae_compliance.uae_compliance.einvoice.asp_clients import tronstride_webhook as webhook
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
 
@@ -235,20 +236,35 @@ class TestDocumentNotice(FrappeTestCase):
 class TestRegistration(FrappeTestCase):
 	"""`register_webhook` with the settings row, the client and the password store replaced."""
 
+	def test_a_different_or_disabled_saved_provider_cannot_register(self):
+		for provider, enabled in (("Microvista", 1), ("Tronstride", 0)):
+			row = frappe._dict(provider=provider, enabled=enabled)
+			with (
+				self.subTest(provider=provider),
+				patch.object(webhook.frappe, "only_for"),
+				patch.object(webhook.frappe, "get_doc", return_value=row),
+				patch.object(registry, "build_client") as build,
+			):
+				with self.assertRaisesRegex(frappe.ValidationError, "Save UAE Compliance Settings"):
+					webhook.register_webhook("ROW")
+				build.assert_not_called()
+
 	def run_registration(self, verify=None):
-		row = frappe._dict(company="C", extra_config=None)
+		row = frappe._dict(company="C", provider="Tronstride", enabled=1)
 		order = []
 		client = MagicMock()
+		client.config.extra = {"webhook_base_url": "https://site.example"}
 		client.register_webhook.return_value = ("whsec_new", "")
 		client.verify_webhook.side_effect = verify or (lambda: order.append("verified") or "HTTP 200")
 		with (
 			patch.object(webhook.frappe, "only_for"),
 			patch.object(webhook.frappe, "get_doc", return_value=row),
-			patch.object(webhook, "get_client", return_value=client),
+			patch.object(registry, "build_client", return_value=client) as build,
 			patch.object(webhook, "set_encrypted_password", side_effect=lambda *a: order.append("stored")),
 			patch.object(webhook.frappe.db, "commit", side_effect=lambda: order.append("committed")),
 		):
 			message = webhook.register_webhook("ROW")
+			build.assert_called_once_with(row)
 
 		return message, order, client
 
@@ -257,7 +273,9 @@ class TestRegistration(FrappeTestCase):
 
 		self.assertEqual(order, ["stored", "committed", "verified"])
 		self.assertIn("HTTP 200", message)
-		self.assertIn("ROW", client.register_webhook.call_args.args[0])
+		client.register_webhook.assert_called_once_with(
+			f"https://site.example/api/method/{webhook.METHOD}?setting=ROW"
+		)
 
 	def test_a_failed_verification_says_the_secret_is_kept(self):
 		def refuse():

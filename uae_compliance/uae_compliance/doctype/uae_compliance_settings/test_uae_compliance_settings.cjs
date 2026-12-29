@@ -90,3 +90,22 @@ test("new, disabled and edited rows do not send requests", () => {
   click("fetch_purchase_invoices");
   assert.equal(calls.length, 0);
 });
+
+test("Register Webhook only uses a saved, enabled row", () => {
+  const { calls, messages, click, row } = form();
+  row.provider = "Tronstride";
+  click("register_webhook", true);
+  assert.match(messages[0], /Save UAE Compliance Settings/);
+  row.__islocal = 1;
+  click("register_webhook");
+  row.__islocal = 0;
+  row.enabled = 0;
+  click("register_webhook");
+  assert.equal(calls.length, 0);
+
+  row.enabled = 1;
+  click("register_webhook");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].method, /tronstride_webhook\.register_webhook$/);
+  assert.deepEqual({ ...calls[0].args }, { setting: "second" });
+});
