@@ -65,17 +65,27 @@ Each invoice shows its e-invoice status; the **UAE E-Invoice Log** holds the XML
 
 Save **UAE Compliance Settings**, then expand an enabled row in **E-Invoice Companies**. Users need write access to the settings and read access to the table at permission level 1. **Sync Invoice Status** checks only the **UAE E-Invoice Log** records the user can read. The default **System Manager** and **Accounts Manager** roles have these rights.
 
-- **Test Connection** uses the saved provider credentials. A successful check confirms access to the endpoint tested. To verify that the provider accepts an invoice, complete a separate sandbox submission.
+- **Test Connection** uses the saved provider credentials. Review the [environment check](#environment-checks) before testing an invoice. To verify that the provider accepts an invoice, complete a separate sandbox submission.
 - **Fetch Purchase Invoices** and **Sync Invoice Status** require a worker listening on the `long` queue. Both work with the scheduler paused. Keep Desk open to see the result. See [the user guide](UAE_COMPLIANCE_USER_GUIDE.md#check-one-companys-connection-and-invoices) for the records each action updates.
+
+### Environment checks
+
+A green **Test Connection** result means the connection succeeded and the provider's company default or known **Endpoint URL** matches **Environment**. An orange result means the connection succeeded but the app could not verify the environment. Confirm the account and address with the provider. The orange warning appears only during **Test Connection** and leaves sending, receiving, retries, status checks and webhook registration available.
+
+Use the direct HTTPS API address for **Microvista** and **ClearTax**. The app stops if either service redirects the request.
+
+If the settings conflict or a required check fails, the app stops the affected operation. Correct the saved settings and run **Test Connection** again. The app checks the environment again when sending or retrying an invoice, fetching purchases, checking status or registering a webhook where supported.
 
 ### Microvista
 | Field | Value |
 |---|---|
 | Provider | Microvista |
-| Endpoint URL | the API base URL of the environment |
+| Endpoint URL | `https://sandbox-api-ae.microvistatech.com` for Sandbox or the production HTTPS address supplied by Microvista |
 | Client ID | the Access Key (`x-apiSecret`) |
 | Client Secret | the secret key (`x-secretKey`) |
 | Extra Configuration | JSON: `{"client_code": "<code>"}`; optional `version` (default `v1`), `inbound_days` (how far back received invoices are listed, default 30) and `timeout` in seconds (default 60) |
+
+For **Sandbox**, the app accepts only the sandbox API address above. For **Production**, the app blocks the sandbox address. It cannot independently verify a production address, so a successful production connection shows an orange warning.
 
 The **TIN (Peppol)** on the company's **UAE Compliance** tab must match the Microvista account. Use a test company for sandbox credentials. Replace the `CLIENT_CODE` placeholder in **Extra Configuration** with the provider's **Client Code**.
 
@@ -107,6 +117,8 @@ See [production setup](admin/production-setup.md) for the rights needed to recei
 | Webhook URL | read-only: the address Omega One calls |
 | Webhook Secret | filled by *Register Webhook*; paste it by hand if Omega staff made the webhook |
 
+**Test Connection** checks whether Omega One responds. It cannot verify which company or environment the key belongs to, so a successful test shows an orange warning. Use a separate test company and its own API key for **Sandbox**. Changing **Environment** alone does not switch the account.
+
 The key belongs to one company in Omega One, so give each company its own row. It needs the scopes `customers:read`, `customers:write`, `items:read`, `items:write`, `invoices:read`, `invoices:write`, `invoices:post` and `purchases:read`. The customer's legal name must be unique among Omega One's customers and suppliers. A posted document in Omega One is final, so use its test company until a document has been sent and shown as sent in Omega One.
 
 **Webhooks (optional).** Omega One can tell us when a document changes or a purchase invoice arrives, so the status usually shows sooner than at the next poll (how soon depends on Omega One and the background queue). The site must be reachable over public HTTPS, and Omega must open its host first (otherwise registration says to ask Omega to open it). The key also needs the scope `webhooks:manage`. Save the row, then press **Register Webhook**: the secret is stored and Omega One's test call is shown. Pressing it again for the same address gives the webhook a new secret. Omega One allows 3 active webhooks per client. Polling stays on as the backstop; a development site without public HTTPS stays on polling alone.
@@ -124,7 +136,7 @@ The key belongs to one company in Omega One, so give each company its own row. I
 
 In [Tronstride](https://www.tronstride.com/api-docs/), open the company identified by **Client ID** under **Settings → Companies**. On the **E-Invoice** tab, set the default environment to match **Environment** in ERPNext. **Sandbox** requires `SANDBOX` and **Production** requires `LIVE`. Choose **Save Configuration**. For testing, keep the test company on `SANDBOX` until an invoice and a credit note have reached **Delivered** and **Cleared**.
 
-In **UAE Compliance Settings**, save and expand the enabled company row, then choose **Test Connection**. The app checks the company's default when you test the connection and before each attempt to create or update a draft. If the default differs, is missing or is unrecognised, the connection test fails and the app cannot write the draft. For example, if ERPNext expects **Sandbox** and Tronstride reports `LIVE`, confirm the test company's **Client ID** and ask the account owner to restore `SANDBOX` in Tronstride. Run **Test Connection** again. If a draft itself reports a different environment, the app stops before submitting it.
+In **UAE Compliance Settings**, save and expand the enabled company row, then choose **Test Connection**. The app checks the company's default when you test the connection and before creating or updating a draft, fetching purchases, checking status or registering a webhook. If the default differs, is missing or is unrecognised, the app stops the operation. For example, if ERPNext expects **Sandbox** and Tronstride reports `LIVE`, confirm the test company's **Client ID** and ask the account owner to restore `SANDBOX` in Tronstride. Run **Test Connection** again. If a draft itself reports a different environment, the app stops before submitting it.
 
 The scheduler checks invoice status automatically. Webhooks can show changes sooner.
 
@@ -138,6 +150,8 @@ The scheduler checks invoice status automatically. Webhooks can show changes soo
 | Client ID | not used |
 | Client Secret | the API client's secret, from the ClearTax portal |
 | Extra Configuration | optional JSON: `trn` and `branch` (sent as `x-clear-trn` and `x-clear-branch`; leave them out unless ClearTax asks, as a TRN that does not match is refused with a bare 403), `inbound_days` (default 30) and `timeout` in seconds (default 60) |
+
+The app checks the two addresses above against **Environment** before requesting or using a token. Selecting **Sandbox** with the production address, or **Production** with the sandbox address, stops the operation. If ClearTax supplies a different HTTPS address, confirm it with ClearTax before use. A successful connection to an unrecognised address shows an orange warning.
 
 The company's UAE TIN is the taxpayer. Companies that use the same ClearTax client secret share one access token. **Test Connection** refreshes that token and counts toward the sandbox limit of 10 token requests an hour. Each new token revokes the previous one. **Do not use the same client secret in another system.** If another integration signs this app out, the app tries to renew its token once. The portal may also restrict the client secret to allowed IP addresses.
 

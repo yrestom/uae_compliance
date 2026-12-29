@@ -24,7 +24,7 @@ from uae_compliance.uae_compliance.einvoice.asp_clients.cleartax import (
 	map_status,
 	to_payload,
 )
-from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError, ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
 from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase, _find
 
@@ -90,6 +90,39 @@ class TestClearTax(EInvoiceTestCase):
 		return [(c.args[0], c.args[1]) for c in request.call_args_list]
 
 	# ---------------------------------------------------------------- authentication
+
+	def test_verify_the_host_before_issuing_or_using_a_token(self):
+		self.assertFalse(self.provider.validate_environment())
+		document = self.document()
+		for environment, url, opposite in (
+			("Production", "https://api.mea.cleartax.com", "Sandbox"),
+			("Sandbox", "https://API-SANDBOX.mea.cleartax.com:443/", "Production"),
+		):
+			self.provider.config.endpoint_url = url
+			self.provider.config.environment = environment
+			self.assertTrue(self.provider.validate_environment())
+			self.provider.config.environment = opposite
+			with self.subTest(environment=opposite), patch(REQUEST) as request:
+				self.assertRaises(ProviderEnvironmentError, self.provider.validate_credentials)
+				key = self.provider._token_key()
+				frappe.cache().set_value(key, "cached")
+				self.addCleanup(frappe.cache().delete_value, key)
+				self.assertRaises(ProviderEnvironmentError, self.provider.submit, document, "log")
+				self.assertRaises(ProviderEnvironmentError, self.provider.fetch_inbound)
+				self.assertRaises(ProviderEnvironmentError, self.provider.get_status, "1")
+				request.assert_not_called()
+
+	def test_only_the_exact_api_base_is_verified(self):
+		self.provider.config.endpoint_url = "https://api-sandbox.mea.cleartax.com.example"
+		self.assertFalse(self.provider.validate_environment())
+		self.provider.config.endpoint_url = "https://api-sandbox.mea.cleartax.com@api.mea.cleartax.com"
+		self.assertRaises(ProviderEnvironmentError, self.provider.validate_environment)
+
+	def test_a_redirect_does_not_trigger_a_second_token_request(self):
+		with patch(REQUEST, return_value=reply({}, 307)) as request:
+			self.assertRaisesRegex(ServiceProviderError, "redirected", self.provider.validate_credentials)
+			request.assert_called_once()
+			self.assertFalse(request.call_args.kwargs["allow_redirects"])
 
 	def test_the_token_is_fetched_once_and_shared(self):
 		with patch(REQUEST, side_effect=[reply(TOKEN), reply({}), reply({})]) as request:

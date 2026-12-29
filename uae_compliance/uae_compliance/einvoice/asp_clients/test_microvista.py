@@ -23,7 +23,7 @@ from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import (
 	map_status,
 	to_payload,
 )
-from uae_compliance.uae_compliance.einvoice.exceptions import ProviderRejectedError
+from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError, ProviderRejectedError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
 from uae_compliance.uae_compliance.einvoice.test_pint_ae import EInvoiceTestCase
 
@@ -63,7 +63,7 @@ class TestMicrovista(EInvoiceTestCase):
 			ProviderConfig(
 				company=self.company,
 				environment="Sandbox",
-				endpoint_url="https://asp.example/",
+				endpoint_url="https://sandbox-api-ae.microvistatech.com/",
 				client_id="api-secret",
 				client_secret="secret-key",
 				extra={"client_code": "CC1"},
@@ -81,6 +81,42 @@ class TestMicrovista(EInvoiceTestCase):
 		return [c.args[0] for c in post.call_args_list]
 
 	# ---------------------------------------------------------------- authentication
+
+	def test_only_the_sandbox_api_is_verified(self):
+		self.assertTrue(self.provider.validate_environment())
+		for url in (
+			"https://api.example",
+			"https://sandbox-api-ae.microvistatech.com.example",
+			"https://sandbox-api-ae.microvistatech.com:8443",
+			"http://sandbox-api-ae.microvistatech.com",
+		):
+			self.provider.config.endpoint_url = url
+			with self.subTest(url=url), patch(POST) as post:
+				self.assertRaises(ProviderEnvironmentError, self.provider.validate_credentials)
+				post.assert_not_called()
+
+		self.provider.config.environment = "Production"
+		self.provider.config.endpoint_url = "https://api.example"
+		self.assertFalse(self.provider.validate_environment())
+
+	def test_production_cannot_use_the_sandbox_even_on_retry_or_with_a_cached_token(self):
+		document = self.document()
+		self.provider.config.environment = "Production"
+		key = self.provider._token_key()
+		frappe.cache().set_value(key, "cached", expires_in_sec=300)
+		self.addCleanup(frappe.cache().delete_value, key)
+		with patch(POST) as post:
+			self.assertRaises(ProviderEnvironmentError, self.provider.submit, document, "log")
+			document.metadata["retrying"] = True
+			self.assertRaises(ProviderEnvironmentError, self.provider.submit, document, "log")
+			self.assertRaises(ProviderEnvironmentError, self.provider.fetch_inbound)
+			self.assertRaises(ProviderEnvironmentError, self.provider.get_status, "1")
+			post.assert_not_called()
+
+	def test_a_redirect_cannot_move_the_credentials_to_another_environment(self):
+		with patch(POST, return_value=reply({}, 307)) as post:
+			self.assertRaisesRegex(ServiceProviderError, "redirected", self.provider.validate_credentials)
+			self.assertFalse(post.call_args.kwargs["allow_redirects"])
 
 	def test_the_token_is_fetched_once_and_cached(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"success": True, "data": {}})] * 2) as post:
@@ -152,7 +188,7 @@ class TestMicrovista(EInvoiceTestCase):
 		previous = enable_einvoicing(
 			self.company,
 			provider="Microvista",
-			endpoint_url="https://asp.example/",
+			endpoint_url="https://sandbox-api-ae.microvistatech.com/",
 			client_id="api-secret",
 			client_secret="secret-key",
 			extra_config='{"client_code":"CC1"}',

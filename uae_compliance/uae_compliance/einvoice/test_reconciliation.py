@@ -140,7 +140,7 @@ class TestDiscountedVAT(ReconciliationTestCase):
 		enable_einvoicing(
 			self.company,
 			provider="Microvista",
-			endpoint_url="https://asp.invalid",
+			endpoint_url="https://sandbox-api-ae.microvistatech.com",
 			client_id="test-id",
 			client_secret="test-secret",
 			extra_config=frappe.as_json({"client_code": "C123"}),
