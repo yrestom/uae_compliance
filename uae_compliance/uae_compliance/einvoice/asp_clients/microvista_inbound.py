@@ -1,6 +1,7 @@
 """Read the purchase list and the corresponding Microvista invoice detail together."""
 
 from datetime import datetime
+from math import isfinite
 
 import pycountry
 from frappe import N_, _
@@ -55,6 +56,48 @@ def _iso_date(value: str) -> str:
 def _fields(data):
 	"""The API uses PascalCase and camelCase, including both VATIdentifier and vatIdentifier."""
 	return {key.lower(): value for key, value in (data or {}).items()}
+
+
+def _document_adjustments(invoice, totals):
+	"""Microvista can repeat a sum in both headers and break it down in InvoiceDetailDocuments."""
+	rows = [_fields(row) for row in totals.get("invoicedetaildocuments") or []]
+	categories = []
+	adjustments = {}
+	for kind in ("allowance", "charge"):
+		amounts = [
+			invoice.get(f"sumof{kind}sondocumentlevel"),
+			totals.get(f"sumofdocumentlevel{kind}s"),
+		]
+		components = []
+		for row in rows:
+			amount = row.get(f"{kind}sondocumentlevel")
+			if amount in (None, ""):
+				if str(row.get("componenttype")).lower() == kind:
+					return {"source_issue": _("Check the missing document allowance or charge amount.")}
+				continue
+			components.append(amount)
+			category = row.get(f"documentlevel{kind}vatcategory")
+			rate = row.get(f"documentlevel{kind}vatrate")
+			if category or rate is not None:
+				categories.append((category, rate))
+		try:
+			values = [float(value) for value in amounts if value is not None and str(value).strip()]
+			parts = [float(value) for value in components]
+		except (TypeError, ValueError):
+			return {"source_issue": _("Check the document allowance and charge amounts with the seller.")}
+		if any(not isfinite(value) or value < 0 for value in values + parts):
+			return {"source_issue": _("Check the document allowance and charge amounts with the seller.")}
+		if parts:
+			values.append(sum(parts))
+		if len({flt(value, 9) for value in values}) > 1:
+			return {
+				"source_issue": _("Check the conflicting document allowances or charges with the seller.")
+			}
+		if values and values[0]:
+			adjustments[f"document_{kind}"] = flt(values[0], 9)
+	if adjustments:
+		adjustments["adjustment_categories"] = categories
+	return adjustments
 
 
 def read_purchase(row, detail):
@@ -118,6 +161,7 @@ def read_purchase(row, detail):
 		model[f"{party}_trn"] = fields.get("vatidentifier") or row.get(f"{party}TRN") or ""
 
 	preparation = {
+		**_document_adjustments(invoice, totals),
 		"missing_totals": ", ".join(missing),
 		"grand_total": gross,
 		"paid_amount": flt(totals.get("paidamount")),

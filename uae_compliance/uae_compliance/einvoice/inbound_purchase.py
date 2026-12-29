@@ -27,6 +27,27 @@ PR = "Purchase Receipt"
 PO = "Purchase Order"
 
 
+def document_discount(doc):
+	"""ERPNext distributes one signed discount across the entire Net Total."""
+	return flt(doc.document_allowance) - flt(doc.document_charge)
+
+
+def apply_document_discount(doc, target):
+	discount = document_discount(doc)
+	if not discount:
+		return
+	target.apply_discount_on = "Net Total"
+	target.additional_discount_percentage = 0
+	target.discount_amount = -discount if target.is_return else discount
+
+
+def supplier_line_amount(doc, item):
+	"""The supplier's line net excludes the document adjustment allocated by ERPNext."""
+	if document_discount(doc):
+		return item.net_amount + flt(item.distributed_discount_amount)
+	return item.net_amount
+
+
 def _references(doc):
 	return {
 		ref for ref in [doc.purchase_order_reference, *(r.purchase_order_reference for r in doc.items)] if ref
@@ -224,7 +245,7 @@ def _find_invoice(doc, plan, invoices, current, issues):
 		if item.pr_detail:
 			line.receipt_refs.add(item.pr_detail)
 		totals[line.row.name] += billed_qty(pi, item)
-		amounts[line.row.name] += item.net_amount
+		amounts[line.row.name] += supplier_line_amount(doc, item)
 	for key, line in plan.lines.items():
 		if flt(totals[key] - line.qty, 6) or (
 			external and flt(amounts[key] - line.row.net_amount, line.row.precision("net_amount"))
@@ -456,6 +477,16 @@ def _check_order_balances(plan, current):
 
 def _check_paths(doc, plan, current):
 	stock = [line for line in plan.lines.values() if line.stock and line.remaining]
+	if (
+		document_discount(doc)
+		and stock
+		and any(not line.stock or flt(line.remaining - line.qty, 6) for line in plan.lines.values())
+	):
+		plan.receipt_issues.append(
+			_(
+				"Review the document allowance or charge manually. A partial receipt cannot use the full adjustment."
+			)
+		)
 	if plan.order:
 		_check_order_balances(plan, current)
 	elif frappe.get_single_value("Buying Settings", "po_required") == "Yes":
@@ -692,6 +723,7 @@ def make_draft(doc, transactions, doctype, plan=None):
 		if not item.rate:
 			item.price_list_rate = 0
 			item.is_free_item = 1
+	apply_document_discount(doc, target)
 	target.calculate_taxes_and_totals()
 	if invoicing:
 		if is_uae_company(doc.company):
@@ -711,7 +743,7 @@ def purchase_warnings(doc, target, plan=None):
 	amounts = defaultdict(float)
 	quantities = defaultdict(float)
 	for item in target.items:
-		amounts[item.uae_inbound_invoice_item] += item.net_amount
+		amounts[item.uae_inbound_invoice_item] += supplier_line_amount(doc, item)
 		quantities[item.uae_inbound_invoice_item] += item.qty
 	partial = False
 	for row in doc.items:
@@ -737,8 +769,17 @@ def purchase_warnings(doc, target, plan=None):
 					row.idx, row.net_amount, amounts[row.name]
 				)
 			)
+	discount = document_discount(doc)
 	if partial:
+		if discount:
+			frappe.throw(_("A partial receipt cannot use the full document allowance or charge."))
 		return []
+	if discount and (
+		target.apply_discount_on != "Net Total"
+		or flt(flt(target.discount_amount) - discount, target.precision("discount_amount"))
+		or flt(target.net_total - doc.net_total, target.precision("net_total"))
+	):
+		frappe.throw(_("Check the document allowance or charge and Net Total against {0}.").format(doc.name))
 	account = get_input_vat_account(doc.company)
 	if account:
 		sources = {row.name: row for row in doc.items}
@@ -756,12 +797,17 @@ def purchase_warnings(doc, target, plan=None):
 		if tax.category in ("Total", "Valuation and Total") and tax.account_head == account
 	)
 	missing = (doc.missing_totals or "").split(", ")
-	for label, source_label, source, actual in (
+	totals = [
 		(_("Net Total"), "Net Total", doc.net_total, target.net_total),
 		(_("Input VAT"), "VAT", doc.tax_amount, vat),
 		(_("Grand Total"), "Total incl. VAT", doc.grand_total, target.grand_total),
-		(_("VAT on supplier lines"), "VAT", doc.tax_amount, sum(flt(row.tax_amount) for row in doc.items)),
-	):
+	]
+	# The supplier's line VAT precedes any document adjustment to the taxable amount.
+	if not discount:
+		totals.append(
+			(_("VAT on supplier lines"), "VAT", doc.tax_amount, sum(flt(row.tax_amount) for row in doc.items))
+		)
+	for label, source_label, source, actual in totals:
 		actual = flt(actual, target.precision("grand_total"))
 		if flt(actual - source, target.precision("grand_total")):
 			message = (

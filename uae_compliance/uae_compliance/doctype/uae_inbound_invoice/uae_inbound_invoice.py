@@ -16,6 +16,9 @@ from uae_compliance.uae_compliance.einvoice.inbound_transactions import get_tran
 INVOICE = "UAE Inbound Invoice"
 LOG = "UAE E-Invoice Log"
 TAX_CATEGORY_LABELS = {
+	"Standard rate": "S",
+	"Standard Rate": "S",
+	"Zero rated": "Z",
 	"Exempt": "E",
 	"Exempt from tax": "E",
 	"Services outside scope of tax / Not subject to tax": "O",
@@ -405,7 +408,35 @@ def find_supplier(details):
 		return suppliers[0].name
 
 
+def _adjustment_issues(details, preparation):
+	if preparation.get("source_issue"):
+		yield preparation["source_issue"]
+	allowance = flt(preparation.get("document_allowance"))
+	charge = flt(preparation.get("document_charge"))
+	if not (allowance or charge):
+		return
+
+	items = preparation.get("items", [])
+	categories = [(item.get("tax_category"), item.get("tax_rate")) for item in items]
+	categories.extend(preparation.get("adjustment_categories", []))
+	if len({(TAX_CATEGORY_LABELS.get(code, code), flt(rate)) for code, rate in categories}) != 1:
+		yield _("Review the document allowances and charges manually. The VAT categories or rates differ.")
+	missing = (preparation.get("missing_totals") or "").split(", ")
+	subtotal = sum(flt(item.get("net_amount")) for item in items)
+	if (
+		allowance < 0
+		or charge < 0
+		or subtotal <= 0
+		or details.get("taxable") is None
+		or flt(details["taxable"]) < 0
+		or flt(subtotal - allowance + charge - flt(details["taxable"]), 6)
+		or {"Net Total", "VAT", "Total incl. VAT"}.intersection(missing)
+	):
+		yield _("Check the document allowances, charges and totals with the seller before purchasing.")
+
+
 def _source_issues(details, preparation):
+	yield from _adjustment_issues(details, preparation)
 	if not details["number"] or not details["uuid"] or not (details["seller_tin"] or details["seller_trn"]):
 		yield _("Check the missing invoice or seller identifiers in the E-Invoice Log.")
 	for index, item in enumerate(preparation.get("items", []), 1):
@@ -455,8 +486,8 @@ def prepare_invoice(log, details, preparation):
 			"grand_total": flt(log.taxable_amount) + flt(log.tax_amount),
 			"tax_amount": details.get("tax_total"),
 			"amount_due": details["payable"],
-			"source_issue": "\n".join(_source_issues(details, preparation)),
 			**preparation,
+			"source_issue": "\n".join(_source_issues(details, preparation)),
 		}
 	)
 	identifiers = {key: invoice.get(key) for key in ("seller_tin", "seller_trn") if invoice.get(key)}
