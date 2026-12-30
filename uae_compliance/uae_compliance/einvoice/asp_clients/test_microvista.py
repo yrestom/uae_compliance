@@ -367,6 +367,8 @@ class TestMicrovista(EInvoiceTestCase):
 		for listing in (
 			{"success": True, "data": {}},
 			sales_page(dict(row, totalCount=2)),
+			sales_page(dict(row, totalCount=0)),
+			sales_page(dict(other, totalCount=-1)),
 			sales_page(dict(row, totalCount=2), dict(row, invoiceMasterId="inv-10", totalCount=2)),
 			sales_page(dict(row, buyerTRN="different")),
 			sales_page(dict(row, sellerTRN="different")),
@@ -385,16 +387,37 @@ class TestMicrovista(EInvoiceTestCase):
 	def test_retry_checks_every_page_and_keeps_the_id_when_status_is_unavailable(self):
 		document = self.document()
 		document.metadata["retrying"] = True
+		for count, starts in ((499, [0]), (500, [0]), (501, [0, 1]), (747, [0, 1]), (1001, [0, 1, 2])):
+			rows = [
+				{"invoiceMasterId": str(i), "invoiceNumber": str(i), "totalCount": count}
+				for i in range(count - 1)
+			]
+			rows.append(sales_row(document.model, totalCount=count))
+			pages = [sales_page(*rows[i : i + 500]) for i in range(0, count, 500)]
+			with (
+				self.subTest(count=count),
+				patch.object(self.provider, "_call", side_effect=[*pages, GatewayTimeoutError()]) as call,
+			):
+				result = self.provider.submit(document, "key")
+				self.assertEqual((result.status, result.provider_reference), ("Submitted", "inv-9"))
+				self.assertEqual([c.kwargs["json"]["pageStart"] for c in call.call_args_list[:-1]], starts)
+				self.assertEqual(call.call_args.args[0], "get-invoice-status")
+
+	def test_retry_stops_on_an_inconsistent_second_page(self):
+		document = self.document()
+		document.metadata["retrying"] = True
 		first = sales_page(
 			*[{"invoiceMasterId": str(i), "invoiceNumber": str(i), "totalCount": 501} for i in range(500)]
 		)
-		last = sales_page(sales_row(document.model, totalCount=501))
-		with patch.object(self.provider, "_call", side_effect=[first, last, GatewayTimeoutError()]) as call:
-			result = self.provider.submit(document, "key")
-		self.assertEqual((result.status, result.provider_reference), ("Submitted", "inv-9"))
-		self.assertEqual([c.kwargs["json"]["pageStart"] for c in call.call_args_list[:2]], [0, 500])
-		with patch.object(self.provider, "_call", side_effect=[first, first]):
-			self.assertRaises(ServiceProviderError, self.provider.submit, document, "key")
+		for last in (
+			first,
+			sales_page(),
+			sales_page(sales_row(document.model, totalCount=502)),
+			sales_page(sales_row(document.model, totalCount=501, invoiceMasterId="")),
+		):
+			with patch.object(self.provider, "_call", side_effect=[first, last]) as call:
+				self.assertRaises(ServiceProviderError, self.provider.submit, document, "key")
+				self.assertEqual([c.args[0] for c in call.call_args_list], ["get-invoice-details"] * 2)
 
 	def test_retry_recovers_a_new_invoice_when_the_count_lags_behind_the_rows(self):
 		document = self.document()
