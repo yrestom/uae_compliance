@@ -244,6 +244,7 @@ class TestSubmission(PipelineTestCase):
 
 		self.assertEqual(log.status, "Generated")
 		self.assertEqual(log.direction, "Outbound")
+		self.assertEqual((log.processing_details, log.action_required), ("Processing", "No"))
 		self.assertEqual(log.provider, "Mock")
 		self.assertTrue(log.xml.startswith("<?xml"))
 		model = json.loads(log.payload)
@@ -394,6 +395,12 @@ class TestSubmission(PipelineTestCase):
 		self.assertEqual(log.status, "Invalid")
 		self.assertIn("metal scrap", log.errors.lower())
 		enqueue.assert_not_called()
+		self.assertEqual((log.processing_details, log.action_required), ("Correction Required", "Yes"))
+		error = log.errors
+		doc.cancel()
+		log.reload()
+		self.assertEqual((log.status, log.errors, log.action_required), ("Invalid", error, "No"))
+		self.assertFalse(log.processing_details)
 
 	def test_retention_runs_five_years_from_the_invoice_date(self):
 		doc, _enqueue = self.submit()
@@ -438,15 +445,44 @@ class TestSubmission(PipelineTestCase):
 		self.assertEqual(self.log_of(doc).retain_until, add_years(getdate(doc.posting_date), 5))
 
 		item.reload()
+		self.log_of(doc).db_set({"processing_details": None, "action_required": None})
 		item.uae_is_real_estate = 1
 		item.save()
 
 		log = self.log_of(doc)
 		self.assertEqual(log.retention_years, 7)
 		self.assertEqual(log.retain_until, add_years(getdate(doc.posting_date), 7))
+		self.assertFalse(log.processing_details)
+		self.assertFalse(log.action_required)
 
 
 class TestSendingAndPolling(PipelineTestCase):
+	def test_waiting_and_corrective_work_are_independent(self):
+		doc, _enqueue = self.submit()
+		log = self.log_of(doc)
+		result = SubmitResult(
+			"REF",
+			"Submitted",
+			"Correct buyer data",
+			processing_details="Awaiting FTA Confirmation",
+			action_required=True,
+		)
+		with patch.object(pipeline, "_client_for") as client:
+			client.return_value.submit.return_value = result
+			pipeline.submit_log(log.name)
+			log.reload()
+			self.assertEqual((log.status, log.status_detail), ("Submitted", result.detail))
+			self.assertEqual(
+				(log.processing_details, log.action_required), (result.processing_details, "Yes")
+			)
+			client.return_value.get_status.return_value = StatusResult(
+				"Cleared", "Acknowledged", processing_details="Tax Reporting Confirmed"
+			)
+			pipeline.poll_log(log.name)
+		log.reload()
+		self.assertEqual((log.processing_details, log.action_required), ("Tax Reporting Confirmed", "No"))
+		self.assertEqual((log.status, log.provider_reference), ("Cleared", "REF"))
+
 	def test_a_document_goes_through_to_cleared(self):
 		doc, _enqueue = self.submit()
 		log = self.log_of(doc)
@@ -515,6 +551,7 @@ class TestSendingAndPolling(PipelineTestCase):
 		log.reload()
 		self.assertEqual(log.status, "Rejected")
 		self.assertIn("Buyer unknown", log.errors)
+		self.assertEqual((log.processing_details, log.action_required), ("Review Required", "Yes"))
 
 	def test_a_rejected_document_is_not_sent_again(self):
 		"""The provider blocks the number of a rejected document, so the invoice is cancelled and amended."""
@@ -614,6 +651,7 @@ class TestSendingAndPolling(PipelineTestCase):
 			doc.cancel()
 
 		self.assertIn("credit note", str(ctx.exception))
+		self.assertEqual(log.reload().action_required, "Yes")
 
 	def test_the_setting_leaves_an_invoice_that_was_never_sent_cancellable(self):
 		self.addCleanup(self.set_block_cancellation, 0)
@@ -635,6 +673,7 @@ class TestSendingAndPolling(PipelineTestCase):
 		pipeline.submit_log(log.name)
 		log.reload()
 		self.assertEqual((log.status, log.attempts), ("Generated", 1))
+		self.assertEqual((log.processing_details, log.action_required), ("Automatic Retry Scheduled", "No"))
 		self.assertGreater(log.next_attempt_on, now_datetime())
 
 		pipeline.submit_log(log.name)
@@ -644,6 +683,7 @@ class TestSendingAndPolling(PipelineTestCase):
 		pipeline.submit_log(log.name)  # the third and last attempt (the limit is 3)
 		log.reload()
 		self.assertEqual((log.status, log.attempts), ("Failed", 3))
+		self.assertEqual((log.processing_details, log.action_required), ("Review Required", "Yes"))
 		self.assertFalse(log.next_attempt_on)
 		self.assertIn("timed out", log.errors)
 
@@ -675,6 +715,7 @@ class TestSendingAndPolling(PipelineTestCase):
 		log.reload()
 		self.assertEqual(log.status, "Submitted")
 		self.assertEqual(log.errors, "")
+		self.assertEqual(log.action_required, "No")
 
 	def test_retry_after_a_timeout_keeps_the_idempotency_key(self):
 		enable_einvoicing(self.company, behavior="timeout")
@@ -732,6 +773,8 @@ class TestSendingAndPolling(PipelineTestCase):
 		log.reload()
 		self.assertEqual(log.status, "Invalid")
 		self.assertFalse(log.provider_reference)
+		self.assertEqual(log.action_required, "No")
+		self.assertFalse(log.processing_details)
 		self.assertRaises(frappe.ValidationError, pipeline.retry_log, log.name)
 
 	def test_changed_provider_settings_do_not_strand_a_sent_log(self):
@@ -794,11 +837,55 @@ class TestMicrovistaTimeout(PipelineTestCase):
 		self.log.reload()
 		self.assertEqual(self.log.status, "Rejected")
 		self.call.reset_mock()
+		self.assertEqual(
+			(self.log.processing_details, self.log.action_required),
+			("Buyer Provider Confirmation Timed Out", "Yes"),
+		)
+
+	def test_one_reference_goes_from_both_waits_to_fta_to_delivery(self):
+		for code, text, status, details in (
+			(-100, "Waiting for C3 MLS and C5", "Submitted", "Awaiting Buyer Provider and FTA Confirmation"),
+			(2, "Waiting for C5 MLS", "Submitted", "Awaiting FTA Confirmation"),
+			(200, "Delivered Successfully", "Cleared", "Delivery Confirmed"),
+		):
+			self.call.return_value = {
+				"success": True,
+				"data": {
+					"invoiceid": "inv-1",
+					"invoicestatuscode": code,
+					"invoicestatus": text,
+					"buyerstatus": text,
+					"ftastatus": text,
+				},
+			}
+			self.assertTrue(pipeline.poll_log(self.log.name))
+			self.log.reload()
+			self.invoice_doc.reload()
+			self.assertEqual((self.log.status, self.invoice_doc.uae_einvoice_status), (status, status))
+			self.assertEqual((self.log.processing_details, self.log.action_required), (details, "No"))
+			self.assertEqual((self.log.provider_reference, self.log.attempts), ("inv-1", 1))
+
+	def test_a_mixed_rejection_is_not_a_timeout(self):
+		self.call.return_value["data"]["invoiceErrors"].append({"errorText": "Buyer unknown"})
+		self.assertTrue(pipeline.poll_log(self.log.name))
+		self.log.reload()
+		self.assertEqual((self.log.processing_details, self.log.action_required), ("Review Required", "Yes"))
+		self.assertFalse(pipeline.can_recheck_timeout(self.log))
 
 	def test_manual_check_of_legacy_timeout_clears_original_invoice_without_resending(self):
-		self.log.db_set({"status_detail": "; ".join([self.timeout] * 5), "last_attempt_on": None})
+		self.log.db_set(
+			{
+				"status_detail": "; ".join([self.timeout] * 5),
+				"last_attempt_on": None,
+				"processing_details": None,
+				"action_required": None,
+			}
+		)
 		self.log.onload()
+		self.assertFalse(self.log.processing_details)
+		self.assertFalse(self.log.action_required)
 		self.assertTrue(self.log.get_onload().get("can_recheck_timeout"))
+		self.assertTrue(self.log.get_onload("manual_timeout_check"))
 		self.assertFalse(self.log.get_onload().get("can_retry"))
 		self.assertRaises(frappe.ValidationError, pipeline.retry_log, self.log.name)
 		pipeline.process_pending()
@@ -813,6 +900,7 @@ class TestMicrovistaTimeout(PipelineTestCase):
 		self.invoice_doc.reload()
 		self.assertEqual(self.log.status, "Cleared")
 		self.assertEqual(self.invoice_doc.uae_einvoice_status, "Cleared")
+		self.assertEqual(self.log.action_required, "No")
 		self.assertTrue(self.log.cleared_on)
 		self.assertEqual(self.log.attempts, 1)
 		self.assertEqual(self.log.provider_reference, "inv-1")
@@ -846,6 +934,10 @@ class TestMicrovistaTimeout(PipelineTestCase):
 		self.log.reload()
 		self.assertEqual(self.log.last_attempt_on, sent)
 		self.assertEqual(self.log.status, "Rejected")
+		self.assertEqual(
+			(self.log.processing_details, self.log.action_required),
+			("Buyer Provider Confirmation Timed Out", "Yes"),
+		)
 		pipeline.process_pending()
 		self.assertEqual(self.call.call_count, 1)
 		frappe.db.set_value(
@@ -1019,6 +1111,7 @@ class TestCancellation(PipelineTestCase):
 			pipeline.poll_log(log.name)
 
 		self.enterContext(self.set_user(manager))
+		self.assertEqual(log.reload().action_required, "Yes")
 		doc.reload()
 		doc.cancel()
 		doc.reload()
@@ -1028,6 +1121,8 @@ class TestCancellation(PipelineTestCase):
 		self.assertEqual(log.status, "Rejected")
 		self.assertEqual(log.status_detail, result.detail)
 		self.assertEqual(log.response, result.raw_response)
+		self.assertEqual(log.action_required, "No")
+		self.assertFalse(log.processing_details)
 		self.assertEqual(log.provider_reference, f"MOCK-{log.idempotency_key}")
 		self.assertEqual(log.attempts, 1)
 		self.assertFalse(log.next_attempt_on)
@@ -1071,10 +1166,14 @@ class TestCancellation(PipelineTestCase):
 
 	def test_an_invoice_that_was_never_sent_can_be_cancelled(self):
 		doc, _enqueue = self.submit()
+		log = self.log_of(doc)
+		log.db_set({"processing_details": None, "action_required": None})
 		doc.reload()
 		doc.cancel()
 
 		self.assertEqual(doc.docstatus, 2)
+		self.assertFalse(log.reload().action_required)
+		self.assertFalse(log.processing_details)
 
 
 class TestRetention(PipelineTestCase):

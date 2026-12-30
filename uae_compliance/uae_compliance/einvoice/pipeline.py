@@ -28,7 +28,7 @@ from uae_compliance.uae_compliance.constants.einvoice import (
 	STATUS_REJECTED,
 	SUBMIT_PENDING_STATUSES,
 )
-from uae_compliance.uae_compliance.einvoice.asp_client import OutgoingDocument
+from uae_compliance.uae_compliance.einvoice.asp_client import OutgoingDocument, StatusResult, SubmitResult
 from uae_compliance.uae_compliance.einvoice.charge_checks import validate_no_extra_charges
 from uae_compliance.uae_compliance.einvoice.company_checks import validate_company_registration
 from uae_compliance.uae_compliance.einvoice.exceptions import (
@@ -128,7 +128,15 @@ def send_einvoice(invoice: str) -> None:
 	):
 		frappe.throw(_("This e-invoice is not awaiting manual submission. Refresh the invoice."))
 
-	log.db_set({"status": STATUS_GENERATED, "next_attempt_on": now_datetime()})
+	_set_status(log, STATUS_GENERATED)
+	log.db_set(
+		{
+			"status": log.status,
+			"processing_details": log.processing_details,
+			"action_required": log.action_required,
+			"next_attempt_on": now_datetime(),
+		}
+	)
 	_mirror_status(log)
 	_enqueue_submission(log.name)
 
@@ -170,18 +178,28 @@ def guard_cancellation(doc, method=None):
 			title=_("E-Invoice Status Unknown"),
 		)
 
-	# Cancellation does not change a final rejection or the reason the provider gave.
-	if log.status == STATUS_REJECTED:
+	# The invoice is still submitted in the database during before_cancel.
+	# Keep a rejection or validation error intact and close only the outstanding task.
+	if log.status == STATUS_REJECTED or (log.status == STATUS_INVALID and log.errors):
+		if log.action_required == "Yes":
+			log.db_set({"processing_details": None, "action_required": "No"})
 		return
 
-	if log.status != STATUS_INVALID or not log.errors:
-		log.errors = _("The invoice was cancelled.")
-		_set_status(log, STATUS_INVALID, _("Cancelled before it was sent"))
-		log.next_attempt_on = None
-		log.flags.ignore_permissions = True
-		log.save()
-		_mirror_status(log)
-		doc.uae_einvoice_status = log.status
+	_close_unsent(log, _("The invoice was cancelled."), _("Cancelled before it was sent"))
+	doc.uae_einvoice_status = log.status
+
+
+def _close_unsent(log, error: str, detail: str):
+	log.errors = error
+	log.status = STATUS_INVALID
+	log.status_detail = detail
+	log.processing_details = None
+	if log.action_required:
+		log.action_required = "No"
+	log.next_attempt_on = None
+	log.flags.ignore_permissions = True
+	log.save()
+	_mirror_status(log)
 
 
 # ---------------------------------------------------------------- the log
@@ -305,10 +323,37 @@ def prepare(log, doc=None, *, manual=False):
 	_mirror_status(log)
 
 
-def _set_status(log, status: str, detail: str | None = None):
+def _set_status(
+	log, status: str, detail: str | None = None, *, processing_details=None, action_required=None
+):
+	"""Record a live processing event. A provider may report a wait and a separate failure together."""
 	log.status = status
 	if detail is not None:
 		log.status_detail = detail
+	if log.direction != DIRECTION_OUTBOUND:
+		return
+
+	if not processing_details:
+		if status == STATUS_GENERATED:
+			processing_details = "Automatic Retry Scheduled" if log.attempts else "Processing"
+		elif status == STATUS_PENDING_SUBMISSION:
+			processing_details = "Pending Manual Submission"
+		elif status == STATUS_INVALID:
+			processing_details = "Correction Required"
+		elif status in (STATUS_REJECTED, STATUS_FAILED):
+			processing_details = (
+				"Buyer Provider Confirmation Timed Out" if _is_c3_timeout(log) else "Review Required"
+			)
+
+	if action_required is None:
+		action_required = status in (
+			STATUS_PENDING_SUBMISSION,
+			STATUS_INVALID,
+			STATUS_REJECTED,
+			STATUS_FAILED,
+		)
+	log.processing_details = processing_details
+	log.action_required = "Yes" if action_required else "No"
 
 
 def _mirror_status(log):
@@ -338,12 +383,7 @@ def submit_log(log: str) -> None:
 		return
 
 	if frappe.db.get_value(log.reference_doctype, log.reference_name, "docstatus") != 1:
-		log.errors = _("The invoice is not submitted.")
-		_set_status(log, STATUS_INVALID, _("The invoice is not submitted"))
-		log.next_attempt_on = None
-		log.flags.ignore_permissions = True
-		log.save()
-		_mirror_status(log)
+		_close_unsent(log, _("The invoice is not submitted."), _("The invoice is not submitted"))
 		return
 
 	log.attempts = cint(log.attempts) + 1
@@ -379,7 +419,7 @@ def submit_log(log: str) -> None:
 		log.response = result.raw_response
 		log.errors = ""
 		log.next_attempt_on = None
-		_apply_result(log, result.status, result.detail)
+		_apply_result(log, result)
 
 	log.flags.ignore_permissions = True
 	log.save()
@@ -400,10 +440,16 @@ def _client_for(log):
 	return get_client(log.company)
 
 
-def _apply_result(log, status: str, detail: str | None) -> None:
+def _apply_result(log, result: SubmitResult | StatusResult) -> None:
 	"""Set a status from the provider, recording the clearance date and retention when it is Cleared."""
-	_set_status(log, status, detail)
-	if status == STATUS_CLEARED:
+	_set_status(
+		log,
+		result.status,
+		result.detail,
+		processing_details=result.processing_details,
+		action_required=result.action_required,
+	)
+	if result.status == STATUS_CLEARED:
 		log.cleared_on = log.cleared_on or now_datetime()
 		log.retain_until = max(
 			getdate(log.retain_until or log.cleared_on),
@@ -432,8 +478,8 @@ def _microvista_status(response):
 	return data if isinstance(data, dict) else {}
 
 
-def can_recheck_timeout(log) -> bool:
-	"""Only Microvista's missing C3 acknowledgement can be checked after rejection."""
+def _is_c3_timeout(log) -> bool:
+	"""Only a missing C3 acknowledgement, without any other rejection reason."""
 	if (
 		log.status != STATUS_REJECTED
 		or log.provider != "Microvista"
@@ -446,8 +492,11 @@ def can_recheck_timeout(log) -> bool:
 	):
 		return False
 
-	data = _microvista_status(log.response)
-	if data.get("invoicestatuscode") not in (None, 4, "4"):
+	return _microvista_status(log.response).get("invoicestatuscode") in (None, 4, "4")
+
+
+def can_recheck_timeout(log) -> bool:
+	if not _is_c3_timeout(log):
 		return False
 	row = get_company_setting(log.company)
 	return bool(
@@ -458,7 +507,7 @@ def can_recheck_timeout(log) -> bool:
 	)
 
 
-def _timeout_window(now):
+def timeout_window(now):
 	"""The last send starts the window. A status check only moves modified."""
 	return add_to_date(now, hours=-72), add_to_date(now, hours=-1)
 
@@ -473,7 +522,7 @@ def poll_log(log: str, *, errors: list[str] | None = None, scheduled: bool = Fal
 		if not can_recheck_timeout(log):
 			return
 		if scheduled:
-			cutoff, due = _timeout_window(now_datetime())
+			cutoff, due = timeout_window(now_datetime())
 			if not log.last_attempt_on or log.last_attempt_on <= cutoff or log.modified > due:
 				return
 
@@ -494,7 +543,7 @@ def poll_log(log: str, *, errors: list[str] | None = None, scheduled: bool = Fal
 		return False
 
 	log.response = result.raw_response or log.response
-	_apply_result(log, result.status, result.detail)
+	_apply_result(log, result)
 
 	log.flags.ignore_permissions = True
 	log.save()
@@ -564,7 +613,7 @@ def process_pending() -> None:
 		_run(check, name)
 
 	# Keep the usual queue moving even when many C3 acknowledgements are late.
-	cutoff, due_before = _timeout_window(now)
+	cutoff, due_before = timeout_window(now)
 	for name in frappe.get_all(
 		LOG,
 		filters={

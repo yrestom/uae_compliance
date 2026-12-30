@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-24 15:00:00.000000",
+ "modified": "2026-12-30 10:20:00.000000",
  "modified_by": "Administrator",
  "module": "UAE Compliance",
  "owner": "Administrator",
@@ -43,6 +43,8 @@
   "company",
   "direction",
   "status",
+  "processing_details",
+  "action_required",
   "column_break_uaelog1",
   "reference_doctype",
   "reference_name",
@@ -107,6 +109,27 @@
    "label": "Status",
    "options": "Pending\nPending Submission\nGenerated\nInvalid\nSubmitted\nDelivered\nCleared\nRejected\nFailed",
    "read_only": 1
+  },
+  {
+   "fieldname": "processing_details",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Processing Details",
+   "options": "\nProcessing\nAwaiting Confirmation\nAwaiting Buyer Provider Confirmation\nAwaiting FTA Confirmation\nAwaiting Buyer Provider and FTA Confirmation\nReport Received — Awaiting Final Confirmation\nProvider Retrying Transmission\nAutomatic Retry Scheduled\nPending Manual Submission\nBuyer Provider Confirmation Timed Out\nCorrection Required\nReview Required\nDelivery Confirmed\nTax Reporting Confirmed",
+   "read_only": 1,
+   "depends_on": "eval:doc.direction=='Outbound'",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "action_required",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Action Required",
+   "options": "\nYes\nNo",
+   "read_only": 1,
+   "depends_on": "eval:doc.direction=='Outbound'",
+   "no_copy": 1
   },
   {
    "fieldname": "column_break_uaelog1",

@@ -32,12 +32,14 @@ frappe.ui.form.on("UAE E-Invoice Log", {
 
 		const timeout = frm.doc.__onload?.can_recheck_timeout;
 		if (timeout) {
-			frm.set_intro(
-				__(
-					"Microvista timed out waiting for delivery confirmation. Use Check Status to check this invoice again without resending it."
-				),
-				"orange"
-			);
+			const message = frm.doc.__onload.manual_timeout_check
+				? __(
+						"Microvista timed out waiting for delivery confirmation. No automatic check is due. Use Check Status to check manually without resending."
+				  )
+				: __(
+						"Microvista timed out waiting for delivery confirmation. Use Check Status to check this invoice again without resending it."
+				  );
+			frm.set_intro(message, "orange");
 		}
 
 		if (timeout || ["Submitted", "Delivered"].includes(frm.doc.status)) {

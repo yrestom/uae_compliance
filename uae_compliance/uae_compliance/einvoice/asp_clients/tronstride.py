@@ -124,8 +124,7 @@ class TronstrideASP(ASPClient):
 	def get_status(self, provider_reference: str) -> StatusResult:
 		self.validate_environment()
 		entry = self._request("GET", f"/eInvoiceEntry/{provider_reference}")
-		status, detail = mapping.map_status(entry)
-		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(entry))
+		return mapping.status_result(entry)
 
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The entries received in the last `inbound_days` days that are not logged yet, each with the
@@ -237,13 +236,7 @@ class TronstrideASP(ASPClient):
 				return
 
 	def _result(self, entry_id: int, entry: dict) -> SubmitResult:
-		status, detail = mapping.map_status(entry)
-		return SubmitResult(
-			provider_reference=str(entry_id),
-			status=status,
-			detail=detail,
-			raw_response=frappe.as_json(entry),
-		)
+		return mapping.status_result(entry).as_submission(str(entry_id))
 
 	def _inbound_xml(self, entry_id: int) -> bytes | None:
 		"""The received document, or None while Tronstride does not have it ready: it is fetched on a

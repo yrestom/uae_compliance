@@ -6,6 +6,7 @@ API reference v4.1 (section 5)."""
 
 from datetime import date, timedelta
 
+import frappe
 from frappe import _
 from frappe.utils import flt
 
@@ -22,6 +23,7 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	ENDPOINT_SCHEME,
 	LEGAL_REGISTRATION_TYPES,
 )
+from uae_compliance.uae_compliance.einvoice.asp_client import AWAITING_FTA, REPORT_RECEIVED, StatusResult
 
 TOLERANCE = 0.01
 # Entries Tronstride lets a new submission overwrite or edit; any other status is past that point.
@@ -113,19 +115,62 @@ def map_status(entry: dict) -> tuple[str, str]:
 	reason = entry.get("rejectionReason") or entry.get("errorLog") or ""
 	if tax_status == "ACKNOWLEDGED" and status != "REJECTED":
 		return STATUS_CLEARED, ""
-	if status in ("REJECTED", "VALIDATION_FAILED", "ERROR") or tax_status in (
-		"REJECTED",
-		"TDD_VALIDATION_FAILED",
-		"WITHDRAWN",
-	):
-		return STATUS_REJECTED, reason or _("{0} at Tronstride").format(status or tax_status)
+	if status in ("REJECTED", "VALIDATION_FAILED", "ERROR"):
+		return STATUS_REJECTED, reason or _("{0} at Tronstride").format(status)
+	if tax_status in ("REJECTED", "TDD_VALIDATION_FAILED", "WITHDRAWN"):
+		return STATUS_REJECTED, reason or _("{0} at Tronstride").format(tax_status)
 	if status == "TRANSMISSION_FAILED":
 		# Tronstride retries on its own, then escalates.
-		return STATUS_SUBMITTED, reason or _("Transmission failed; Tronstride is retrying")
+		return STATUS_SUBMITTED, reason or _("Transmission failed. Check the retry status in Tronstride.")
 	if status in ("DELIVERED", "ACKNOWLEDGED", "CREDIT_NOTE_ISSUED"):
 		return STATUS_DELIVERED, ""
 
 	return STATUS_SUBMITTED, reason
+
+
+def status_result(entry: dict) -> StatusResult:
+	"""Keep the independent tax and delivery evidence, including a tax wait alongside a failure."""
+	status, detail = map_status(entry)
+	result = StatusResult(status=status, detail=detail, raw_response=frappe.as_json(entry))
+	delivery = entry.get("status")
+	tax = entry.get("taxStatus")
+	problem = None
+	if delivery in ("REJECTED", "VALIDATION_FAILED", "TRANSMISSION_FAILED", "ERROR"):
+		problem = delivery
+	elif tax in (
+		"REJECTED",
+		"TDD_TRANSMISSION_FAILED",
+		"TDD_VALIDATION_FAILED",
+		"WITHDRAW_INITIATED",
+		"WITHDRAWN",
+	):
+		problem = tax
+	if problem:
+		result.action_required = True
+		result.detail = (
+			detail
+			or entry.get("rejectionReason")
+			or entry.get("errorLog")
+			or _("{0} at Tronstride").format(problem)
+		)
+		result.processing_details = (
+			"Correction Required"
+			if problem in ("VALIDATION_FAILED", "TDD_VALIDATION_FAILED")
+			else "Review Required"
+		)
+
+	if tax == "REPORTING_INITIATED":
+		result.processing_details = AWAITING_FTA
+	elif tax == "REPORTING_CONFIRMED":
+		result.processing_details = REPORT_RECEIVED
+	elif not problem:
+		if tax == "ACKNOWLEDGED":
+			result.processing_details = "Tax Reporting Confirmed"
+		elif delivery in ("DELIVERED", "ACKNOWLEDGED"):
+			result.processing_details = "Delivery Confirmed"
+		elif delivery in ("SUBMITTED", "PROCESSING", "VALIDATION_PASSED", "SENDING"):
+			result.processing_details = "Processing"
+	return result
 
 
 def entry_number(row: dict) -> str:

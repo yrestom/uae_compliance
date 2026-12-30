@@ -33,6 +33,7 @@ class TestManualEInvoice(PipelineTestCase):
 		self.assertEqual(doc.reload().uae_einvoice_status, "Pending Submission")
 		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_type": doc.doctype, "voucher_no": doc.name}))
 		self.assertEqual(log.total_amount, 3150)
+		self.assertEqual((log.processing_details, log.action_required), ("Pending Manual Submission", "Yes"))
 		self.assertIsNone(log.next_attempt_on)
 		self.assertIsNone(log.last_attempt_on)
 		issued = (log.payload, log.xml, log.idempotency_key)
@@ -62,6 +63,7 @@ class TestManualEInvoice(PipelineTestCase):
 
 		self.assertEqual(doc.reload().uae_einvoice_status, "Generated")
 		self.assertIsNotNone(log.reload().next_attempt_on)
+		self.assertEqual((log.processing_details, log.action_required), ("Processing", "No"))
 		self.assertEqual((log.payload, log.xml, log.idempotency_key), issued)
 		self.settle(log)
 		self.assertEqual((doc.reload().uae_einvoice_status, log.reload().attempts), ("Cleared", 1))
@@ -75,12 +77,15 @@ class TestManualEInvoice(PipelineTestCase):
 		self.assertRaises(frappe.ValidationError, pipeline.send_einvoice, doc.name)
 		pipeline.submit_log(log.name)
 		self.assertEqual((log.reload().status, log.attempts), ("Invalid", 0))
+		self.assertEqual(log.action_required, "No")
+		self.assertFalse(log.processing_details)
 		self.assertFalse(amended.uae_einvoice_status)
 		with patch("frappe.enqueue") as enqueue:
 			amended.submit()
 			enqueue.assert_not_called()
 		self.assertEqual(amended.reload().uae_einvoice_status, "Pending Submission")
 		self.assertNotEqual(amended.uae_einvoice_log, log.name)
+		self.assertEqual(self.log_of(amended).action_required, "Yes")
 
 	def test_a_credit_note_has_its_own_send_action(self):
 		original, _enqueue = self.submit()
@@ -97,6 +102,7 @@ class TestManualEInvoice(PipelineTestCase):
 			credit.submit()
 			enqueue.assert_not_called()
 			self.assertEqual(credit.reload().uae_einvoice_status, "Pending Submission")
+			self.assertEqual(self.log_of(credit).action_required, "Yes")
 			pipeline.send_einvoice(original.name)
 			self.settle(self.log_of(original))
 			pipeline.send_einvoice(credit.name)
