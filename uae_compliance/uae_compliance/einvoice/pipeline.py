@@ -46,6 +46,7 @@ from uae_compliance.uae_compliance.einvoice.validators import validate_xml
 
 DOCTYPE = "Sales Invoice"
 LOG = "UAE E-Invoice Log"
+C3_TIMEOUT = "Timed out waiting for MLS from C3"
 
 
 # ---------------------------------------------------------------- document hooks
@@ -425,20 +426,68 @@ def _handle_transient_failure(log, error: Exception) -> None:
 	_set_status(log, STATUS_GENERATED, _("Will retry in {0} minutes").format(delay))
 
 
-def poll_log(log: str, *, errors: list[str] | None = None) -> bool | None:
-	"""Ask the provider where a sent document stands."""
+def _microvista_status(response):
+	"""The optional status code and invoice ID are only available in the saved provider response."""
+	data = json.loads(response or "{}").get("data")
+	return data if isinstance(data, dict) else {}
+
+
+def can_recheck_timeout(log) -> bool:
+	"""Only Microvista's missing C3 acknowledgement can be checked after rejection."""
+	if (
+		log.status != STATUS_REJECTED
+		or log.provider != "Microvista"
+		or log.direction != DIRECTION_OUTBOUND
+		or log.reference_doctype != DOCTYPE
+		or not log.reference_name
+		or not log.provider_reference
+		# Older responses repeated the same message five times.
+		or set((log.status_detail or "").split("; ")) != {C3_TIMEOUT}
+	):
+		return False
+
+	data = _microvista_status(log.response)
+	if data.get("invoicestatuscode") not in (None, 4, "4"):
+		return False
+	row = get_company_setting(log.company)
+	return bool(
+		row
+		and row.provider == log.provider
+		and row.environment == log.environment
+		and frappe.db.get_value(DOCTYPE, log.reference_name, "docstatus") == 1
+	)
+
+
+def _timeout_window(now):
+	"""The last send starts the window. A status check only moves modified."""
+	return add_to_date(now, hours=-72), add_to_date(now, hours=-1)
+
+
+def poll_log(log: str, *, errors: list[str] | None = None, scheduled: bool = False) -> bool | None:
+	"""Ask the provider where a sent document stands, without sending it again."""
 	name = log
-	frappe.db.get_value(LOG, name, "name", for_update=True)
-	log = frappe.get_doc(LOG, name)
-	if log.status not in POLL_STATUSES or not log.provider_reference:
+	log = frappe.get_doc(LOG, name, for_update=True)
+	if not log.provider_reference:
 		return
+	if log.status not in POLL_STATUSES:
+		if not can_recheck_timeout(log):
+			return
+		if scheduled:
+			cutoff, due = _timeout_window(now_datetime())
+			if not log.last_attempt_on or log.last_attempt_on <= cutoff or log.modified > due:
+				return
 
 	try:
 		result = _client_for(log).get_status(log.provider_reference)
+		if log.status == STATUS_REJECTED:
+			reference = _microvista_status(result.raw_response).get("invoiceid")
+			if reference and reference != log.provider_reference:
+				raise ServiceProviderError(_("Microvista returned the status of a different invoice."))
 	except Exception as error:
-		# A failed check is not a failed invoice: try again at the next poll, after the others.
+		# A failed check is not a failed invoice. Keep Microvista's original send time for C3.
 		frappe.log_error(title=f"E-invoice status check failed: {log.name}")
-		frappe.db.set_value(LOG, name, "last_attempt_on", now_datetime())
+		field = "modified" if log.provider == "Microvista" else "last_attempt_on"
+		frappe.db.set_value(LOG, name, field, now_datetime())
 		if errors is not None and not errors:
 			# One explanation per manual action, even when a batch checks many invoices.
 			errors.append(provider_error_message(error))
@@ -503,6 +552,7 @@ def process_pending() -> None:
 	for name in due:
 		_run(submit_log, name)
 
+	check = partial(poll_log, scheduled=True)
 	for name in frappe.get_all(
 		LOG,
 		filters={"direction": DIRECTION_OUTBOUND, "status": ["in", POLL_STATUSES]},
@@ -511,7 +561,26 @@ def process_pending() -> None:
 		order_by="modified asc",
 		limit=50,
 	):
-		_run(poll_log, name)
+		_run(check, name)
+
+	# Keep the usual queue moving even when many C3 acknowledgements are late.
+	cutoff, due_before = _timeout_window(now)
+	for name in frappe.get_all(
+		LOG,
+		filters={
+			"direction": DIRECTION_OUTBOUND,
+			"provider": "Microvista",
+			"status": STATUS_REJECTED,
+			"status_detail": ("like", C3_TIMEOUT + "%"),
+			"provider_reference": ("is", "set"),
+			"last_attempt_on": (">", cutoff),
+			"modified": ("<=", due_before),
+		},
+		pluck="name",
+		order_by="modified asc",
+		limit=50,
+	):
+		_run(check, name)
 
 	settings = frappe.get_cached_doc("UAE Compliance Settings")
 	for row in settings.companies:
@@ -535,6 +604,9 @@ def _receive_pending(company: str):
 
 def poll_company(company: str, provider: str, environment: str) -> tuple[int, int, str | None]:
 	"""Check sent invoices for the selected account, without running the scheduler's submission step."""
+	candidates = {"status": ("in", POLL_STATUSES)}
+	if provider == "Microvista":
+		candidates["status_detail"] = ("like", C3_TIMEOUT + "%")
 	logs = frappe.get_list(
 		LOG,
 		filters={
@@ -542,9 +614,9 @@ def poll_company(company: str, provider: str, environment: str) -> tuple[int, in
 			"provider": provider,
 			"environment": environment,
 			"direction": DIRECTION_OUTBOUND,
-			"status": ("in", POLL_STATUSES),
 			"provider_reference": ("is", "set"),
 		},
+		or_filters=candidates,
 		pluck="name",
 		limit=0,
 	)
