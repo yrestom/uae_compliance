@@ -34,6 +34,25 @@ from uae_compliance.uae_compliance.utils.tax_account import (
 from uae_compliance.uae_compliance.utils.trn import validate_trn
 
 
+def onload(doc, method=None):
+	"""Only link to a matching outbound log that is still within the site's records."""
+	if not doc.docstatus or not doc.get("uae_einvoice_log"):
+		return
+
+	summary = frappe.db.get_value(
+		"UAE E-Invoice Log",
+		{
+			"name": doc.uae_einvoice_log,
+			"direction": "Outbound",
+			"reference_doctype": "Sales Invoice",
+			"reference_name": doc.name,
+		},
+		["name", "processing_details", "action_required"],
+		as_dict=True,
+	)
+	doc.set_onload("uae_einvoice_summary", summary)
+
+
 def on_recurring(doc, method, reference_doc, auto_repeat_doc):
 	"""Auto Repeat may reuse the reference's explicit choice. Duplicate still starts blank."""
 	if not doc.get("uae_invoice_type") and is_uae_company(doc.company):

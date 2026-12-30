@@ -68,4 +68,44 @@ test("Only an eligible rejected invoice offers a status check without a retry", 
 	const { buttons, events } = form({ ...rejected, __onload: { can_recheck_timeout: true } });
 	assert.deepEqual(Object.keys(buttons), ["Check Status"]);
 	assert.match(events[0], /Microvista/);
+	const manual = form({
+		...rejected,
+		__onload: { can_recheck_timeout: true, manual_timeout_check: true },
+	});
+	assert.deepEqual(Object.keys(manual.buttons), ["Check Status"]);
+	assert.match(manual.events[0], /manually/);
+});
+
+test("list shortcuts replace only the stage filter and include both parties when appropriate", async () => {
+	const frappe = { listview_settings: {} };
+	const source = fs.readFileSync(require.resolve("./uae_e_invoice_log_list.js"), "utf8");
+	vm.runInNewContext(source, { frappe, __: (s) => s });
+	const buttons = {};
+	const list = {
+		doctype: "UAE E-Invoice Log",
+		start: 40,
+		page: { add_inner_button: (label, action) => (buttons[label] = action) },
+		filter_area: {
+			remove: (field) => assert.equal(field, "processing_details"),
+			add: (dt, field, op, values) => {
+				assert.equal(dt, list.doctype);
+				assert.equal(field, "processing_details");
+				assert.equal(op, "in");
+				list.stages = Array.from(values);
+			},
+		},
+	};
+	frappe.listview_settings[list.doctype].onload(list);
+	const both = "Awaiting Buyer Provider and FTA Confirmation";
+	await buttons["Buyer Provider"]();
+	assert.equal(list.start, 0);
+	assert.deepEqual(list.stages, ["Awaiting Buyer Provider Confirmation", both]);
+	await buttons.FTA();
+	assert.deepEqual(list.stages, [
+		"Awaiting FTA Confirmation",
+		both,
+		"Report Received — Awaiting Final Confirmation",
+	]);
+	await buttons.Both();
+	assert.deepEqual(list.stages, [both]);
 });
