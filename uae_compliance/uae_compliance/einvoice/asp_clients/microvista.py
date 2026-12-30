@@ -212,14 +212,12 @@ class MicrovistaASP(ASPClient):
 	def _problems(body: dict) -> list[str]:
 		"""The messages of a failed request, whichever of Microvista's shapes they come in."""
 		data = body.get("data")
-		messages = []
-		if isinstance(data, list):
-			for item in data:
-				messages.append(item.get("message") if isinstance(item, dict) else str(item))
-		elif isinstance(data, str):
-			messages.append(data)
-
-		return [m for m in messages if m] or [body.get("message") or "Rejected"]
+		messages = _error_messages(data) if isinstance(data, list) else []
+		if not messages:
+			messages = [data if isinstance(data, str) and data else body.get("message") or "Rejected"]
+		if any("Data too long for column 'p_City'" in message for message in messages):
+			messages.append(_("Check City/Town on the Customer Address. Use no more than 64 characters."))
+		return messages
 
 	@staticmethod
 	def _rows(body: dict) -> list[dict]:
@@ -274,7 +272,7 @@ class MicrovistaASP(ASPClient):
 
 			buyer = document.model["buyer"]
 			if (
-				"Buyer VAT identifier (IBT-049-1) is required." in problems
+				any(problem.endswith("Buyer VAT identifier (IBT-049-1) is required.") for problem in problems)
 				and not buyer["trn"]
 				and buyer["address"].get("country") == "AE"
 				and document.model["transaction_flags"][pint_ae.FLAG_EXPORT] == "0"
@@ -304,6 +302,7 @@ class MicrovistaASP(ASPClient):
 		"""Only a complete list can establish that a number is absent or unique."""
 		issued = document.model["issue_date"]
 		seen = set()
+		page = 0
 		total = None
 		candidate = None
 		while True:
@@ -314,7 +313,7 @@ class MicrovistaASP(ASPClient):
 					"fromDate": f"{issued}T00:00:00.000Z",
 					"toDate": f"{issued}T23:59:59.000Z",
 					"pageSize": SALES_PAGE_SIZE,
-					"pageStart": len(seen),
+					"pageStart": page,
 					"tin": self.taxpayer_tin,
 				},
 			)
@@ -323,7 +322,7 @@ class MicrovistaASP(ASPClient):
 				total = cint(rows[0].get("totalCount"))
 			for row in rows:
 				row_id = row["invoiceMasterId"]
-				if row_id in seen or not total or cint(row.get("totalCount")) != total:
+				if row_id in seen or total <= 0 or cint(row.get("totalCount")) != total:
 					raise ServiceProviderError(
 						_("Microvista returned an inconsistent sales invoice list. Try again.")
 					)
@@ -337,8 +336,10 @@ class MicrovistaASP(ASPClient):
 						)
 					candidate = row
 
-			if len(rows) < SALES_PAGE_SIZE:
+			# pageStart is a zero-based page number. Out-of-range pages can repeat page zero.
+			if len(seen) == total or len(rows) < SALES_PAGE_SIZE:
 				break
+			page += 1
 
 		# totalCount can lag a new invoice. Extra rows can establish a match, never an absence.
 		if total is not None and (len(seen) < total or (len(seen) > total and not candidate)):
@@ -548,15 +549,20 @@ def _matches_invoice_values(row: dict, model: dict) -> bool:
 	)
 
 
+def _error_messages(errors: list) -> list[str]:
+	"""Keep the first occurrence of each reason, including its rule and field or line."""
+	messages = []
+	for error in errors:
+		if isinstance(error, dict):
+			parts = ("errorId", "field", "errorFieldName", "errorLocationResourceID", "errorText", "message")
+			error = ": ".join(str(error[k]) for k in parts if error.get(k))
+		if error:
+			messages.append(str(error))
+	return list(dict.fromkeys(messages))
+
+
 def _rule_errors(errors) -> str:
-	"""The PINT AE rules a failed invoice broke, as "rule id: text"."""
-	if not isinstance(errors, list):
-		return ""
-	return "; ".join(
-		": ".join(str(error[k]) for k in ("errorId", "errorText") if error.get(k))
-		for error in errors
-		if isinstance(error, dict) and (error.get("errorId") or error.get("errorText"))
-	)
+	return "; ".join(_error_messages(errors)) if isinstance(errors, list) else ""
 
 
 def _subdivision(address: dict, foreign_key: str) -> dict:

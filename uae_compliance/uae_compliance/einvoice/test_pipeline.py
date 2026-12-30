@@ -15,6 +15,7 @@ from uae_compliance.tests import (
 )
 from uae_compliance.uae_compliance.einvoice import pipeline, scope
 from uae_compliance.uae_compliance.einvoice.asp_client import StatusResult, SubmitResult
+from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import MicrovistaASP
 from uae_compliance.uae_compliance.einvoice.exceptions import (
 	EInvoiceError,
 	ProviderEnvironmentError,
@@ -761,6 +762,129 @@ class TestSendingAndPolling(PipelineTestCase):
 		self.assertRaises(frappe.ValidationError, pipeline.retry_log, log.name)
 
 
+class TestMicrovistaTimeout(PipelineTestCase):
+	timeout = "Timed out waiting for MLS from C3"
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("before_c3")
+		self.addCleanup(frappe.db.rollback, save_point="before_c3")
+		self.enterContext(patch.object(frappe.db, "commit"))
+		self.enterContext(patch.object(pipeline, "_receive_pending"))
+		self.invoice_doc, _enqueue = self.submit()
+		self.log = self.settle(self.log_of(self.invoice_doc), polls=0)
+		enable_einvoicing(
+			self.company,
+			provider="Microvista",
+			client_id="test",
+			client_secret="test",
+			endpoint_url="https://sandbox-api-ae.microvistatech.com",
+		)
+		self.log.db_set({"provider": "Microvista", "provider_reference": "inv-1"})
+		self.call = self.enterContext(patch.object(MicrovistaASP, "_call"))
+		self.call.return_value = {
+			"success": True,
+			"data": {
+				"invoiceid": "inv-1",
+				"invoicestatuscode": 4,
+				"invoiceErrors": [{"errorText": self.timeout}] * 5,
+			},
+		}
+		pipeline.poll_log(self.log.name)
+		self.log.reload()
+		self.assertEqual(self.log.status, "Rejected")
+		self.call.reset_mock()
+
+	def test_manual_check_of_legacy_timeout_clears_original_invoice_without_resending(self):
+		self.log.db_set({"status_detail": "; ".join([self.timeout] * 5), "last_attempt_on": None})
+		self.log.onload()
+		self.assertTrue(self.log.get_onload().get("can_recheck_timeout"))
+		self.assertFalse(self.log.get_onload().get("can_retry"))
+		self.assertRaises(frappe.ValidationError, pipeline.retry_log, self.log.name)
+		pipeline.process_pending()
+		self.call.assert_not_called()
+		self.call.return_value = {
+			"success": True,
+			"data": {"invoiceid": "inv-1", "invoicestatuscode": 200, "ftastatus": "Delivered"},
+		}
+		self.log.check_status()
+		self.call.assert_called_once_with("get-invoice-status", params={"invoiceId": "inv-1"}, json={})
+		self.log.reload()
+		self.invoice_doc.reload()
+		self.assertEqual(self.log.status, "Cleared")
+		self.assertEqual(self.invoice_doc.uae_einvoice_status, "Cleared")
+		self.assertTrue(self.log.cleared_on)
+		self.assertEqual(self.log.attempts, 1)
+		self.assertEqual(self.log.provider_reference, "inv-1")
+
+	def test_another_invoices_confirmation_cannot_clear_a_timeout(self):
+		self.log.db_set("response", '{"data":{}}')  # The documented status omits the code.
+		self.call.return_value = {
+			"success": True,
+			"data": {"invoiceid": "other", "invoicestatuscode": 200, "ftastatus": "Delivered"},
+		}
+		with patch("frappe.log_error"):
+			self.assertIs(pipeline.poll_log(self.log.name), False)
+		self.call.assert_called_once()
+		self.log.reload()
+		self.invoice_doc.reload()
+		self.assertEqual(self.log.status, "Rejected")
+		self.assertEqual(self.invoice_doc.uae_einvoice_status, "Rejected")
+
+	def test_scheduler_spaces_checks_and_does_not_extend_the_window_after_an_error(self):
+		now = now_datetime().replace(microsecond=0)
+		self.enterContext(patch.object(pipeline, "now_datetime", return_value=now))
+		self.enterContext(patch("frappe.log_error"))
+		self.call.side_effect = TimeoutError()
+		sent = add_to_date(now, hours=-72, seconds=1)
+		for age, expected in ((3599, 0), (3600, 1)):
+			frappe.db.set_value(
+				pipeline.LOG, self.log.name, "last_attempt_on", sent, modified=add_to_date(now, seconds=-age)
+			)
+			pipeline.process_pending()
+			self.assertEqual(self.call.call_count, expected)
+		self.log.reload()
+		self.assertEqual(self.log.last_attempt_on, sent)
+		self.assertEqual(self.log.status, "Rejected")
+		pipeline.process_pending()
+		self.assertEqual(self.call.call_count, 1)
+		frappe.db.set_value(
+			pipeline.LOG,
+			self.log.name,
+			"last_attempt_on",
+			add_to_date(now, hours=-72),
+			modified=add_to_date(now, hours=-2),
+		)
+		pipeline.process_pending()
+		self.assertEqual(self.call.call_count, 1)
+		self.call.side_effect = None
+		self.assertEqual(pipeline.poll_company(self.company, "Microvista", "Sandbox"), (1, 0, None))
+		self.assertEqual(self.call.call_count, 2)
+
+	def test_real_refusal_changed_account_and_cancelled_invoice_are_not_checked(self):
+		for changes in (
+			{"status_detail": self.timeout + "; ibr-001-ae: Invalid data"},
+			{"status_detail": "Failed - Error from C3"},
+			{"response": '{"data":{"invoicestatuscode":6}}'},
+			{"environment": "Production"},
+			{"provider": "Mock"},
+			{"provider_reference": ""},
+		):
+			with self.subTest(changes=changes):
+				original = {key: self.log.get(key) for key in changes}
+				self.log.db_set(changes)
+				self.log.onload()
+				self.assertFalse(self.log.get_onload().get("can_recheck_timeout"))
+				self.assertIsNone(pipeline.poll_log(self.log.name))
+				self.log.db_set(original)
+		self.invoice_doc.reload()
+		self.invoice_doc.cancel()
+		self.log.onload()
+		self.assertFalse(self.log.get_onload().get("can_recheck_timeout"))
+		self.assertIsNone(pipeline.poll_log(self.log.name))
+		self.call.assert_not_called()
+
+
 class TestScheduler(PipelineTestCase):
 	def setUp(self):
 		super().setUp()
@@ -794,7 +918,7 @@ class TestScheduler(PipelineTestCase):
 
 		frappe.db.set_value("UAE E-Invoice Log", names[0], "modified", add_to_date(now_datetime(), hours=1))
 		order = []
-		with patch.object(pipeline, "poll_log", side_effect=order.append):
+		with patch.object(pipeline, "poll_log", side_effect=lambda name, scheduled: order.append(name)):
 			pipeline.process_pending()
 
 		self.assertEqual([n for n in order if n in names], [names[1], names[0]])

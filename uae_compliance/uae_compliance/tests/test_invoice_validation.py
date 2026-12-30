@@ -21,14 +21,64 @@ class TestInvoiceValidation(PipelineTestCase):
 		self.doc = self.invoice()
 		self.enable_microvista()
 
-	def enable_microvista(self):
+	def enable_microvista(self, environment="Sandbox"):
 		enable_einvoicing(
 			self.company,
 			provider="Microvista",
+			environment=environment,
 			endpoint_url="https://asp.example/",
 			client_id="test",
 			client_secret="test",
 		)
+
+	def test_microvista_buyer_city_warns_on_draft_and_blocks_only_submit(self):
+		doc = self.doc
+		address = make_address(
+			"_Test Billing City",
+			"United Arab Emirates",
+			customer=doc.customer,
+			uae_emirate="Dubai",
+			city="A" * 65,
+		)
+		doc.customer_address = address.name
+		doc.save().reload()
+		self.assertNotEqual(doc.shipping_address_name, address.name)
+		for environment in ("Sandbox", "Production"):
+			self.enable_microvista(environment)
+			address.db_set("city", "A" * 65)
+			result = preview(doc.as_json(), details=1)
+			self.assertFalse(result["errors"])
+			with self.assertRaises(EInvoiceError) as exc:
+				doc.submit()
+			for message in (result["warnings"], str(exc.exception)):
+				for text in ("City/Town", "64", "Customer Address", address.name):
+					self.assertIn(text, message)
+				self.assertNotIn(environment, message)
+			self.assertEqual(doc.reload().docstatus, 0)
+			self.assertEqual(address.reload().city, "A" * 65)
+			self.assertIsNone(pipeline.get_log(doc.name))
+			self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": doc.name}))
+			address.db_set("city", "A" * 64)
+			self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
+
+		with patch("frappe.enqueue"):
+			doc.submit()
+		self.assertEqual(json.loads(pipeline.get_log(doc.name).payload)["buyer"]["address"]["city"], "A" * 64)
+
+	def test_microvista_city_limit_ignores_shipping_and_other_providers(self):
+		doc = self.doc
+		long_city = make_address(
+			"_Test Shipping City",
+			"United Arab Emirates",
+			customer=doc.customer,
+			uae_emirate="Dubai",
+			city="B" * 73,
+		)
+		doc.shipping_address_name = long_city.name
+		self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
+		enable_einvoicing(self.company)
+		doc.customer_address = long_city.name
+		self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
 
 	def test_delivery_change_and_mandatory_date_rechecked_before_issue(self):
 		doc = self.doc
