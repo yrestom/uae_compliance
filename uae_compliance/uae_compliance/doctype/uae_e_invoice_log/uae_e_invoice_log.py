@@ -16,6 +16,9 @@ class UAEEInvoiceLog(Document):
 	have to be kept for five years, so a log cannot be deleted before its retention date."""
 
 	def onload(self):
+		from uae_compliance.uae_compliance.einvoice.pipeline import can_recheck_timeout
+
+		self.set_onload("can_recheck_timeout", can_recheck_timeout(self))
 		self.set_onload(
 			"can_retry",
 			self.direction == DIRECTION_OUTBOUND

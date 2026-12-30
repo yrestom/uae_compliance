@@ -18,6 +18,7 @@ function form(doc, { writable = true, isNew = false, result = "Delivered" } = {}
 		doc,
 		is_new: () => isNew,
 		has_perm: (permission) => writable && permission === "write",
+		set_intro: (text) => events.push(text),
 		add_custom_button: (label, fn) => (buttons[label] = fn),
 		reload_doc: () => events.push("reload"),
 	};
@@ -59,4 +60,12 @@ test("Only saved invalid inbound XML with write access offers Revalidate", () =>
 	assert.deepEqual(Object.keys(form({ direction: "Outbound", status: "Submitted" }).buttons), [
 		"Check Status",
 	]);
+});
+
+test("Only an eligible rejected invoice offers a status check without a retry", () => {
+	const rejected = { direction: "Outbound", status: "Rejected" };
+	assert.deepEqual(form(rejected).buttons, {});
+	const { buttons, events } = form({ ...rejected, __onload: { can_recheck_timeout: true } });
+	assert.deepEqual(Object.keys(buttons), ["Check Status"]);
+	assert.match(events[0], /Microvista/);
 });
