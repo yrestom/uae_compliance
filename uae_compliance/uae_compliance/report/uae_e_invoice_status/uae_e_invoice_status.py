@@ -1,9 +1,17 @@
-"""Sales Invoices that have to be e-invoiced and where each one stands, so the ones that need
-attention (Invalid, Rejected, Failed, or never sent) can be found and fixed."""
+"""E-invoice progress for the sales the company marked as applicable at submission."""
 
 import frappe
 from frappe import _
+from frappe.desk.reportview import build_match_conditions
 from frappe.query_builder import DocType
+from pypika.terms import Bracket, LiteralValue
+
+from uae_compliance.uae_compliance.einvoice.asp_client import (
+	AWAITING_BOTH,
+	AWAITING_BUYER,
+	AWAITING_FTA,
+	REPORT_RECEIVED,
+)
 
 NOT_SENT = "Not Sent"
 
@@ -48,6 +56,13 @@ def get_columns() -> list[dict]:
 		},
 		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 175},
 		{
+			"label": _("Processing Details"),
+			"fieldname": "processing_details",
+			"fieldtype": "Data",
+			"width": 340,
+		},
+		{"label": _("Action Required"), "fieldname": "action_required", "fieldtype": "Data", "width": 130},
+		{
 			"label": _("E-Invoice Log"),
 			"fieldname": "log",
 			"fieldtype": "Link",
@@ -76,7 +91,11 @@ def get_data(filters) -> list[dict]:
 	query = (
 		frappe.qb.from_(invoice)
 		.left_join(log)
-		.on((log.reference_doctype == "Sales Invoice") & (log.reference_name == invoice.name))
+		.on(
+			(log.reference_doctype == "Sales Invoice")
+			& (log.reference_name == invoice.name)
+			& (log.direction == "Outbound")
+		)
 		.select(
 			invoice.name.as_("invoice"),
 			invoice.posting_date,
@@ -84,6 +103,8 @@ def get_data(filters) -> list[dict]:
 			invoice.grand_total,
 			invoice.currency,
 			log.status,
+			log.processing_details,
+			log.action_required,
 			log.name.as_("log"),
 			log.attempts,
 			log.last_attempt_on,
@@ -99,6 +120,8 @@ def get_data(filters) -> list[dict]:
 		.orderby(invoice.posting_date, order=frappe.qb.desc)
 		.orderby(invoice.name, order=frappe.qb.desc)
 	)
+	if match_conditions := build_match_conditions("Sales Invoice"):
+		query = query.where(Bracket(LiteralValue(match_conditions)))
 	query = add_optional_filters(query, filters, invoice, log)
 
 	return [with_detail(row) for row in query.run(as_dict=True)]
@@ -112,6 +135,17 @@ def add_optional_filters(query, filters, invoice, log):
 		query = query.where(log.name.isnull())
 	elif filters.get("status"):
 		query = query.where(log.status == filters.status)
+
+	if stage := filters.get("processing_details"):
+		# A joint wait belongs in both searches. A report receipt still awaits the FTA's decision.
+		stages = {
+			AWAITING_BUYER: [AWAITING_BUYER, AWAITING_BOTH],
+			AWAITING_FTA: [AWAITING_FTA, AWAITING_BOTH, REPORT_RECEIVED],
+		}
+		query = query.where(log.processing_details.isin(stages.get(stage, [stage])))
+
+	if filters.get("action_required"):
+		query = query.where(log.action_required == filters.action_required)
 
 	return query
 

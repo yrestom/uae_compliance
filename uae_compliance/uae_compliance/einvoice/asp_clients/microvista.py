@@ -47,6 +47,9 @@ from uae_compliance.uae_compliance.constants.pint_ae import (
 	OUT_OF_SCOPE_INVOICE_TYPE_CODE,
 )
 from uae_compliance.uae_compliance.einvoice.asp_client import (
+	AWAITING_BOTH,
+	AWAITING_BUYER,
+	AWAITING_FTA,
 	ASPClient,
 	InboundDocument,
 	OutgoingDocument,
@@ -294,6 +297,7 @@ class MicrovistaASP(ASPClient):
 		return SubmitResult(
 			provider_reference=reference,
 			status=STATUS_SUBMITTED,
+			processing_details="Processing",
 			detail=body.get("message") or "",
 			raw_response=frappe.as_json(body),
 		)
@@ -362,12 +366,7 @@ class MicrovistaASP(ASPClient):
 			return SubmitResult(
 				provider_reference=reference, status=STATUS_SUBMITTED, detail=_("Awaiting Microvista status")
 			)
-		return SubmitResult(
-			provider_reference=reference,
-			status=current.status,
-			detail=current.detail or _("Already held by Microvista"),
-			raw_response=current.raw_response,
-		)
+		return current.as_submission(reference, _("Already held by Microvista"))
 
 	def _matches_seller(self, row: dict, model: dict) -> bool:
 		seller = model["seller"]
@@ -429,7 +428,9 @@ class MicrovistaASP(ASPClient):
 					pass
 			detail = errors or detail
 
-		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
+		result = StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
+		_set_processing(result, data)
+		return result
 
 	def _purchase_rows(self, start_date: date, end_date: date, start: int, size: int) -> list[dict]:
 		body = self._call(
@@ -582,6 +583,61 @@ def _delivery(details: dict | None) -> dict:
 		**_subdivision(details, "deliverToCountrySubdivision"),
 		"deliverToCountryCode": details["country"],
 	}
+
+
+# The status API can omit the invoice code. The outer statusCode only describes the API request.
+WAITING = {-100: AWAITING_BOTH, 1: AWAITING_BUYER, 2: AWAITING_FTA}
+STATUS_TEXT = {
+	"waiting for c3 and c5 mls": -100,
+	"waiting for c3 mls and c5": -100,
+	"waiting for c3 mls": 1,
+	"waiting for c5 mls": 2,
+	"withdrawal requested": 8,
+	"withdrawal successful": 9,
+	"delivered successfully": DELIVERED_CODE,
+	"delivered": DELIVERED_CODE,
+}
+
+
+def _set_processing(result: StatusResult, data: dict) -> None:
+	"""Version 4.1 repeats the invoice text in all three fields. That cannot prove a tax acknowledgement."""
+	code = cint(data.get("invoicestatuscode"))
+	text = (data.get("invoicestatus") or "").strip().lower()
+	text_code = STATUS_TEXT.get(text)
+	if result.status == STATUS_REJECTED:
+		# A failed invoice may still be awaiting the other party on earlier API versions.
+		if code == 4 and (data.get("ftastatus") or "").lower() in ("pending", "waiting for c5 mls"):
+			result.processing_details = AWAITING_FTA
+		elif code == 5 and (data.get("buyerstatus") or "").lower() in ("pending", "waiting for c3 mls"):
+			result.processing_details = AWAITING_BUYER
+		elif any(
+			error.get("errorId") and error.get("errorFieldName")
+			for error in data.get("invoiceErrors") or []
+			if isinstance(error, dict)
+		):
+			result.processing_details = "Correction Required"
+		return
+	if code in (8, 9) or text_code in (8, 9):
+		result.processing_details = "Review Required"
+		result.action_required = True
+		return
+	if code and text_code and code != text_code:
+		return
+	code = code or text_code
+	if code in WAITING:
+		result.processing_details = WAITING[code]
+	elif code == DELIVERED_CODE:
+		fta = (data.get("ftastatus") or "").strip().lower()
+		if fta.startswith("failed"):
+			result.processing_details = "Review Required"
+			result.action_required = True
+			result.detail = data["ftastatus"]
+		elif fta == "pending" or STATUS_TEXT.get(fta) == 2:
+			result.processing_details = AWAITING_FTA
+		else:
+			result.processing_details = "Delivery Confirmed"
+	elif text in ("waiting", "pending"):
+		result.processing_details = "Awaiting Confirmation"
 
 
 def map_status(

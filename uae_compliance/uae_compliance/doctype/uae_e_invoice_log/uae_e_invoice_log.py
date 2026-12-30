@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate, nowdate
+from frappe.utils import get_datetime, getdate, now_datetime, nowdate
 
 from uae_compliance.uae_compliance.constants.einvoice import (
 	DIRECTION_OUTBOUND,
@@ -16,9 +16,16 @@ class UAEEInvoiceLog(Document):
 	have to be kept for five years, so a log cannot be deleted before its retention date."""
 
 	def onload(self):
-		from uae_compliance.uae_compliance.einvoice.pipeline import can_recheck_timeout
+		from uae_compliance.uae_compliance.einvoice.pipeline import can_recheck_timeout, timeout_window
 
-		self.set_onload("can_recheck_timeout", can_recheck_timeout(self))
+		timeout = can_recheck_timeout(self)
+		self.set_onload("can_recheck_timeout", timeout)
+		if timeout:
+			cutoff, _due = timeout_window(now_datetime())
+			self.set_onload(
+				"manual_timeout_check",
+				not self.last_attempt_on or get_datetime(self.last_attempt_on) <= cutoff,
+			)
 		self.set_onload(
 			"can_retry",
 			self.direction == DIRECTION_OUTBOUND

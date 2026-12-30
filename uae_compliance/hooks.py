@@ -301,6 +301,7 @@ doc_events = {
 		"validate": "uae_compliance.uae_compliance.overrides.transaction.validate_uae_fields",
 	},
 	"Sales Invoice": {
+		"onload": "uae_compliance.uae_compliance.overrides.sales_invoice.onload",
 		"validate": "uae_compliance.uae_compliance.overrides.sales_invoice.validate",
 		"on_recurring": "uae_compliance.uae_compliance.overrides.sales_invoice.on_recurring",
 		"before_update_after_submit": "uae_compliance.uae_compliance.overrides.sales_invoice.before_update_after_submit",
