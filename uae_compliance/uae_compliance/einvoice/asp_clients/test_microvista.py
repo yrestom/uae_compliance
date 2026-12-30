@@ -237,6 +237,36 @@ class TestMicrovista(EInvoiceTestCase):
 					self.provider.submit(document, "key")
 			self.assertEqual(str(error.exception), message)
 
+	def test_repeated_validation_errors_keep_the_field_and_first_seen_order(self):
+		document = self.document()
+		first = {"field": "Items[1].Name", "message": "Required"}
+		second = {"field": "Items[2].Name", "message": "Required"}
+		body = {"statusCode": 3, "data": [first, second, first, "Invalid date", "Invalid date"]}
+		with (
+			patch.object(self.provider, "_call", return_value=body),
+			self.assertRaises(ProviderRejectedError) as exc,
+		):
+			self.provider.submit(document, "key")
+		self.assertEqual(str(exc.exception), "Items[1].Name: Required; Items[2].Name: Required; Invalid date")
+
+	def test_rule_errors_keep_different_rules_and_lines_and_the_original_response(self):
+		timeout = {"errorText": "Timed out waiting for MLS from C3"}
+		rule = {"errorId": "rule-a", "errorFieldName": "Line[1]", "errorText": "Required"}
+		errors = [timeout] * 5 + [
+			rule,
+			dict(rule, errorId="rule-b"),
+			dict(rule, errorFieldName="Line[2]"),
+			rule,
+		]
+		body = {"success": True, "data": {"invoicestatuscode": 4, "invoiceErrors": errors}}
+		with patch.object(self.provider, "_call", return_value=body):
+			result = self.provider.get_status("inv-1")
+		self.assertEqual(
+			result.detail,
+			"Timed out waiting for MLS from C3; rule-a: Line[1]: Required; rule-b: Line[1]: Required; rule-a: Line[2]: Required",
+		)
+		self.assertEqual(len(json.loads(result.raw_response)["data"]["invoiceErrors"]), 9)
+
 	def test_a_bad_request_is_a_rejection(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"status": 400, "message": "Nope"})]):
 			self.assertRaises(ProviderRejectedError, self.provider.submit, self.document(), "key")
