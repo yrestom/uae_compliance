@@ -212,11 +212,12 @@ class MicrovistaASP(ASPClient):
 	def _problems(body: dict) -> list[str]:
 		"""The messages of a failed request, whichever of Microvista's shapes they come in."""
 		data = body.get("data")
-		if isinstance(data, list):
-			messages = _error_messages(data)
-			if messages:
-				return messages
-		return [data if isinstance(data, str) and data else body.get("message") or "Rejected"]
+		messages = _error_messages(data) if isinstance(data, list) else []
+		if not messages:
+			messages = [data if isinstance(data, str) and data else body.get("message") or "Rejected"]
+		if any("Data too long for column 'p_City'" in message for message in messages):
+			messages.append(_("Check City/Town on the Customer Address. Use no more than 64 characters."))
+		return messages
 
 	@staticmethod
 	def _rows(body: dict) -> list[dict]:
