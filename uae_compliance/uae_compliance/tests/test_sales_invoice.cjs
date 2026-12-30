@@ -173,6 +173,7 @@ test("Send E-Invoice is available only while a submitted invoice awaits its firs
 	frm.reload_doc = () => {
 		frm.doc.uae_einvoice_status = "Generated";
 		frm.doc.uae_einvoice_log = "UAE-EINV-00015";
+		frm.doc.__onload = { uae_einvoice_summary: { name: frm.doc.uae_einvoice_log } };
 		buttons.clear();
 		events.refresh(frm);
 	};
@@ -589,4 +590,37 @@ test("immediate Save applies new row defaults before checking the final draft", 
 	requests[1].reply({ errors: "" });
 	await task;
 	assert.equal(frappe.validated, true);
+});
+
+test("outbound status links to the current log with an escaped stage and a separate action", () => {
+	const { events, frm, frappe } = setup();
+	const script = fs.readFileSync(require.resolve("../client_scripts/sales_invoice.js"), "utf8");
+	vm.runInNewContext(script, { frappe, __: (s) => s });
+	frm.is_new = () => false;
+	frm.dashboard.clear_headline = () => {};
+	frm.dashboard.set_headline_alert = (message) => (frm.headline = message);
+	frappe.utils.escape_html = (s) => s.replaceAll("<", "&lt;");
+	frm.doc.docstatus = 1;
+	frm.doc.uae_einvoice_status = "Submitted";
+	frm.doc.uae_einvoice_log = "UAE-EINV-00015";
+	const summary = {
+		name: frm.doc.uae_einvoice_log,
+		processing_details: "Awaiting FTA Confirmation",
+		action_required: "Yes",
+	};
+	frm.doc.__onload = { uae_einvoice_summary: summary };
+	events.refresh(frm);
+	assert.match(frm.headline, /UAE-EINV-00015">Submitted — Awaiting FTA Confirmation/);
+	assert.match(frm.headline, /Action Required/);
+
+	summary.action_required = "No";
+	summary.processing_details = "<unsafe>";
+	events.refresh(frm);
+	assert.doesNotMatch(frm.headline, /<unsafe>|Action Required/);
+	assert.match(frm.headline, /&lt;unsafe/);
+
+	frm.doc.__onload = {};
+	events.refresh(frm);
+	assert.match(frm.headline, /Submitted/);
+	assert.doesNotMatch(frm.headline, /href|Awaiting|Action Required/);
 });

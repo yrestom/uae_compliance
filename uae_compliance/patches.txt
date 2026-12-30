@@ -27,3 +27,4 @@ uae_compliance.patches.add_manual_einvoice_submission
 uae_compliance.patches.enable_uom_code_search
 uae_compliance.patches.sales_invoice_details
 uae_compliance.patches.add_sales_item_tax_templates
+uae_compliance.patches.update_einvoice_action_card

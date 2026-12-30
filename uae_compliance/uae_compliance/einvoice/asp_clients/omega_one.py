@@ -66,12 +66,8 @@ class OmegaOneASP(ASPClient):
 		collection = CREDIT_NOTES if model.get("credit_note") else INVOICES
 		held = self._find_held(model, collection)
 		if held and held.get("status") != "draft":
-			status, detail = mapping.map_status(held)
-			return SubmitResult(
-				provider_reference=f"{collection}/{held['id']}",
-				status=status,
-				detail=detail or _("Already held by Omega One"),
-				raw_response=frappe.as_json(held),
+			return self._status_result(held, held).as_submission(
+				f"{collection}/{held['id']}", _("Already held by Omega One")
 			)
 
 		draft = held or self._make_draft(model, collection, idempotency_key)
@@ -86,14 +82,33 @@ class OmegaOneASP(ASPClient):
 		return SubmitResult(
 			provider_reference=f"{collection}/{draft['id']}",
 			status=STATUS_SUBMITTED,
+			processing_details="Processing",
 			detail=_("Posted in Omega One as {0}").format(posted["data"].get("number") or draft["id"]),
 			raw_response=frappe.as_json(posted),
 		)
 
 	def get_status(self, provider_reference: str) -> StatusResult:
 		body = self._request("GET", f"/{provider_reference}")
-		status, detail = mapping.map_status(body["data"])
-		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
+		return self._status_result(body["data"], body)
+
+	@staticmethod
+	def _status_result(document: dict, body: dict) -> StatusResult:
+		status, detail = mapping.map_status(document)
+		result = StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
+		tally = document.get("tallyStatus")
+		if tally == "failed":
+			result.processing_details = "Correction Required"
+			result.action_required = True
+		elif tally == "sent":
+			result.processing_details = {
+				"waiting": "Awaiting Confirmation",
+				"accepted": "Delivery Confirmed",
+				"reported": "Tax Reporting Confirmed",
+				None: "Processing",
+			}.get(document.get("einvoiceStatus"))
+		elif tally == "queued":
+			result.processing_details = "Processing"
+		return result
 
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The purchase invoices received in the last `inbound_days` days that are not logged yet. The

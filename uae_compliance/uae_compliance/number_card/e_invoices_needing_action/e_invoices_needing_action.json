@@ -3,10 +3,9 @@
  "creation": "2026-11-13 00:00:00.000000",
  "docstatus": 0,
  "doctype": "Number Card",
- "document_type": "UAE E-Invoice Log",
- "dynamic_filters_json": "[]",
- "filters_json": "[[\"UAE E-Invoice Log\", \"direction\", \"=\", \"Outbound\", false], [\"UAE E-Invoice Log\", \"status\", \"in\", [\"Invalid\", \"Failed\", \"Rejected\"], false]]",
- "function": "Count",
+ "dynamic_filters_json": "{}",
+ "filters_json": "{}",
+ "function": "Sum",
  "idx": 0,
  "is_public": 1,
  "is_standard": 1,
@@ -16,7 +15,10 @@
  "module": "UAE Compliance",
  "name": "E-Invoices Needing Action",
  "owner": "Administrator",
- "show_percentage_stats": 1,
+ "report_field": "action_count",
+ "report_function": "Sum",
+ "report_name": "UAE E-Invoices Needing Action",
+ "show_percentage_stats": 0,
  "stats_time_interval": "Daily",
- "type": "Document Type"
+ "type": "Report"
 }

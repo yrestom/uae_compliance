@@ -15,6 +15,12 @@ from frappe import _
 
 from uae_compliance.uae_compliance.einvoice.exceptions import ProviderEnvironmentError
 
+# Stored Select values shared by provider results and the inclusive report filters.
+AWAITING_BUYER = "Awaiting Buyer Provider Confirmation"
+AWAITING_FTA = "Awaiting FTA Confirmation"
+AWAITING_BOTH = "Awaiting Buyer Provider and FTA Confirmation"
+REPORT_RECEIVED = "Report Received — Awaiting Final Confirmation"
+
 
 @dataclass
 class ProviderConfig:
@@ -47,6 +53,8 @@ class SubmitResult:
 	status: str
 	detail: str = ""
 	raw_response: str = ""
+	processing_details: str | None = None
+	action_required: bool | None = None
 
 
 @dataclass
@@ -54,6 +62,20 @@ class StatusResult:
 	status: str
 	detail: str = ""
 	raw_response: str = ""
+	processing_details: str | None = None
+	# A separate problem may need attention even while the document is still in progress.
+	action_required: bool | None = None
+
+	def as_submission(self, reference: str, fallback_detail: str = "") -> SubmitResult:
+		"""Keep the same evidence when submission finds an invoice already held by the provider."""
+		return SubmitResult(
+			provider_reference=reference,
+			status=self.status,
+			detail=self.detail or fallback_detail,
+			raw_response=self.raw_response,
+			processing_details=self.processing_details,
+			action_required=self.action_required,
+		)
 
 
 @dataclass

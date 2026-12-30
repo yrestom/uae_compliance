@@ -12,6 +12,12 @@
 8. Check **Write** on **UAE Compliance Settings** and **Create** on **Item Tax Template** for staff configuring output VAT. **System Manager** and **Accounts Manager** normally have both. Save the account mapping and review the [sales templates](../UAE_COMPLIANCE_USER_GUIDE.md#choose-a-sales-item-tax-template) for each UAE company.
 9. On the test site, use a registered seller and a standard sale of AED 500 before VAT. Confirm AED 25 VAT and a total of AED 525. Remove the output VAT row and confirm that unresolved missing VAT stops **Submit** before posting, including on an excluded sale. Restore the 5% row and apply a **Zero Rated** template to an eligible line. Verify zero VAT on that line and **Tax Invoice** for an in-scope sale.
 
+## Monitoring outgoing invoices
+
+- Check **UAE E-Invoice Status** access and **Report** on **Sales Invoice** for the staff who monitor outgoing documents.
+- The standard **E-Invoices Needing Action** card opens **UAE E-Invoices Needing Action**. Check access to that report and both **Read** and **Report** on **UAE E-Invoice Log**, especially for custom roles that previously had only **Read**. **Check Status** and **Retry** require **Write** on the log. The upgrade leaves your role settings unchanged.
+- After upgrading a test copy, compare the card count with the rows it opens for an accounts user. The report card shows a count without the daily percentage change. A locally customized card keeps its previous behavior. See [Workspace and status report](../UAE_COMPLIANCE_USER_GUIDE.md#workspace-and-status-report).
+
 ## Received invoices
 
 Use **Role Permission Manager** to check native rights before enabling receipt.

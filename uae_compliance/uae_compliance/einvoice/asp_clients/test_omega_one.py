@@ -152,6 +152,7 @@ class TestOmegaOne(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "sales-invoices/7")
 		self.assertEqual(result.status, STATUS_SUBMITTED)
+		self.assertEqual(result.processing_details, "Processing")
 		sent = fake.calls[fake.paths().index("POST /sales-invoices")][2]["json"]
 		self.assertEqual(sent["customerId"], 3)
 		self.assertEqual(sent["reference"], document.number)
@@ -228,6 +229,7 @@ class TestOmegaOne(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "sales-invoices/7")
 		self.assertEqual(result.status, STATUS_CLEARED)
+		self.assertEqual(result.processing_details, "Tax Reporting Confirmed")
 		self.assertEqual(fake.paths(), ["GET /sales-invoices"])
 
 	def test_another_systems_document_with_our_number_is_not_ours(self):
@@ -340,6 +342,25 @@ class TestOmegaOne(EInvoiceTestCase):
 		self.assertEqual(mapping.credit_lines(model, original), [{"lineNo": 20, "quantity": 1}])
 
 	# ---------------------------------------------------------------- status
+
+	def test_tally_correction_stays_submitted_and_preserves_instructions(self):
+		for tally, invoice, expected, action in (
+			("queued", None, "Processing", None),
+			("failed", None, "Correction Required", True),
+			("sent", "waiting", "Awaiting Confirmation", None),
+			("sent", "accepted", "Delivery Confirmed", None),
+			("sent", "reported", "Tax Reporting Confirmed", None),
+		):
+			data = {"tallyStatus": tally, "einvoiceStatus": invoice, "tallyMessage": "No TRN"}
+			with (
+				self.subTest(data=data),
+				patch.object(self.provider, "_request", return_value={"data": data}),
+			):
+				result = self.provider.get_status("sales-invoices/5")
+				self.assertEqual((result.processing_details, result.action_required), (expected, action))
+				if action:
+					self.assertEqual(result.status, STATUS_SUBMITTED)
+					self.assertIn("Correct it in Omega One", result.detail)
 
 	def test_status_mapping(self):
 		for document, status in (

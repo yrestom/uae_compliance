@@ -227,6 +227,7 @@ class TestClearTax(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "doc-9")
 		self.assertEqual(result.status, STATUS_SUBMITTED)
+		self.assertEqual(result.processing_details, "Processing")
 
 		self.assertEqual(
 			request.call_args.args,
@@ -356,6 +357,7 @@ class TestClearTax(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "held-1")
 		self.assertEqual(result.status, STATUS_CLEARED)
+		self.assertEqual(result.processing_details, "Tax Reporting Confirmed")
 		query = request.call_args_list[1].kwargs["params"]
 		self.assertEqual(query["start-date"], document.model["issue_date"])
 		self.assertEqual(query["end-date"], document.model["issue_date"])
@@ -379,6 +381,7 @@ class TestClearTax(EInvoiceTestCase):
 			result = self.provider.submit(document, "key")
 
 		self.assertEqual(result.status, STATUS_REJECTED)
+		self.assertEqual(result.processing_details, "Correction Required")
 		self.assertIn("ibr-136-ae", result.detail)
 
 	def test_a_number_that_cannot_be_found_is_a_rejection(self):
@@ -421,6 +424,18 @@ class TestClearTax(EInvoiceTestCase):
 			)
 
 	# ---------------------------------------------------------------- status
+
+	def test_reporting_is_distinct_from_delivery(self):
+		for text, report, expected, action in (
+			("Pending", None, "Awaiting Confirmation", None),
+			("Submitted to exchange network", "ACCEPTED", "Tax Reporting Confirmed", None),
+			("Delivered to buyer", "NOT_SUBMITTED", "Delivery Confirmed", None),
+			("Delivered to buyer", "WITHDRAWN", "Review Required", True),
+		):
+			body = {"Status": text, "ReportingDetails": [{"Status": report}]}
+			with self.subTest(body=body), patch.object(self.provider, "_call", return_value=reply(body)):
+				result = self.provider.get_status("doc-1")
+				self.assertEqual((result.processing_details, result.action_required), (expected, action))
 
 	def test_status_mapping(self):
 		accepted_report = [{"Status": "ACCEPTED"}]

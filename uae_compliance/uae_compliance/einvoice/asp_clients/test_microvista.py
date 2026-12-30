@@ -162,6 +162,7 @@ class TestMicrovista(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "inv-1")
 		self.assertEqual(result.status, STATUS_SUBMITTED)
+		self.assertEqual(result.processing_details, "Processing")
 		sent = post.call_args.kwargs["json"]
 		self.assertEqual(sent["invoice"]["invoiceNumber"], document.number)
 		self.assertEqual(sent["invoice"]["invoiceTypeCode"], "380")
@@ -266,6 +267,7 @@ class TestMicrovista(EInvoiceTestCase):
 			"Timed out waiting for MLS from C3; rule-a: Line[1]: Required; rule-b: Line[1]: Required; rule-a: Line[2]: Required",
 		)
 		self.assertEqual(len(json.loads(result.raw_response)["data"]["invoiceErrors"]), 9)
+		self.assertEqual(result.processing_details, "Correction Required")
 
 	def test_city_length_rejections_keep_the_original_reason_and_explain_the_correction(self):
 		document = self.document()
@@ -333,6 +335,7 @@ class TestMicrovista(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "inv-9")
 		self.assertEqual(result.status, STATUS_CLEARED)
+		self.assertEqual(result.processing_details, "Delivery Confirmed")
 
 	def test_a_recovered_invoice_not_yet_at_the_fta_is_not_cleared(self):
 		document = self.document()
@@ -477,6 +480,55 @@ class TestMicrovista(EInvoiceTestCase):
 		)
 
 	# ---------------------------------------------------------------- status
+
+	def test_processing_uses_the_invoice_not_the_request_code(self):
+		both = "Awaiting Buyer Provider and FTA Confirmation"
+		for code, text, expected in (
+			(-100, "Waiting for C3 and C5 MLS", both),
+			(None, "Waiting for C3 MLS and C5", both),
+			(None, "Waiting for C3 and C5 MLS", both),
+			("1", "", "Awaiting Buyer Provider Confirmation"),
+			(None, "Waiting for C3 MLS", "Awaiting Buyer Provider Confirmation"),
+			(2, "", "Awaiting FTA Confirmation"),
+			(None, "Waiting for C5 MLS", "Awaiting FTA Confirmation"),
+			(None, "Waiting", "Awaiting Confirmation"),
+			(None, "Saved", None),
+			(1, "Waiting for C5 MLS", None),
+			(200, "Delivered Successfully", "Delivery Confirmed"),
+			(None, "Delivered Successfully", "Delivery Confirmed"),
+		):
+			data = {"invoicestatus": text, "buyerstatus": text, "ftastatus": text}
+			if code is not None:
+				data["invoicestatuscode"] = code
+			body = {"success": True, "statusCode": 1, "data": data}
+			with self.subTest(data=data), patch.object(self.provider, "_call", return_value=body):
+				result = self.provider.get_status("inv-1")
+				self.assertEqual(result.processing_details, expected)
+				self.assertEqual(result.detail, text)
+				self.assertEqual(json.loads(result.raw_response), body)
+
+	def test_delivery_does_not_prove_tax_acknowledgement(self):
+		for fta, expected in ((None, "Delivery Confirmed"), ("Pending", "Awaiting FTA Confirmation")):
+			data = {"invoicestatuscode": 200, "buyerstatus": "Delivered", "ftastatus": fta}
+			with patch.object(self.provider, "_call", return_value={"success": True, "data": data}):
+				self.assertEqual(self.provider.get_status("inv-1").processing_details, expected)
+
+	def test_buyer_failure_can_coexist_with_an_fta_wait(self):
+		data = {"invoicestatuscode": 4, "ftastatus": "Pending", "invoiceErrors": [{"errorText": "Refused"}]}
+		with patch.object(self.provider, "_call", return_value={"success": True, "data": data}):
+			result = self.provider.get_status("inv-1")
+		self.assertEqual(result.status, STATUS_REJECTED)
+		self.assertEqual(result.processing_details, "Awaiting FTA Confirmation")
+		self.assertEqual(result.detail, "Refused")
+
+	def test_withdrawal_needs_review(self):
+		for code in (8, 9):
+			body = {"success": True, "data": {"invoicestatuscode": code}}
+			with patch.object(self.provider, "_call", return_value=body):
+				result = self.provider.get_status("inv-1")
+				self.assertEqual(result.status, STATUS_SUBMITTED)
+				self.assertEqual(result.processing_details, "Review Required")
+				self.assertTrue(result.action_required)
 
 	def test_status_mapping(self):
 		self.assertEqual(map_status(200, "Delivered Successfully", "Delivered")[0], STATUS_CLEARED)

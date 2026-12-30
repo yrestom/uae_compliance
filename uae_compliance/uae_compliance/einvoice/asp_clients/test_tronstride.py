@@ -180,6 +180,7 @@ class TestTronstride(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "7")
 		self.assertEqual(result.status, STATUS_SUBMITTED)
+		self.assertEqual(result.processing_details, "Processing")
 		self.assertEqual(
 			fake.paths(),
 			[
@@ -333,6 +334,7 @@ class TestTronstride(EInvoiceTestCase):
 
 		self.assertEqual(result.provider_reference, "7")
 		self.assertEqual(result.status, STATUS_DELIVERED)
+		self.assertEqual(result.processing_details, "Awaiting FTA Confirmation")
 		self.assertEqual(fake.paths(), ["GET /eInvoiceEntry"])
 
 	def test_a_failed_entry_is_overwritten(self):
@@ -432,6 +434,30 @@ class TestTronstride(EInvoiceTestCase):
 		self.assertNotIn("taxRatePercent", line)
 
 	# ---------------------------------------------------------------- status
+
+	def test_reporting_and_delivery_have_independent_outcomes(self):
+		for delivery, tax, expected, action in (
+			("DELIVERED", "NOT_INITIATED", "Delivery Confirmed", None),
+			("DELIVERED", "REPORTING_INITIATED", "Awaiting FTA Confirmation", None),
+			("ACKNOWLEDGED", "REPORTING_CONFIRMED", "Report Received — Awaiting Final Confirmation", None),
+			("SENDING", "ACKNOWLEDGED", "Tax Reporting Confirmed", None),
+			("DELIVERED", "TDD_TRANSMISSION_FAILED", "Review Required", True),
+			("TRANSMISSION_FAILED", "NOT_INITIATED", "Review Required", True),
+			("VALIDATION_FAILED", "REPORTING_INITIATED", "Awaiting FTA Confirmation", True),
+			("SUBMITTED", "WITHDRAW_INITIATED", "Review Required", True),
+			("SUBMITTED", "TDD_VALIDATION_FAILED", "Correction Required", True),
+		):
+			entry = {"status": delivery, "taxStatus": tax}
+			with (
+				self.subTest(entry=entry),
+				patch.object(self.provider, "validate_environment"),
+				patch.object(self.provider, "_request", return_value=entry),
+			):
+				result = self.provider.get_status("7")
+				self.assertEqual((result.processing_details, result.action_required), (expected, action))
+				if action:
+					self.assertTrue(result.detail)
+					self.assertNotIn("is retrying", result.detail)
 
 	def test_status_mapping(self):
 		cases = (

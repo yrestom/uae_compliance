@@ -282,6 +282,7 @@ class ClearTaxASP(ASPClient):
 		return SubmitResult(
 			provider_reference=reference,
 			status=STATUS_SUBMITTED,
+			processing_details="Processing",
 			raw_response=frappe.as_json(body),
 		)
 
@@ -293,12 +294,7 @@ class ClearTaxASP(ASPClient):
 		for row in self._list("SALES", date.fromisoformat(issued), date.fromisoformat(issued)):
 			if row.get("DocumentNumber") == document.number and row.get("DocumentId"):
 				current = self.get_status(row["DocumentId"])
-				return SubmitResult(
-					provider_reference=row["DocumentId"],
-					status=current.status,
-					detail=current.detail or _("Already held by ClearTax"),
-					raw_response=current.raw_response,
-				)
+				return current.as_submission(row["DocumentId"], _("Already held by ClearTax"))
 
 		raise ProviderRejectedError(
 			_(
@@ -358,7 +354,30 @@ class ClearTaxASP(ASPClient):
 			)
 
 		status, detail = map_status(body["Status"], body.get("ReportingDetails"), body.get("ErrorDetails"))
-		return StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
+		result = StatusResult(status=status, detail=detail, raw_response=frappe.as_json(body))
+		reports = _report_statuses(body.get("ReportingDetails"))
+		issues = reports & {"WITHDRAWN", "FAILED", "REJECTED"}
+		if issues:
+			result.processing_details = "Review Required"
+			result.action_required = True
+			if status != STATUS_REJECTED:
+				result.detail = _("ClearTax reporting status is {0}").format(", ".join(sorted(issues)))
+		elif status == STATUS_REJECTED:
+			if any(
+				error.get("ErrorSource") == "CLEARTAX"
+				for error in body.get("ErrorDetails") or []
+				if isinstance(error, dict)
+			):
+				result.processing_details = "Correction Required"
+		elif REPORTED in reports:
+			result.processing_details = "Tax Reporting Confirmed"
+		elif status == STATUS_DELIVERED:
+			result.processing_details = "Delivery Confirmed"
+		elif body["Status"].lower() == "pending":
+			result.processing_details = "Awaiting Confirmation"
+		elif body["Status"].lower() == "submitted to exchange network":
+			result.processing_details = "Processing"
+		return result
 
 	def fetch_inbound(self, known_references: set[str] | None = None) -> list[InboundDocument]:
 		"""The invoices received in the last `inbound_days` days that are not logged yet, each fetched by
@@ -450,6 +469,10 @@ class ClearTaxASP(ASPClient):
 # ---------------------------------------------------------------------- mapping
 
 
+def _report_statuses(reporting: list | None) -> set[str]:
+	return {str(row.get("Status") or "").upper() for row in reporting or [] if isinstance(row, dict)}
+
+
 def map_status(text: str, reporting: list | None, errors: list | None) -> tuple[str, str]:
 	"""A ClearTax status as one of ours, with the text to show.
 
@@ -462,11 +485,7 @@ def map_status(text: str, reporting: list | None, errors: list | None) -> tuple[
 		return STATUS_REJECTED, detail
 
 	if lowered.startswith("delivered"):
-		accepted = any(
-			str(item.get("Status") or "").upper() == REPORTED
-			for item in reporting or []
-			if isinstance(item, dict)
-		)
+		accepted = REPORTED in _report_statuses(reporting)
 		return (STATUS_CLEARED if accepted else STATUS_DELIVERED), text
 
 	return STATUS_SUBMITTED, text
