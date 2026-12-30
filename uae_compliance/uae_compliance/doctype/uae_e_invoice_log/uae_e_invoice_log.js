@@ -30,7 +30,17 @@ frappe.ui.form.on("UAE E-Invoice Log", {
 			});
 		}
 
-		if (["Submitted", "Delivered"].includes(frm.doc.status)) {
+		const timeout = frm.doc.__onload?.can_recheck_timeout;
+		if (timeout) {
+			frm.set_intro(
+				__(
+					"Microvista timed out waiting for delivery confirmation. Use Check Status to check this invoice again without resending it."
+				),
+				"orange"
+			);
+		}
+
+		if (timeout || ["Submitted", "Delivered"].includes(frm.doc.status)) {
 			frm.add_custom_button(__("Check Status"), () => {
 				frm.call("check_status").then(() => frm.reload_doc());
 			});
