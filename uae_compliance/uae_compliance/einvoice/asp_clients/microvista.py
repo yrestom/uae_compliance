@@ -212,14 +212,11 @@ class MicrovistaASP(ASPClient):
 	def _problems(body: dict) -> list[str]:
 		"""The messages of a failed request, whichever of Microvista's shapes they come in."""
 		data = body.get("data")
-		messages = []
 		if isinstance(data, list):
-			for item in data:
-				messages.append(item.get("message") if isinstance(item, dict) else str(item))
-		elif isinstance(data, str):
-			messages.append(data)
-
-		return [m for m in messages if m] or [body.get("message") or "Rejected"]
+			messages = _error_messages(data)
+			if messages:
+				return messages
+		return [data if isinstance(data, str) and data else body.get("message") or "Rejected"]
 
 	@staticmethod
 	def _rows(body: dict) -> list[dict]:
@@ -274,7 +271,7 @@ class MicrovistaASP(ASPClient):
 
 			buyer = document.model["buyer"]
 			if (
-				"Buyer VAT identifier (IBT-049-1) is required." in problems
+				any(problem.endswith("Buyer VAT identifier (IBT-049-1) is required.") for problem in problems)
 				and not buyer["trn"]
 				and buyer["address"].get("country") == "AE"
 				and document.model["transaction_flags"][pint_ae.FLAG_EXPORT] == "0"
@@ -551,15 +548,20 @@ def _matches_invoice_values(row: dict, model: dict) -> bool:
 	)
 
 
+def _error_messages(errors: list) -> list[str]:
+	"""Keep the first occurrence of each reason, including its rule and field or line."""
+	messages = []
+	for error in errors:
+		if isinstance(error, dict):
+			parts = ("errorId", "field", "errorFieldName", "errorLocationResourceID", "errorText", "message")
+			error = ": ".join(str(error[k]) for k in parts if error.get(k))
+		if error:
+			messages.append(str(error))
+	return list(dict.fromkeys(messages))
+
+
 def _rule_errors(errors) -> str:
-	"""The PINT AE rules a failed invoice broke, as "rule id: text"."""
-	if not isinstance(errors, list):
-		return ""
-	return "; ".join(
-		": ".join(str(error[k]) for k in ("errorId", "errorText") if error.get(k))
-		for error in errors
-		if isinstance(error, dict) and (error.get("errorId") or error.get("errorText"))
-	)
+	return "; ".join(_error_messages(errors)) if isinstance(errors, list) else ""
 
 
 def _subdivision(address: dict, foreign_key: str) -> dict:
