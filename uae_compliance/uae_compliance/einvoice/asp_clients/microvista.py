@@ -304,6 +304,7 @@ class MicrovistaASP(ASPClient):
 		"""Only a complete list can establish that a number is absent or unique."""
 		issued = document.model["issue_date"]
 		seen = set()
+		page = 0
 		total = None
 		candidate = None
 		while True:
@@ -314,7 +315,7 @@ class MicrovistaASP(ASPClient):
 					"fromDate": f"{issued}T00:00:00.000Z",
 					"toDate": f"{issued}T23:59:59.000Z",
 					"pageSize": SALES_PAGE_SIZE,
-					"pageStart": len(seen),
+					"pageStart": page,
 					"tin": self.taxpayer_tin,
 				},
 			)
@@ -323,7 +324,7 @@ class MicrovistaASP(ASPClient):
 				total = cint(rows[0].get("totalCount"))
 			for row in rows:
 				row_id = row["invoiceMasterId"]
-				if row_id in seen or not total or cint(row.get("totalCount")) != total:
+				if row_id in seen or total <= 0 or cint(row.get("totalCount")) != total:
 					raise ServiceProviderError(
 						_("Microvista returned an inconsistent sales invoice list. Try again.")
 					)
@@ -337,8 +338,10 @@ class MicrovistaASP(ASPClient):
 						)
 					candidate = row
 
-			if len(rows) < SALES_PAGE_SIZE:
+			# pageStart is a zero-based page number. Out-of-range pages can repeat page zero.
+			if len(seen) == total or len(rows) < SALES_PAGE_SIZE:
 				break
+			page += 1
 
 		# totalCount can lag a new invoice. Extra rows can establish a match, never an absence.
 		if total is not None and (len(seen) < total or (len(seen) > total and not candidate)):
