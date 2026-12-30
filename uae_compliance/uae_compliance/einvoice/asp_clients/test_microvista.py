@@ -267,6 +267,21 @@ class TestMicrovista(EInvoiceTestCase):
 		)
 		self.assertEqual(len(json.loads(result.raw_response)["data"]["invoiceErrors"]), 9)
 
+	def test_city_length_rejections_keep_the_original_reason_and_explain_the_correction(self):
+		document = self.document()
+		reason = "Failed: Data too long for column 'p_City' at row 1"
+		for body in (
+			{"status": 400, "message": reason},
+			{"statusCode": 3, "data": [{"message": reason}]},
+		):
+			with (
+				patch.object(self.provider, "_call", return_value=body),
+				self.assertRaises(ProviderRejectedError) as exc,
+			):
+				self.provider.submit(document, "key")
+			for text in (reason, "City/Town", "64", "Customer Address"):
+				self.assertIn(text, str(exc.exception))
+
 	def test_a_bad_request_is_a_rejection(self):
 		with patch(POST, side_effect=[reply(TOKEN), reply({"status": 400, "message": "Nope"})]):
 			self.assertRaises(ProviderRejectedError, self.provider.submit, self.document(), "key")

@@ -104,6 +104,22 @@ def submission_issues(doc, setting) -> tuple[str, str]:
 					"uae_trn", _("The seller has no VAT registration number (TRN)."), "Company", doc.company
 				)
 			)
+		address = doc.get("customer_address")
+		if (
+			setting.provider == "Microvista"
+			and address
+			and len(frappe.db.get_value("Address", address, "city") or "") > 64
+		):
+			issues.append(
+				_issue(
+					"city",
+					_(
+						"For Microvista invoices, enter no more than 64 characters in City/Town on the Customer Address before submitting."
+					),
+					"Address",
+					address,
+				)
+			)
 		if doc.get("uae_billing_frequency") == "Others":
 			note = (doc.get("uae_invoice_note") or "").strip()
 			if setting.provider != "Microvista":
