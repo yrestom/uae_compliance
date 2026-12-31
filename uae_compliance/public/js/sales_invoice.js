@@ -110,7 +110,8 @@
 			return;
 		}
 
-		const commercial = doc.uae_invoice_type?.startsWith("Commercial");
+		const commercial =
+			frm.uae_einvoicing_company === doc.company && doc.uae_invoice_type?.startsWith("Commercial");
 		const allowed = (key) => !commercial || !taxOnly.has(key);
 		const describe = (values) => {
 			// MultiSelectList shows a count for multiple choices. Keep their names visible.
@@ -249,14 +250,27 @@
 		});
 	}
 
-	function applyPreview(frm, result) {
-		if (result.applicable === undefined) return;
-		const doc = frm.doc;
+	function showEinvoiceFields(frm, show, applicable) {
+		frm.set_df_property("uae_einvoice_exclusion", "hidden", !show);
+		// The section includes E-Invoice Applicable and Why Not Applicable.
+		frm.set_df_property("uae_einvoice_section", "hidden", !show);
 		frm.set_df_property(
 			"uae_invoice_type",
 			"hidden",
-			!result.applicable && !doc.uae_invoice_type
+			!show || (applicable === false && !frm.doc.uae_invoice_type)
 		);
+	}
+
+	function applyPreview(frm, result) {
+		const doc = frm.doc;
+		// An excluded sale can still belong to a company that uses e-invoicing.
+		const company = result.einvoicing_enabled ? doc.company : null;
+		if (frm.uae_einvoicing_company !== company) {
+			frm.uae_einvoicing_company = company;
+			if (doc.uae_invoice_type?.startsWith("Commercial")) renderTransactions(frm);
+		}
+		showEinvoiceFields(frm, result.einvoicing_enabled, result.applicable);
+		if (result.applicable === undefined) return;
 		frm.fields_dict.uae_invoice_type.$wrapper
 			.find(".control-label")
 			.toggleClass("reqd", result.applicable);
@@ -333,10 +347,9 @@
 		clearTimeout(frm.uae_check_timer);
 		const doc = frm.doc;
 		const revision = (frm.uae_check_revision = (frm.uae_check_revision || 0) + 1);
-		if (doc.docstatus || !doc.customer || !doc.company || !doc.posting_date) {
-			clearWarning(frm);
-			return;
-		}
+		const incomplete = !doc.customer || !doc.posting_date;
+		if (doc.docstatus || !doc.company || incomplete) clearWarning(frm);
+		if (doc.docstatus || !doc.company) return;
 
 		const current = () =>
 			frm.doc === doc && !doc.docstatus && revision === frm.uae_check_revision;
@@ -344,7 +357,7 @@
 		frm.uae_check_timer = setTimeout(async () => {
 			await frappe.after_ajax();
 			if (!current()) return;
-			const { message: result } = await checkDraft(frm);
+			const { message: result } = await (incomplete ? preview(frm) : checkDraft(frm));
 			if (!current()) return;
 			clearWarning(frm);
 			applyPreview(frm, result);
@@ -418,7 +431,14 @@
 		refresh(frm) {
 			frm.uae_template_defaults = null;
 			showOtherFrequency(frm, false);
+			if (frm.doc.docstatus) {
+				showEinvoiceFields(frm, frm.doc.__onload?.uae_show_einvoice_fields);
+			}
 			refreshTypes(frm);
+			scheduleCheck(frm);
+		},
+		company(frm) {
+			if (frm.uae_transactions) renderTransactions(frm);
 			scheduleCheck(frm);
 		},
 		uae_credit_note_reason_code(frm) {
@@ -463,7 +483,6 @@
 		"customer_address",
 		"shipping_address_name",
 		"company_address",
-		"company",
 		"posting_date",
 		"due_date",
 		"currency",
