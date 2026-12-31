@@ -46,8 +46,21 @@ def report_rows(name, filters):
 	return rows[:-1] if result["add_total_row"] else rows
 
 
-def filing_companies(companies):
-	return sorted({get_return_owner(name) if group else name for name, group in companies.items()})
+def filing_companies(groups, currencies, available):
+	"""Only link a group register if its entire filing scope is available on the dashboard."""
+	owners = sorted({get_return_owner(name) if group else name for name, group in groups.items()})
+	error = None
+	for owner in owners:
+		if owner in groups and not groups[owner]:
+			continue
+		members = get_return_companies(owner)
+		if any(member not in available for member in members):
+			return [], _("The full tax group is unavailable on this dashboard.")
+		if any(member not in groups for member in members):
+			error = _("Output VAT is reported for the whole tax group. Open the representative's register.")
+		elif any(currencies[member] != currencies[owner] for member in members):
+			error = _("The tax group has different base currencies.")
+	return owners, error
 
 
 def output_vat(owners, currencies, span):
@@ -58,17 +71,6 @@ def output_vat(owners, currencies, span):
 		rows = report_rows(REGISTER, {"company": owner, "from_date": str(span[0]), "to_date": str(span[1])})
 		amounts[currencies[owner]].extend(row["vat_amount"] for row in rows)
 	return [{"currency": currency, "amount": fsum(values)} for currency, values in amounts.items()]
-
-
-def vat_scope_error(owners, groups, currencies):
-	for owner in owners:
-		if owner not in groups:
-			return _("The full tax group is outside this selection.")
-		members = get_return_companies(owner) if groups[owner] else [owner]
-		if any(member not in groups for member in members):
-			return _("Output VAT is reported for the whole tax group. Open the representative's register.")
-		if any(currencies[member] != currencies[owner] for member in members):
-			return _("The tax group has different base currencies.")
 
 
 def sales(currencies, span, key="sales"):

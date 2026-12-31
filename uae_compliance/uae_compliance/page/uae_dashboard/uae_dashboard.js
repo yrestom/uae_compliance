@@ -372,19 +372,30 @@ frappe.pages["uae-dashboard"].on_page_load = function (wrapper) {
 		try {
 			d = await frappe.xcall(api + "get_summary", { ...filters });
 		} catch {
-			if (request === sequence)
-				root.html(
-					header() +
-						`<div class="uae-message" role="alert">${__(
-							"Could not load the dashboard. Select Refresh to try again."
-						)}</div>`
-				);
+			if (request !== sequence) return;
+			companies = [];
+			filters.company = "";
+			root.html(
+				header() +
+					`<div class="uae-message" role="alert">${__(
+						"Could not load the dashboard. Select Refresh to try again."
+					)}</div>`
+			);
 			return;
 		}
 		if (request !== sequence) return;
 		data = d;
 		filters.period = d.period;
 		companies = d.companies;
+		if (!companies.length) {
+			root.html(
+				header(d) +
+					`<div class="uae-message" role="status">${__(
+						"No companies with e-invoicing enabled are available. Check E-Invoice Companies in UAE Compliance Settings."
+					)}</div>`
+			);
+			return;
+		}
 		root.html(
 			header(d) +
 				(d.warning

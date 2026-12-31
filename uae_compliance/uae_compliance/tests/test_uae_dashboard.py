@@ -7,6 +7,7 @@ from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 from uae_compliance.tests import (
 	configure_vat_settings,
+	disable_einvoicing,
 	enable_einvoicing,
 	make_einvoice_item,
 	make_uae_company,
@@ -294,6 +295,7 @@ class TestDashboard(PipelineTestCase):
 
 	def test_shared_receipt_review_ignore_and_paging(self):
 		other = make_uae_company("_Test Dashboard B", "DBB")
+		enable_einvoicing(other)
 		received = []
 		for company, environment in ((self.company, "Production"), (other, "Sandbox")):
 			log = frappe.get_doc(
@@ -345,6 +347,7 @@ class TestDashboard(PipelineTestCase):
 		self.invoice(company=other, **addresses)
 		cancelled, _ = self.submit(company=other, **addresses)
 		cancelled.reload().cancel()
+		enable_einvoicing(other)
 		configure_vat_settings(self.company)  # Remove the other company's mapping.
 
 		with self.set_user(self.user.name):
@@ -372,6 +375,7 @@ class TestDashboard(PipelineTestCase):
 		credit.insert().submit()
 		self.submit(rows=[{"item_code": "_Test EInv Service", "rate": 100}])
 		configure_vat_settings(self.company)
+		enable_einvoicing(other)
 		frappe.get_doc(
 			doctype="UAE Tax Group",
 			group_name="_Test Dashboard Group",
@@ -396,6 +400,7 @@ class TestDashboard(PipelineTestCase):
 	def test_tax_group_uses_one_register_and_representative_period(self):
 		other = make_uae_company("_Test Dashboard B", "DBB")
 		configure_vat_settings(other, append=True)
+		enable_einvoicing(other)
 		settings = frappe.get_doc("UAE Compliance Settings")
 		for row in settings.vat_accounts:
 			row.filing_frequency = (
@@ -426,6 +431,48 @@ class TestDashboard(PipelineTestCase):
 			self.assertIn("vat", member.errors)
 			self.assertEqual(member.vat_companies, [self.company])
 
+		for disabled in (self.company, other):
+			enable_einvoicing(disabled, enabled=0)
+			with self.set_user(self.user.name):
+				partial = dashboard.get_summary()
+				self.assertNotIn(disabled, partial.companies)
+				self.assertIsNone(partial.vat)
+				self.assertIn("tax group", partial.errors["vat"])
+				self.assertEqual(partial.vat_companies, [])
+			enable_einvoicing(disabled)
+
+	def test_only_enabled_companies_contribute_to_totals_and_details(self):
+		active, _ = self.submit(rows=[{"item_code": "_Test EInv Service", "rate": 100}])
+		self.log_of(active).db_set({"creation": NOW, "status": "Cleared", "action_required": "No"})
+		other = make_uae_company("_Test Dashboard B", "DBB")
+		configure_vat_settings(other, append=True)
+		enable_einvoicing(other)
+		old, _ = self.submit(company=other, **setup_einvoice_masters(other))
+		log = self.log_of(old)
+		log.db_set({"creation": NOW, "status": "Rejected", "action_required": "Yes"})
+		enable_einvoicing(other, enabled=0)
+		for state in ("disabled", "missing"):
+			if state == "missing":
+				disable_einvoicing(other)
+			with self.subTest(state=state), self.set_user(self.user.name):
+				data = dashboard.get_summary()
+				self.assertEqual(data.companies, [self.company])
+				self.assertEqual([row.company for row in data.by_company], [self.company])
+				self.assertEqual(data.vat_companies, [self.company])
+				self.assertEqual(data.vat, [{"currency": "AED", "amount": 5}])
+				self.assertEqual((data.sales[0]["net"], data.outbound, data.work.action), (105, 1, 0))
+				self.assertEqual(dashboard.get_details("action")["rows"], [])
+				self.assertEqual(
+					[r.company for r in dashboard.get_details("activity")["rows"]], [self.company]
+				)
+				with self.assertRaises(frappe.ValidationError):
+					dashboard.get_summary(company=other)
+				with self.assertRaises(frappe.ValidationError):
+					dashboard.get_details("sales", company=other)
+		enable_einvoicing(other)
+		with self.set_user(self.user.name):
+			self.assertEqual(dashboard.get_details("action")["rows"][0].name, log.name)
+
 	def test_eligibility_and_cancellation_are_historical(self):
 		cancelled, _ = self.submit()
 		log = self.log_of(cancelled)
@@ -446,6 +493,13 @@ class TestDashboard(PipelineTestCase):
 		excluded, _ = self.submit()
 		unlogged.db_set("uae_einvoice_applicable", 1)
 		self.assertFalse(excluded.uae_einvoice_applicable)
+		with self.set_user(self.user.name):
+			empty = dashboard.get_summary()
+			self.assertEqual((empty.companies, empty.by_company, empty.vat_companies), ([], [], []))
+			self.assertIsNone(empty.sales)
+			self.assertIsNone(empty.outbound)
+			self.assertEqual(dashboard.get_details("activity")["rows"], [])
+		enable_einvoicing(self.company)
 		with self.set_user(self.user.name):
 			data = dashboard.get_summary(company=self.company)
 			self.assertEqual((data.work.action, data.work.waiting, data.outbound), (0, 0, 1))
