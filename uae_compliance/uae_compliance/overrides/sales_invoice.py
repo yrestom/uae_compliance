@@ -35,8 +35,19 @@ from uae_compliance.uae_compliance.utils.trn import validate_trn
 
 
 def onload(doc, method=None):
-	"""Only link to a matching outbound log that is still within the site's records."""
-	if not doc.docstatus or not doc.get("uae_einvoice_log"):
+	"""Keep the submission decision visible even after the company disables e-invoicing."""
+	if not doc.docstatus:
+		return
+
+	has_history = (
+		doc.uae_einvoice_applicable
+		or doc.uae_einvoice_exclusion_reason
+		or doc.uae_einvoice_uuid
+		or doc.uae_einvoice_status
+		or doc.uae_einvoice_log
+	)
+	doc.set_onload("uae_show_einvoice_fields", bool(has_history) or is_einvoicing_company(doc.company))
+	if not doc.uae_einvoice_log:
 		return
 
 	summary = frappe.db.get_value(

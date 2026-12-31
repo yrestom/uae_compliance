@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from frappe.desk.form.load import run_onload
 
 from uae_compliance.tests import disable_einvoicing, enable_einvoicing
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import to_payload
@@ -272,6 +273,25 @@ class TestSalesInvoiceType(PipelineTestCase):
 		self.assertFalse(preview(doc.as_json(), details=1)["einvoicing_enabled"])
 		doc.customer = ""
 		self.assertFalse(preview(doc.as_json(), details=1)["einvoicing_enabled"])
+
+	def test_issued_invoice_keeps_its_electronic_history_after_deactivation(self):
+		sent, _ = self.submit()
+		excluded, _ = self.submit(uae_einvoice_exclusion="Sovereign Activity")
+		disable_einvoicing(self.company)
+		ordinary, _ = self.submit(uae_invoice_type="Commercial Invoice")
+
+		for doc, visible in ((sent, True), (excluded, True), (ordinary, False)):
+			with self.subTest(invoice=doc.name):
+				run_onload(doc.reload())
+				self.assertIs(doc.get_onload("uae_show_einvoice_fields"), visible)
+		self.assertEqual(sent.get_onload("uae_einvoice_summary").name, sent.uae_einvoice_log)
+		self.assertIn("Sovereign Activity", excluded.uae_einvoice_exclusion_reason)
+		self.assertEqual(ordinary.uae_invoice_type, "Commercial Invoice")
+
+		enable_einvoicing(self.company)
+		run_onload(ordinary.reload())
+		self.assertTrue(ordinary.get_onload("uae_show_einvoice_fields"))
+		self.assertFalse(ordinary.uae_einvoice_applicable)
 
 	def test_vat_check_applies_even_to_excluded_sales(self):
 		doc = self.invoice(
