@@ -253,7 +253,7 @@ def log_summary(sel, result):
 
 	exceptions = source.exceptions(rows)
 	with section(sel.errors, "exceptions", _("Some invoice amounts are unavailable.")):
-		source.identify_credits(exceptions)
+		source.apply_invoice_facts(exceptions)
 	result.exceptions = []
 	for direction, status in source.EXCEPTIONS:
 		group = [row for row in exceptions if row.direction == direction and row.status == status]
@@ -370,8 +370,7 @@ def get_details(
 		rows = [row for row in rows if row.party == party]
 	if key not in (*SALES, "credit_month", "review", "unmatched", "waiting", *AGE_KEYS):
 		with section(sel.errors, "amounts", _("Some invoice amounts are unavailable.")):
-			facts = source.invoice_facts(rows)
-			source.identify_credits(rows, facts)
+			facts = source.apply_invoice_facts(rows)
 			if key == "progress":
 				source.waiting(rows, sel.now, facts)
 	return source.page_of(rows, page, page_size, reason)

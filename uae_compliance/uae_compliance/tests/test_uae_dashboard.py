@@ -8,7 +8,9 @@ from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from uae_compliance.tests import (
 	configure_vat_settings,
 	enable_einvoicing,
+	make_einvoice_item,
 	make_uae_company,
+	make_usd_party_account,
 	setup_einvoice_masters,
 )
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
@@ -393,6 +395,87 @@ class TestDashboard(PipelineTestCase):
 			)
 		self.assertIsNone(self.log_of(unlogged))
 		self.assertFalse(excluded.reload().uae_einvoice_applicable)
+
+	def use_aed_default(self):
+		self.addCleanup(frappe.db.set_default, "currency", frappe.db.get_default("currency"))
+		frappe.db.set_default("currency", "AED")
+
+	def test_foreign_log_with_default_currency_keeps_counts_and_base_sales(self):
+		self.use_aed_default()
+		rows = [{"item_code": "_Test EInv Service", "rate": 100}]
+		local, _ = self.submit(rows=rows)
+		customer = "_Test Dashboard USD"
+		foreign, _ = self.submit(
+			rows=rows,
+			customer=customer,
+			currency="USD",
+			conversion_rate=3.6725,
+			debit_to=make_usd_party_account(self.company, "Receivable"),
+			**setup_einvoice_masters(self.company, customer),
+		)
+		log = self.log_of(foreign)
+		self.assertEqual((foreign.currency, log.currency, log.total_amount), ("USD", "AED", 105))
+		for rejected in (self.log_of(local), log):
+			rejected.db_set({"creation": NOW, "status": "Rejected", "action_required": "Yes"})
+
+		with self.set_user(self.user.name):
+			data = dashboard.get_summary(company=self.company)
+			detail = dashboard.get_details("exceptions", company=self.company)
+			action = dashboard.get_details("action", company=self.company)
+		self.assertEqual(data.sales[0]["net"], 490.61)
+		entry = next(row for row in data.exceptions if row["status"] == "Rejected")
+		self.assertEqual((entry["count"], entry["missing"]), (2, 1))
+		self.assertEqual(
+			entry["amounts"], [{"direction": "Outbound", "currency": "AED", "is_return": 0, "amount": 105}]
+		)
+		for result in (detail, action):
+			self.assertEqual(result["amounts"], entry["amounts"])
+			self.assertEqual(
+				{row.reference: row.amount for row in result["rows"]}, {local.name: 105, foreign.name: None}
+			)
+
+		log.db_set(
+			{
+				"status": "Submitted",
+				"processing_details": "Awaiting Confirmation",
+				"last_attempt_on": NOW - timedelta(hours=25),
+			}
+		)
+		with self.set_user(self.user.name):
+			data = dashboard.get_summary(company=self.company)
+			wait = dashboard.get_details("over_24", company=self.company)
+		amounts = data.waiting["party_amounts"]["Other"]
+		self.assertEqual((data.work.over_24, amounts["missing"], amounts["amounts"]), (1, 1, []))
+		self.assertEqual((wait["rows"][0].name, wait["rows"][0].amount), (log.name, None))
+		self.assertEqual((log.reload().currency, log.total_amount), ("AED", 105))
+
+	def test_failed_build_does_not_turn_a_nonzero_sale_into_zero(self):
+		self.use_aed_default()
+		item = make_einvoice_item("_Test Dashboard Scrap").reload()
+		item.append("barcodes", {"barcode": "4006381333931"})
+		item.save()
+		expected = {}
+		for rate in (0, 500):
+			invoice, _ = self.submit(
+				rows=[{"item_code": item.name, "rate": rate, "is_free_item": rate == 0}],
+				uae_is_reverse_charge=1,
+				uae_reverse_charge_type="Metal Scrap",
+				uae_rc_declaration=1,
+				taxes=[],
+			)
+			log = self.log_of(invoice)
+			self.assertEqual(
+				(invoice.grand_total, log.status, log.currency, log.total_amount), (rate, "Invalid", "AED", 0)
+			)
+			expected[log.name] = None if rate else 0
+		with self.set_user(self.user.name):
+			data = dashboard.get_summary(company=self.company)
+			detail = dashboard.get_details("action", company=self.company)
+		self.assertEqual((data.work.action, detail["total"], detail["missing"]), (2, 2, 1))
+		self.assertEqual({row.name: row.amount for row in detail["rows"]}, expected)
+		self.assertEqual(
+			detail["amounts"], [{"direction": "Outbound", "currency": "AED", "is_return": 0, "amount": 0}]
+		)
 
 	def test_mixed_exception_amounts_and_missing_currency(self):
 		for i, (currency, kind, amount) in enumerate(
