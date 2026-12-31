@@ -8,7 +8,7 @@ from uae_compliance.uae_compliance.utils.tax_account import (
 	get_input_vat_account,
 	get_output_vat_account,
 )
-from uae_compliance.uae_compliance.utils.vat_return import get_invoice_rows
+from uae_compliance.uae_compliance.utils.vat_return import get_invoice_headers, get_invoice_rows
 
 _PARTY = {"Sales Invoice": ("Customer", "customer"), "Purchase Invoice": ("Supplier", "supplier")}
 
@@ -49,18 +49,7 @@ def missing_output_accounts(companies, sales_period=None):
 	if not missing or not sales_period:
 		return missing
 
-	return frappe.get_list(
-		"Sales Invoice",
-		filters={
-			"company": ["in", missing],
-			"posting_date": ["between", list(sales_period)],
-			"docstatus": 1,
-		},
-		pluck="company",
-		distinct=True,
-		order_by="company asc",
-		limit_page_length=0,
-	)
+	return [name for name in missing if get_invoice_headers("Sales Invoice", name, *sales_period, limit=1)]
 
 
 def get_group_rows(doctype: str, company: str, from_date, to_date, *, sales_register=False) -> list:

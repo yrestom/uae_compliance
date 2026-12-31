@@ -362,6 +362,43 @@ class TestDashboard(PipelineTestCase):
 			self.assertIn("Output VAT accounts", active.errors["vat"])
 			self.assertEqual(active.previous.vat, [{"currency": "AED", "amount": 0}])
 
+	def test_output_account_follows_register_sales_when_project_limits_the_invoice_list(self):
+		other = make_uae_company("_Test Dashboard B", "DBB")
+		configure_vat_settings(other, append=True)
+		project = frappe.get_doc(doctype="Project", project_name="_Test VAT A", company=self.company).insert()
+		hidden = frappe.get_doc(doctype="Project", project_name="_Test VAT B", company=other).insert()
+		for day in ("2026-11-30", self.date):
+			self.submit(
+				project=project.name,
+				posting_date=day,
+				rows=[{"item_code": "_Test EInv Service", "rate": 7933}],
+			)
+		sale, _ = self.submit(company=other, project=hidden.name, **setup_einvoice_masters(other))
+		configure_vat_settings(self.company)
+		frappe.get_doc(
+			doctype="User Permission",
+			user=self.user.name,
+			allow="Project",
+			for_value=project.name,
+			apply_to_all_doctypes=0,
+			applicable_for="Sales Invoice",
+		).insert()
+
+		with self.set_user(self.user.name):
+			self.assertFalse(frappe.get_list("Sales Invoice", filters={"name": sale.name}))
+			self.assertEqual(dashboard.get_summary().vat, [{"currency": "AED", "amount": 396.65}])
+
+		enable_einvoicing(other)
+		with self.set_user(self.user.name):
+			data = dashboard.get_summary()
+			self.assertIsNone(data.vat)
+			self.assertIn("Output VAT accounts", data.errors["vat"])
+			self.assertEqual(data.previous.vat, [{"currency": "AED", "amount": 396.65}])
+			with self.assertRaisesRegex(frappe.ValidationError, "Configure the Output VAT Account"):
+				uae_vat_sales_register.execute(
+					{"company": other, "from_date": self.date, "to_date": self.date}
+				)
+
 	def test_group_register_requires_an_account_for_a_credit_note_but_not_an_idle_member(self):
 		other = make_uae_company("_Test Dashboard B", "DBB")
 		configure_vat_settings(other, append=True)
