@@ -11,15 +11,14 @@ frappe.pages["uae-dashboard"].cards = function (render, d) {
 		drill,
 		delta,
 		dot,
+		statusColor,
 		range,
 		keys,
 		unavailable,
 	} = render;
 	const previous = d.previous;
-	const green = "#237b66",
+	const green = statusColor("Cleared"),
 		mint = "#2ac6a3";
-	const colors = ["#d95b57", "#ffac62", "#947ae1", mint, "#8fd6c3", "#8a9d9b"];
-	const statusColor = (s, i) => (s === "Cleared" ? green : colors[i % colors.length]);
 	const count = d.sales?.reduce((sum, s) => sum + s.count, 0);
 	const total = d.outbound == null ? null : d.outbound + d.inbound;
 	const period = `<small>${range(d)}</small>`;
@@ -152,10 +151,10 @@ frappe.pages["uae-dashboard"].cards = function (render, d) {
 					<button ${drill("outbound")}>${number(outbound)}</button></small></div>
 			</div>${other
 				.map(
-					([status, n], i) => `<button class="uae-spread uae-line" ${drill("outbound", {
+					([status, n]) => `<button class="uae-spread uae-line" ${drill("outbound", {
 						status,
 					})}>
-				<span>${dot(statusColor(status, i))} ${esc(__(status))}</span><b>${number(n)}</b></button>`
+				<span>${dot(statusColor(status))} ${esc(__(status))}</span><b>${number(n)}</b></button>`
 				)
 				.join("")}`
 			}</section>`;
@@ -209,12 +208,16 @@ frappe.pages["uae-dashboard"].cards = function (render, d) {
 		const statuses = Object.entries(d.statuses[key]);
 		const label = key === "outbound" ? "Cleared" : "Delivered";
 		const done = d.statuses[key][label] || 0;
-		return `<div><button ${drill(key)}>${dot(color)} ${keys[key]}
+		return `<div style="--status:${statusColor(label)}"><button ${drill(key)}>${dot(color)} ${
+			keys[key]
+		}
 				<span class="uae-number">${number(n)}</span></button>
 				<button class="uae-tag" ${drill(key, { status: label })}>${percent(done, n)} ${esc(
 			__(label)
 		)}</button>
-				<div class="uae-track"><i style="width:${n ? (100 * done) / n : 0}%;background:${color}"></i></div>
+				<div class="uae-track"><i style="width:${
+					n ? (100 * done) / n : 0
+				}%;background:var(--status)"></i></div>
 				${
 					key === "outbound" && d.sales
 						? `<button class="uae-line uae-spread" ${drill("sales")}><span>${__(
@@ -228,7 +231,7 @@ frappe.pages["uae-dashboard"].cards = function (render, d) {
 						([status, count]) => `<button class="uae-spread uae-line" ${drill(key, {
 							status,
 						})}>
-					<span>${esc(__(status))}</span><b>${number(count)} <small>· ${percent(
+					<span>${dot(statusColor(status))} ${esc(__(status))}</span><b>${number(count)} <small>· ${percent(
 							count,
 							n
 						)}</small></b></button>`
@@ -239,12 +242,15 @@ frappe.pages["uae-dashboard"].cards = function (render, d) {
 		if (!d.exceptions) return warning("logs");
 		const sum = d.exceptions.reduce((n, r) => n + r.count, 0);
 		const bars = d.exceptions.map(
-			(row, i) => `<i style="flex:${row.count};background:${colors[i]}"></i>`
+			({ status, count }) =>
+				`<i style="flex:${count};background:${statusColor(status)}"></i>`
 		);
 		const rows = d.exceptions.map(
-			({ status, direction, count, ...rest }, i) => `
+			({ status, direction, count, ...rest }) => `
 			<button class="uae-line uae-spread" ${drill("exceptions", { status })}>
-				<span>${dot(colors[i])} ${esc(__(direction))} · ${esc(__(status))} (${number(count)})</span>
+				<span>${dot(statusColor(status))} ${esc(__(direction))} · ${esc(__(status))} (${number(
+				count
+			)})</span>
 				<b>${amounts(rest)}</b></button>`
 		);
 		return `<div class="uae-exposure"><button ${drill(
@@ -286,13 +292,13 @@ frappe.pages["uae-dashboard"].cards = function (render, d) {
 		const entries = Object.entries(d.year_statuses);
 		const sum = entries.reduce((n, [, v]) => n + v, 0);
 		let start = 0;
-		const gradient = entries.map(([s, n], i) => {
-			const part = `${statusColor(s, i)} ${start}% ${(start += (100 * n) / sum)}%`;
+		const gradient = entries.map(([s, n]) => {
+			const part = `${statusColor(s)} ${start}% ${(start += (100 * n) / sum)}%`;
 			return part;
 		});
 		const rows = entries.map(
-			([status, n], i) => `<button class="uae-spread uae-line" ${drill("year", { status })}>
-			<span>${dot(statusColor(status, i))} ${esc(__(status))}</span><b>${number(n)}</b></button>`
+			([status, n]) => `<button class="uae-spread uae-line" ${drill("year", { status })}>
+			<span>${dot(statusColor(status))} ${esc(__(status))}</span><b>${number(n)}</b></button>`
 		);
 		return `<div class="uae-spread"><h2>${keys.year}</h2><small>${__("{0} logs", [
 			d.year,
