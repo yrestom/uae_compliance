@@ -334,6 +334,38 @@ Open the report **UAE Purchase Reconciliation**, choose the company and period a
 - **Only Received** rows are e-invoices with no Purchase Invoice; **Only in Books** rows are Purchase Invoices with no received e-invoice (check the supplier sent one before claiming the input VAT). To link two such rows by hand, select one of each and choose **Link**.
 - **Unlink** frees a pair so that it is matched again; **Ignore** leaves a row out (**Restore Ignored** brings it back). Reverse charge, GCC and import purchases are not expected to have an e-invoice and are not listed. When you generate a VAT return, or file it, you are warned if Purchase Invoices of the period carry input VAT and have no matching received e-invoice (only for companies that receive e-invoices; ignored invoices are not counted). It is a warning only.
 
+### Compliance Dashboard
+
+Open **UAE Compliance** → **Compliance Dashboard**. If your layout has no shortcut, open `/app/uae-dashboard` on your site. **Refresh** reads local records only. It never contacts a provider, sends an invoice or changes a status. Check the update time and the **Sandbox** or **Production** environment on each log before acting.
+
+1. Start with **All Companies** and **This Month**. Choose a company from **Company** or **By company** to narrow the whole page, including open work. Choose **Show all companies** to return.
+2. Select the date range. For **Custom Date Range**, enter **From** and **To**, then choose **Apply range**. Both dates count. Current periods run through today in the site time zone. **Current VAT Period** and **Previous VAT Period** need a known, shared filing calendar. If the dates differ, choose one company or a custom range. Changing companies can reset an unavailable VAT period to **This Month**.
+3. In **Invoice activity**, **Group by** changes the chart intervals. Weeks start on Monday and stop at the range boundaries. Set **Compare** to **Outbound vs Inbound** or **Previous period**. On 15 December, **This Month** compares 1–15 December with 1–15 November. A complete December compares with all of November. Rolling and custom ranges use the preceding equal number of days. Check the dates shown. A zero or negative base has no growth percentage.
+4. Select a figure to inspect the records behind it. On the activity chart, use the arrow keys to choose a point and Enter to open its records. Open a row to check the original document. **Unavailable** means the source could not be read. A dash for a rate means there is no basis for that rate.
+
+#### Which date counts?
+
+| Figure | What it measures |
+|---|---|
+| **Invoice activity** | Each log created in the period counts once, including separate company logs for the same provider reference. Retries add no extra count. |
+| **Net invoiced sales** | Submitted Sales Invoices with **E-Invoice Applicable** saved at submission, by **Posting Date**, even without a log. Totals include VAT and apply each signed credit note once. Company currencies stay separate. The **Credit notes** trend covers six months ending in the last selected month. |
+| **Output VAT** | **UAE VAT Sales Register** for the filing scope. It may include other sales. A tax group counts once. If you select only part of a group, open the representative’s register for the whole group. The dashboard leaves the member amount unavailable. |
+| **Outbound cleared** | Outbound logs created in the period that are now **Cleared**, divided by all outbound logs created then. Check **Processing Details** for evidence of tax confirmation. |
+| **This month** | Outbound by **Cleared On** and inbound by creation in the current month, regardless of the selected range. **Outbound status** covers the previous calendar year. |
+| **Exceptions** | Outbound **Rejected** or **Failed** and inbound **Invalid**, as a share of both directions in the period. Review amounts by direction and currency separately. Inbound amounts show the amount due as received. |
+
+For example, in December A posts AED 105 and a credit note of AED 21. B posts AED 210. Net sales are AED 84 for A and AED 294 overall. One of the three December logs clears in December. Another log created in November also clears in December. **Outbound cleared** is 1/3, while the workspace card **E-Invoices Cleared This Month** shows 2.
+
+#### Follow up across all dates
+
+**Invoice follow-up** keeps open work visible when you change dates. Select a **Smart insights** alert to see the matching rows. Tab counts cover all pages. One record can appear on several tabs, so avoid adding their counts.
+
+- **Needs action** follows **UAE E-Invoices Needing Action**. For a Microvista rejection with **Buyer Provider Confirmation Timed Out**, open the log and use **Check Status** if available. Do not resend.
+- **In progress** includes **Pending**, **Generated**, **Submitted** and **Delivered**. A **Submitted** or **Delivered** log counts as waiting only if **Processing Details** confirms a wait on an active invoice. The age bands overlap and use **Last Attempt**, which can change after a status check. Missing times have unknown age. **Over 24h** starts strictly after 24 hours. A log awaiting both parties counts once under **Both**.
+- **Needs review** opens inbound documents awaiting review. **Unmatched** covers unlinked inbound logs except those marked **Ignore**. Receipt alone does not establish that a Purchase Invoice exists.
+
+If A’s remaining December log needs attention after a timeout and B has waited 25 hours for both parties, **Needs action** and **Over 24h** each show 1. Choose A and the wait disappears. Selecting November still leaves A’s timeout visible.
+
 ### Workspace and status report
 
 The **UAE Compliance** workspace (top level) shows number cards and charts for sent e-invoices (in progress, needing action, cleared this month) and received e-invoices (unmatched, needing review, received this month), with shortcuts to the settings, the log, **Inbound Invoices**, the VAT return and the reports.

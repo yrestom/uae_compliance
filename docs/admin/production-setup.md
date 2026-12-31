@@ -12,6 +12,20 @@
 8. Check **Write** on **UAE Compliance Settings** and **Create** on **Item Tax Template** for staff configuring output VAT. **System Manager** and **Accounts Manager** normally have both. Save the account mapping and review the [sales templates](../UAE_COMPLIANCE_USER_GUIDE.md#choose-a-sales-item-tax-template) for each UAE company.
 9. On the test site, use a registered seller and a standard sale of AED 500 before VAT. Confirm AED 25 VAT and a total of AED 525. Remove the output VAT row and confirm that unresolved missing VAT stops **Submit** before posting, including on an excluded sale. Restore the 5% row and apply a **Zero Rated** template to an eligible line. Verify zero VAT on that line and **Tax Invoice** for an in-scope sale.
 
+## Compliance Dashboard
+
+- **Accounts User**, **Accounts Manager** and **System Manager** can open the standard Page. Check **Read** on **Company**, **Sales Invoice**, **UAE E-Invoice Log** and **UAE Inbound Invoice** for the intended companies. Check access to **UAE E-Invoices Needing Action** and **UAE VAT Sales Register**, including **Report** on **UAE E-Invoice Log** and **Sales Invoice** respectively. Page access grants no extra document or report rights.
+- For VAT, check **UAE Compliance Settings** → **VAT Accounts**. Verify **Filing Frequency** for the filing company and **Output VAT Account** for each covered company. Check the representative and members of each **UAE Tax Group**.
+- On a test copy, open **UAE Compliance** as an accounts user. The standard public layout gains one **Compliance Dashboard** shortcut above the existing cards. Compare [dashboard figures](../UAE_COMPLIANCE_USER_GUIDE.md#compliance-dashboard) with the source records for the same companies and dates. Check that **Refresh** leaves the logs unchanged.
+
+### Add a shortcut to a customized layout
+
+Installation and upgrade leave custom layouts, existing page links and conflicting labels in place. Check for a renamed shortcut or open `/app/uae-dashboard` directly. To add a missing shortcut without resetting the layout, use a **Workspace Manager** account with developer mode off.
+
+1. Open **UAE Compliance**, choose **Edit** and add a **Shortcut** block at the desired position.
+2. Set **Type** to **Page**, **Link To** to `uae-dashboard` and **Label** to **Compliance Dashboard**. Choose another label if it is already used.
+3. Choose **Add**, then **Save**. Reopen the workspace and test the shortcut with an accounts user.
+
 ## Monitoring outgoing invoices
 
 - Check **UAE E-Invoice Status** access and **Report** on **Sales Invoice** for the staff who monitor outgoing documents.
