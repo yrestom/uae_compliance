@@ -8,7 +8,7 @@ from uae_compliance.uae_compliance.utils.tax_account import (
 	get_input_vat_account,
 	get_output_vat_account,
 )
-from uae_compliance.uae_compliance.utils.vat_return import get_invoice_rows
+from uae_compliance.uae_compliance.utils.vat_return import get_invoice_headers, get_invoice_rows
 
 _PARTY = {"Sales Invoice": ("Customer", "customer"), "Purchase Invoice": ("Supplier", "supplier")}
 
@@ -43,13 +43,22 @@ def get_return_owner(company: str) -> str:
 	return frappe.db.get_value("UAE Tax Group", group, "representative_member") or company
 
 
-def get_group_rows(doctype: str, company: str, from_date, to_date) -> list:
+def missing_output_accounts(companies, sales_period=None):
+	"""Only the sales register and dashboard can ignore companies without submitted sales."""
+	missing = [name for name in companies if not get_output_vat_account(name)]
+	if not missing or not sales_period:
+		return missing
+
+	return [name for name in missing if get_invoice_headers("Sales Invoice", name, *sales_period, limit=1)]
+
+
+def get_group_rows(doctype: str, company: str, from_date, to_date, *, sales_register=False) -> list:
 	"""The invoice rows of a VAT return, covering every company of a tax group and leaving out
 	supplies between the group's own members, which are disregarded for VAT. A member shows up in the
 	other's books as an internal customer or supplier that represents it."""
 	companies = get_return_companies(company)
 
-	missing = [name for name in companies if not get_output_vat_account(name)]
+	missing = missing_output_accounts(companies, (from_date, to_date) if sales_register else None)
 	if missing:
 		frappe.throw(
 			_("Configure the Output VAT Account in UAE Compliance Settings for: {0}").format(

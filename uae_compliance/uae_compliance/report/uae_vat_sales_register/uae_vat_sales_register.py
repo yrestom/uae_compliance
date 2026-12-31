@@ -69,7 +69,9 @@ def get_columns() -> list[dict]:
 def get_data(filters) -> list[dict]:
 	"""One row per invoice and VAT 201 box, using the same rows and the same box assignment as the
 	UAE VAT Return, so the register always agrees with the return it supports."""
-	rows = get_group_rows("Sales Invoice", filters.company, filters.from_date, filters.to_date)
+	rows = get_group_rows(
+		"Sales Invoice", filters.company, filters.from_date, filters.to_date, sales_register=True
+	)
 	if not rows:
 		return []
 
