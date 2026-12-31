@@ -167,8 +167,9 @@ def get_summary(
 			sel.errors["vat"] = message
 		elif "vat" not in sel.errors:
 			result.vat = source.output_vat(sel.vat_companies, sel.currencies, sel.current)
-			if result.previous:
-				result.previous.vat = source.output_vat(sel.vat_companies, sel.currencies, sel.previous)
+			if result.vat is None:
+				sel.errors["vat"] = _("Output VAT accounts are missing for one or more companies.")
+			result.previous.vat = source.output_vat(sel.vat_companies, sel.currencies, sel.previous)
 	return result
 
 
