@@ -105,7 +105,8 @@
 			return;
 		}
 
-		const commercial = doc.uae_invoice_type?.startsWith("Commercial");
+		const commercial =
+			frm.uae_einvoicing_company === doc.company && doc.uae_invoice_type?.startsWith("Commercial");
 		const allowed = (key) => !commercial || !taxOnly.has(key);
 		const describe = (values) => {
 			// MultiSelectList shows a count for multiple choices. Keep their names visible.
@@ -245,8 +246,14 @@
 	}
 
 	function applyPreview(frm, result) {
-		if (result.applicable === undefined) return;
 		const doc = frm.doc;
+		// An excluded sale can still belong to a company that uses e-invoicing.
+		const company = result.einvoicing_enabled ? doc.company : null;
+		if (frm.uae_einvoicing_company !== company) {
+			frm.uae_einvoicing_company = company;
+			if (doc.uae_invoice_type?.startsWith("Commercial")) renderTransactions(frm);
+		}
+		if (result.applicable === undefined) return;
 		frm.set_df_property(
 			"uae_invoice_type",
 			"hidden",
@@ -328,7 +335,8 @@
 		clearTimeout(frm.uae_check_timer);
 		const doc = frm.doc;
 		const revision = (frm.uae_check_revision = (frm.uae_check_revision || 0) + 1);
-		if (doc.docstatus || !doc.customer || !doc.company || !doc.posting_date) {
+		const incomplete = !doc.customer || !doc.posting_date;
+		if (doc.docstatus || !doc.company || (incomplete && !isCommercial(doc))) {
 			clearWarning(frm);
 			return;
 		}
@@ -339,7 +347,7 @@
 		frm.uae_check_timer = setTimeout(async () => {
 			await frappe.after_ajax();
 			if (!current()) return;
-			const { message: result } = await checkDraft(frm);
+			const { message: result } = await (incomplete ? preview(frm) : checkDraft(frm));
 			if (!current()) return;
 			clearWarning(frm);
 			applyPreview(frm, result);
@@ -417,6 +425,10 @@
 			refreshTypes(frm);
 			scheduleCheck(frm);
 		},
+		company(frm) {
+			if (frm.uae_transactions) renderTransactions(frm);
+			scheduleCheck(frm);
+		},
 		uae_credit_note_reason_code(frm) {
 			describeCreditReason(frm);
 			scheduleCheck(frm);
@@ -459,7 +471,6 @@
 		"customer_address",
 		"shipping_address_name",
 		"company_address",
-		"company",
 		"posting_date",
 		"due_date",
 		"currency",

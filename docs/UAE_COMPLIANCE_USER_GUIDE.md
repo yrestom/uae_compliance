@@ -83,7 +83,7 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
 | At least one Standard Rated (S), Zero Rated (Z), reverse charge (AE) or margin scheme (N) line, subject to the scheme rules | Tax Invoice (380) | Tax Credit Note (381) |
 | Only Exempt (E), Out of Scope (O) or a mix of these two | Commercial Invoice (480) | Commercial Credit Note (81) |
 
-Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove any incompatible transaction types.
+Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document at a company with e-invoicing enabled, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove any incompatible transaction types. If you switch to a company without e-invoicing, the form keeps **Invoice Type** and offers all seven **Transaction Type** options.
 
 **Duplicate** starts with a blank **Invoice Type**. **Auto Repeat** reuses an explicit choice from the reference invoice. If it has none, [review each draft](UAE_COMPLIANCE_CONFIGURATION.md#e-invoicing) before submitting.
 
