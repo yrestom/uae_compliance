@@ -1,9 +1,11 @@
+import json
 from unittest.mock import patch
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from lxml import html as lxml_html
 
-from uae_compliance.tests import disable_einvoicing, enable_einvoicing
+from uae_compliance.tests import disable_einvoicing, enable_einvoicing, setup_einvoice_masters
 from uae_compliance.uae_compliance.einvoice.test_pint_ae_margin import MarginTestCase
 from uae_compliance.uae_compliance.invoice_print import uae_invoice_print
 
@@ -17,6 +19,48 @@ class TestInvoicePrint(MarginTestCase):
 	def enable(self):
 		previous = enable_einvoicing(self.company)
 		self.addCleanup(disable_einvoicing, self.company, previous)
+
+	def test_print_keeps_the_branch_when_the_electronic_buyer_has_a_legal_name(self):
+		branch = "Acme LLC - Dubai"
+		addresses = setup_einvoice_masters(self.company, branch)
+
+		def sale_and_return():
+			doc = self.invoice(
+				[{"item_code": "_Test EInv Service", "rate": 12000}],
+				customer=branch,
+				submit=True,
+				uae_invoice_type="Tax Invoice",
+				**addresses,
+			)
+			credit = make_return_doc("Sales Invoice", doc.name)
+			credit.uae_invoice_type = "Tax Credit Note"
+			credit.uae_credit_note_reason = "Returned"
+			credit.uae_credit_note_reason_code = "DL8.61.1.D"
+			credit.insert().submit()
+			return doc.reload(), credit.reload()
+
+		paper = sale_and_return()
+		frappe.db.set_value("Customer", branch, "uae_compliance_legal_registered_name", "Acme LLC")
+		self.enable()
+		with patch("frappe.enqueue"):
+			electronic = sale_and_return()
+
+		def check_print(doc):
+			html = frappe.get_print("Sales Invoice", doc.name, print_format="UAE Tax Invoice")
+			names = lxml_html.fromstring(html).xpath('//div[@class="ei-name"]/text()')
+			self.assertIn(branch, [name.strip() for name in names])
+
+		for doc in paper:
+			self.assertFalse(doc.uae_einvoice_log)
+			check_print(doc)
+
+		for doc in electronic:
+			log = frappe.get_doc("UAE E-Invoice Log", doc.uae_einvoice_log)
+			issued = (log.payload, log.xml)
+			self.assertEqual(json.loads(log.payload)["buyer"]["legal_name"], "Acme LLC")
+			check_print(doc)
+			log.reload()
+			self.assertEqual((log.payload, log.xml), issued)
 
 	def test_reprint_uses_the_issued_invoice_without_resending(self):
 		self.enable()

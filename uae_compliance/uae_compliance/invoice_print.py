@@ -26,6 +26,8 @@ def uae_invoice_print(doc) -> dict:
 		)
 
 	model = json.loads(payload) if payload else _invoice_data(doc)
+	# The registered name is for electronic delivery. Print the branch recorded on the invoice.
+	model["buyer"]["legal_name"] = doc.customer_name or model["buyer"]["name"]
 	company_currency = "AED" if payload else model["company_currency"]
 	model.update(
 		title={
