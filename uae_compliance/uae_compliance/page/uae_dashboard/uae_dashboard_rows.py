@@ -157,25 +157,35 @@ def exceptions(rows):
 	return [row for row in rows if (row.direction, row.status) in EXCEPTIONS]
 
 
-def invoice_facts(rows):
-	"""Batch the invoice facts that a dynamic log reference cannot supply."""
-	names = {row.reference_name for row in rows if row.reference_doctype == SALE and row.reference_name}
-	if not names:
+def apply_invoice_facts(rows):
+	"""Classify outbound logs and check their amounts in one Sales Invoice batch."""
+	outbound = [
+		row
+		for row in rows
+		if row.direction == "Outbound" and row.reference_doctype == SALE and row.reference_name
+	]
+	if not outbound:
 		return {}
-	return {
+	names = {row.reference_name for row in outbound}
+	invoices = {
 		row.name: row
 		for row in frappe.get_list(
-			SALE, filters={"name": ["in", list(names)]}, fields=["name", "docstatus", "is_return", "company"]
+			SALE,
+			filters={"name": ["in", list(names)]},
+			fields=["name", "docstatus", "is_return", "company", "currency", "grand_total"],
 		)
 	}
-
-
-def identify_credits(rows, facts=None):
-	if facts is None:
-		facts = invoice_facts(rows)
-	for row in rows:
-		if row.reference_doctype == SALE and row.reference_name in facts:
-			row.is_return = facts[row.reference_name].is_return
+	for row in outbound:
+		invoice = invoices.get(row.reference_name)
+		if not invoice:
+			continue
+		row.is_return = invoice.is_return
+		# The log can default to the site currency or store zero when the build failed.
+		if row.currency != invoice.currency or (
+			row.status == "Invalid" and row.amount == 0 and invoice.grand_total
+		):
+			row.amount = None
+	return invoices
 
 
 def actions(companies):
@@ -264,13 +274,12 @@ def waiting(progress, now, invoices=None):
 		and row.reference_doctype == SALE
 	]
 	if invoices is None:
-		invoices = invoice_facts(candidates)
+		invoices = apply_invoice_facts(candidates)
 	result = []
 	for row in candidates:
 		invoice = invoices.get(row.reference_name)
 		if not invoice or invoice.docstatus != 1 or invoice.company != row.company:
 			continue
-		row.is_return = invoice.is_return
 		row.party = WAITING[row.processing_details]
 		row.hours = (
 			(now - get_datetime(row.last_attempt_on)).total_seconds() / 3600 if row.last_attempt_on else None
