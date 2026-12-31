@@ -76,14 +76,16 @@ If none of the items carries VAT, remove the **Actual** VAT row or set its **Amo
 3. Leave **Transaction Type** empty for an ordinary sale. Select all applicable [special transactions](#special-transactions) together. Complete any extra fields that appear on **Details**.
 4. Enter the items and review **VAT Category** in **Items**. To correct this read-only value, open the row and select the appropriate **Item Tax Template**. Check **VAT Exemption Reason** on exempt rows.
 5. In **Taxes and Charges**, check the output account, rate, amount and total. Standard rated sales need **VAT Emirate** for Box 1. It defaults from the company address and you can edit it on the Sales Invoice. For a reverse charge sale, use **Reverse Charge Supply** near the taxes.
-6. Choose **Save** and correct any warnings before **Submit**. Open **UAE Compliance** for **E-Invoice Exclusion**, **Tourist Refund** and [submission status](#follow-a-submitted-invoice).
+6. Choose **Save** and correct any warnings before **Submit**. Open **UAE Compliance** for **Tourist Refund**. For companies with e-invoicing enabled, this tab also shows **E-Invoice Exclusion** and [submission status](#follow-a-submitted-invoice).
 
 | VAT treatment of the lines on this document | Invoice Type for a sale | Invoice Type for a return |
 |---|---|---|
 | At least one Standard Rated (S), Zero Rated (Z), reverse charge (AE) or margin scheme (N) line, subject to the scheme rules | Tax Invoice (380) | Tax Credit Note (381) |
 | Only Exempt (E), Out of Scope (O) or a mix of these two | Commercial Invoice (480) | Commercial Credit Note (81) |
 
-Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove any incompatible transaction types.
+Choose **Tax Invoice** for an all-zero-rated sale or a mix of Zero Rated and Exempt items. For a commercial document at a company with e-invoicing enabled, leave **Summary Invoice**, **Profit Margin Scheme** and **Deemed Supply** clear. If you change the type, remove any incompatible transaction types.
+
+If you switch to a company without e-invoicing, the form hides **Invoice Type**, **E-Invoice Exclusion** and the **E-Invoice** section, including **E-Invoice Applicable**. All seven **Transaction Type** options remain available. Switch back to see your earlier selections. Issued invoices keep their e-invoice details and any recorded exclusion reason visible even if the company later disables e-invoicing.
 
 **Duplicate** starts with a blank **Invoice Type**. **Auto Repeat** reuses an explicit choice from the reference invoice. If it has none, [review each draft](UAE_COMPLIANCE_CONFIGURATION.md#e-invoicing) before submitting.
 

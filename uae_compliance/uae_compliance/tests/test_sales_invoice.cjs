@@ -34,6 +34,7 @@ function setup() {
 	const dialogs = [];
 	const frm = {
 		doctype: "Sales Invoice",
+		set_df_property() {},
 		doc: { customer: "Muscat", company: "Seller", posting_date: "2026-12-01", docstatus: 0 },
 		dashboard: {
 			set_headline_alert(message, color) {
@@ -269,8 +270,11 @@ function details() {
 	return context;
 }
 
-test("switching to a commercial type preserves conflicting flags and allows their removal", () => {
-	const { events, frm } = details();
+test("switching to a commercial type preserves conflicting flags and allows their removal", async () => {
+	const { events, frm, preview } = commercial([]);
+	frm.doc.uae_invoice_type = "Tax Invoice";
+	events.refresh(frm);
+	await preview([]);
 	frm.doc.uae_is_summary_invoice = 1;
 	frm.doc.uae_invoice_period_start = "2026-11-01";
 	frm.doc.uae_invoice_type = "Commercial Invoice";
@@ -290,6 +294,84 @@ test("switching to a commercial type preserves conflicting flags and allows thei
 	control.set_value([]);
 	assert.equal(control.description, "");
 	assert.equal(frm.doc.uae_invoice_period_start, null);
+});
+
+function assertEinvoiceVisibility(frm, visible) {
+	for (const field of ["uae_invoice_type", "uae_einvoice_exclusion", "uae_einvoice_section"]) {
+		assert.equal(frm.fields_dict[field].df.hidden, !visible, field);
+	}
+}
+
+test("a blank draft follows company settings before choosing a customer", async () => {
+	const { events, frm, fire, requests } = details();
+	frm.doc.customer = "";
+	events.refresh(frm);
+	for (const enabled of [false, true]) {
+		const task = fire();
+		await new Promise(setImmediate);
+		requests.at(-1).reply({ einvoicing_enabled: enabled });
+		await task;
+		assertEinvoiceVisibility(frm, enabled);
+		if (!enabled) {
+			frm.doc.company = "Enabled";
+			events.company(frm);
+		}
+	}
+});
+
+test("issued sales show the fields for a saved decision or an enabled company", () => {
+	const { events, frm, requests } = details();
+	frm.doc.docstatus = 1;
+	frm.doc.uae_invoice_type = "Tax Invoice";
+	for (const show of [false, true]) {
+		frm.doc.__onload = { uae_show_einvoice_fields: show };
+		events.refresh(frm);
+		assertEinvoiceVisibility(frm, show);
+		assert.equal(frm.doc.uae_invoice_type, "Tax Invoice");
+	}
+	assert.equal(requests.length, 0);
+});
+
+test("commercial choices follow the current company through a switch and reload", async () => {
+	const { events, frm, fire, requests } = details();
+	async function reply(result) {
+		const task = fire();
+		await new Promise(setImmediate);
+		requests.at(-1).reply(result);
+		await task;
+	}
+
+	frm.doc.uae_invoice_type = "Commercial Invoice";
+	events.refresh(frm);
+	await reply({ einvoicing_enabled: true, applicable: true, categories: [] });
+	assert.equal(frm.uae_transactions.options.length, 4);
+
+	frm.doc.customer = "";
+	frm.doc.uae_einvoice_exclusion = "Sovereign Activity";
+	frm.doc.company = "Unconfigured";
+	events.company(frm);
+	await reply({ einvoicing_enabled: false });
+	assertEinvoiceVisibility(frm, false);
+	assert.equal(frm.uae_transactions.options.length, 7);
+	frm.uae_transactions.set_value(["uae_is_summary_invoice"]);
+	assert.equal(frm.uae_transactions.description, "");
+
+	frm.doc = { ...frm.doc, customer: "Muscat" };
+	events.refresh(frm);
+	await reply({ einvoicing_enabled: false, applicable: false, categories: [] });
+	assertEinvoiceVisibility(frm, false);
+	assert.equal(frm.uae_transactions.options.length, 7);
+	assert.equal(frm.doc.uae_invoice_type, "Commercial Invoice");
+	assert.equal(frm.doc.uae_is_summary_invoice, 1);
+	assert.equal(frm.uae_transactions.description, "");
+
+	frm.doc.company = "Seller";
+	events.company(frm);
+	await reply({ einvoicing_enabled: true, applicable: false, categories: [] });
+	assertEinvoiceVisibility(frm, true);
+	assert.equal(frm.doc.uae_einvoice_exclusion, "Sovereign Activity");
+	assert.equal(frm.uae_transactions.options.length, 5);
+	assert.match(frm.uae_transactions.description, /incompatible/);
 });
 
 test("invoice type is chosen explicitly and incompatible return selection remains visible", () => {
@@ -454,6 +536,7 @@ function commercial(rows, credit = false) {
 		await new Promise(setImmediate);
 		requests.at(-1).reply({
 			applicable: Boolean(templates),
+			einvoicing_enabled: Boolean(templates),
 			categories: [],
 			out_of_scope_templates: templates,
 		});
@@ -462,6 +545,23 @@ function commercial(rows, credit = false) {
 	events.onload_post_render(frm);
 	return { ...context, buttons, changes, link, edit, preview };
 }
+
+test("checking the company before choosing a customer preserves pending item defaults", async () => {
+	const { events, frm, edit, fire, requests, preview, changes } = commercial([""]);
+	frm.doc.customer = "";
+	edit("item_code");
+	const check = fire();
+	await new Promise(setImmediate);
+	requests[0].reply({ einvoicing_enabled: true });
+	await check;
+	assert.equal(frm.uae_transactions.options.length, 4);
+	assert.deepEqual(changes, []);
+
+	frm.doc.customer = "Muscat";
+	events.customer(frm);
+	await preview(["Outside"]);
+	assert.deepEqual(changes, [["row0", "Outside"]]);
+});
 
 test("new commercial items default only after native item rules have settled", async () => {
 	for (const credit of [false, true]) {
