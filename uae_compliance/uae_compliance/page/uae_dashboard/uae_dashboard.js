@@ -165,11 +165,28 @@ frappe.pages["uae-dashboard"].on_page_load = function (wrapper) {
 			${diff ? icon(diff > 0 ? "up" : "dn", 14) : ""}${value}</span>
 			<small>${__("vs {0}", [range(data.previous)])}</small></button>`;
 	}
+	const statusColors = {
+		Cleared: "#237b66",
+		Rejected: "#d95b57",
+		Failed: "#ffac62",
+		Invalid: "#947ae1",
+		Pending: "#e5ac31",
+		"Pending Submission": "#bd791e",
+		Generated: "#8599bc",
+		Submitted: "#427ab9",
+		Delivered: "#146e82",
+		"Needs Review": "#df8a37",
+		Paid: "#237b66",
+		Unpaid: "#df8a37",
+		"Partly Paid": "#e5ac31",
+		Overdue: "#d95b57",
+	};
 	const render = {
 		esc,
 		icon,
 		hint,
 		dot,
+		statusColor: (status) => statusColors[status] || "#8a9d9b",
 		number,
 		percent,
 		money,

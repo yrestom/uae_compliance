@@ -200,7 +200,7 @@ frappe.pages["uae-dashboard"].rowsHeader = function (render, d, query, isWork) {
 };
 
 frappe.pages["uae-dashboard"].rows = function (render, query, result, isWork) {
-	const { esc, money, amounts, icon, number, dot, drill } = render;
+	const { esc, money, amounts, icon, number, dot, statusColor, drill } = render;
 	const { page, page_size, total, rows, reasons } = result;
 	const start = (page - 1) * page_size;
 	const labels = [__("Invoice reference"), __("Company"), __("Amount"), __("Status")];
@@ -238,9 +238,6 @@ frappe.pages["uae-dashboard"].rows = function (render, query, result, isWork) {
 			row.hours == null
 				? __("Unknown age")
 				: __("{0}h", [format_number(row.hours, null, 1)]);
-		const color = ["Rejected", "Invalid", "Failed"].includes(row.status)
-			? "#e3815c"
-			: "#2dac8d";
 		return `<button class="uae-invoice" aria-expanded="false">
 			<span><span class="uae-reference">${esc(row.reference || row.name)}</span>
 				${row.is_return ? `<small>${__("Credit note")}</small>` : ""}</span>
@@ -248,7 +245,7 @@ frappe.pages["uae-dashboard"].rows = function (render, query, result, isWork) {
 				row.company.slice(0, 2).toUpperCase()
 			)}</i>${esc(row.company)}</span>
 			<b>${money(row.amount, row.currency)}</b>
-			<span><span class="uae-stamp">${dot(color)}${esc(__(row.status))}</span>
+			<span><span class="uae-stamp">${dot(statusColor(row.status))}${esc(__(row.status))}</span>
 				${row.environment ? `<small>${esc(row.environment)}</small>` : ""}</span>${icon(
 			"next",
 			14

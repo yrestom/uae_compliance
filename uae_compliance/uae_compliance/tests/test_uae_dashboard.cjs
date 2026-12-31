@@ -296,3 +296,38 @@ test("mixed amounts and timeout detail use the whole queue and escape document t
   assert.match(rows, /&lt;test&gt;/);
   assert.doesNotMatch(rows, /<invoice>|<test>/);
 });
+
+test("status colors stay consistent across cards, company filters and rows", async () => {
+  const rows = ["Submitted", "Rejected", "Invalid", "Failed"].map((status) => ({
+    name: "LOG-" + status,
+    company: "B",
+    status,
+  }));
+  const { show, select, markup } = dashboard(
+    ({ company }) => ({
+      ...summary(),
+      company,
+      statuses: company
+        ? { outbound: { Submitted: 1 }, inbound: {} }
+        : summary().statuses,
+      year_statuses: { Submitted: 1, Rejected: 1 },
+    }),
+    { rows, total: rows.length }
+  );
+  await show();
+  await tick();
+  const submitted = /background:#427ab9"><\/i> Submitted/g;
+  assert.equal(markup.root.match(submitted).length, 3);
+  assert.match(
+    markup.root,
+    /conic-gradient\(#427ab9 0% 50%,#d95b57 50% 100%\)/
+  );
+  assert.match(markup.root, /background:#d95b57"><\/i> Outbound · Rejected/);
+  assert.match(markup[".uae-rows"], /background:#427ab9"><\/i>Submitted/);
+  assert.match(markup[".uae-rows"], /background:#d95b57"><\/i>Rejected/);
+  assert.match(markup[".uae-rows"], /background:#947ae1"><\/i>Invalid/);
+  assert.match(markup[".uae-rows"], /background:#ffac62"><\/i>Failed/);
+  select("company", "B");
+  await tick();
+  assert.equal(markup.root.match(submitted).length, 3);
+});
