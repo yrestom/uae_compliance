@@ -51,6 +51,26 @@ class TestDashboardDates(TestCase):
 		self.assertIsNone(dates.vat_period(NOW.date(), None))
 
 
+class TestDashboardPaging(TestCase):
+	def test_review_reasons_only_include_current_page_with_full_counts(self):
+		from uae_compliance.uae_compliance.page.uae_dashboard.uae_dashboard_rows import REVIEW, page_of
+
+		rows = [
+			frappe._dict(
+				doctype=REVIEW, detail=reason, direction="Inbound", currency="AED", is_return=0, amount=105
+			)
+			for reason in ("Select a Supplier.", "Check bill B-2.", "Select a Supplier.")
+		]
+		first = page_of(rows, 1, 1, None)
+		self.assertEqual(first["reasons"], [{"reason": "Select a Supplier.", "count": 2}])
+		self.assertEqual((first["total"], first["amounts"][0]["amount"]), (3, 315))
+		second = page_of(rows, 2, 1, None)
+		self.assertEqual(second["reasons"], [{"reason": "Check bill B-2.", "count": 1}])
+		group = page_of(rows, 1, 1, "Select a Supplier.")
+		self.assertEqual(group["reasons"], first["reasons"])
+		self.assertEqual((group["total"], group["amounts"][0]["amount"]), (2, 210))
+
+
 class TestDashboard(PipelineTestCase):
 	def setUp(self):
 		frappe.db.savepoint("dashboard")
@@ -205,11 +225,70 @@ class TestDashboard(PipelineTestCase):
 			self.assertEqual(data["outbound"], 0)
 			self.assertEqual(data["sales"][0]["net"], 0)
 
-	def test_shared_receipt_review_ignore_and_paging(self):
+	def prepare_inbound(self, log, payable, *, credit=False, missing=""):
 		from uae_compliance.uae_compliance.doctype.uae_inbound_invoice.uae_inbound_invoice import (
 			prepare_invoice,
 		)
 
+		return prepare_invoice(
+			log,
+			{
+				"kind": "CreditNote" if credit else "Invoice",
+				"type_code": "381" if credit else "380",
+				"uuid": f"u-{log.document_number}",
+				"number": log.document_number,
+				"currency": "AED",
+				"seller_name": "Test Supplier",
+				"seller_tin": "1555555555",
+				"seller_trn": "",
+				"payable": payable,
+				"tax_total": 5,
+			},
+			{"missing_totals": missing},
+		)
+
+	def test_unmatched_and_review_use_recovered_credit_and_only_explicit_amounts_due(self):
+		expected = {}
+		for number, payable, missing, credit, amount in (
+			("CN-1", 0, "", True, 0),
+			("INV-2", 105, "VAT", False, 105),
+			("INV-3", 210, "VAT, Amount Due", False, None),
+		):
+			log = frappe.get_doc(
+				doctype=LOG,
+				company=self.company,
+				direction="Inbound",
+				status="Delivered",
+				environment="Sandbox",
+				document_type="Invoice",
+				document_number=number,
+				document_date=self.date,
+				currency="AED",
+				total_amount=900 if credit else payable,
+			).insert()
+			self.prepare_inbound(log, payable, credit=credit, missing=missing)
+			expected[log.name] = (int(credit), amount)
+			if credit:
+				historical = log
+
+		with self.set_user(self.user.name):
+			for key in ("unmatched", "review"):
+				with self.subTest(key=key):
+					detail = dashboard.get_details(key, company=self.company)
+					self.assertEqual((detail["total"], detail["missing"]), (3, 1))
+					self.assertEqual(
+						{
+							(r.name if key == "unmatched" else r.einvoice_log): (r.is_return, r.amount)
+							for r in detail["rows"]
+						},
+						expected,
+					)
+					self.assertEqual(
+						[(r["is_return"], r["amount"]) for r in detail["amounts"]], [(0, 105), (1, 0)]
+					)
+		self.assertEqual((historical.reload().document_type, historical.total_amount), ("Invoice", 900))
+
+	def test_shared_receipt_review_ignore_and_paging(self):
 		other = make_uae_company("_Test Dashboard B", "DBB")
 		received = []
 		for company, environment in ((self.company, "Production"), (other, "Sandbox")):
@@ -231,22 +310,7 @@ class TestDashboard(PipelineTestCase):
 			log.db_set("creation", "2026-12-31 23:59:59.999999")
 			received.append(log)
 		received[1].db_set("recon_action", "Ignore")
-		review = prepare_invoice(
-			received[0],
-			{
-				"kind": "Invoice",
-				"type_code": "380",
-				"uuid": "u-9",
-				"number": "INV-9",
-				"currency": "AED",
-				"seller_name": "Test Supplier",
-				"seller_tin": "1555555555",
-				"seller_trn": "",
-				"payable": 105,
-				"tax_total": 5,
-			},
-			{},
-		)
+		review = self.prepare_inbound(received[0], 105)
 		with self.set_user(self.user.name):
 			result = dashboard.get_summary()
 			self.assertEqual((result.inbound, result.months[-1]["inbound"]), (2, 2))

@@ -197,6 +197,32 @@ def timeouts(rows):
 	return [row for row in rows if row.timeout]
 
 
+def inbound_details(invoice):
+	# Microvista substitutes the gross total only when Amount Due was omitted.
+	missing = (invoice.missing_totals or "").split(", ")
+	return {
+		"amount": None if "Amount Due" in missing else invoice.amount_due,
+		"document_type": invoice.document_type,
+		"is_return": int(invoice.document_type == "Credit Note"),
+	}
+
+
+def unmatched(companies):
+	rows = logs(companies, "unmatched")
+	if not rows:
+		return rows
+
+	# Recovery can correct the type and payable without changing the historical log.
+	by_log = {row.name: row for row in rows}
+	for invoice in frappe.get_list(
+		REVIEW,
+		filters={"einvoice_log": ["in", list(by_log)]},
+		fields=["einvoice_log", "document_type", "amount_due", "missing_totals"],
+	):
+		by_log[invoice.einvoice_log].update(inbound_details(invoice))
+	return rows
+
+
 def reviews(companies):
 	rows = frappe.get_list(
 		REVIEW,
@@ -224,8 +250,7 @@ def reviews(companies):
 			reference=row.invoice_number or row.name,
 			direction="Inbound",
 			detail=row.review_reason,
-			is_return=int(row.document_type == "Credit Note"),
-			amount=None if row.missing_totals else row.amount_due,
+			**inbound_details(row),
 		)
 	return rows
 
@@ -285,11 +310,13 @@ def page_of(rows, page, page_size, reason):
 	if reason:
 		rows = [row for row in rows if row.reason == reason]
 	start = (page - 1) * page_size
+	page_rows = rows[start : start + page_size]
+	page_reasons = dict.fromkeys(row.reason for row in page_rows)
 	return {
 		"page": page,
 		"page_size": page_size,
 		"total": len(rows),
-		"rows": rows[start : start + page_size],
-		"reasons": [{"reason": label, "count": count} for label, count in reasons.most_common()],
+		"rows": page_rows,
+		"reasons": [{"reason": label, "count": reasons[label]} for label in page_reasons],
 		**amounts(rows),
 	}
