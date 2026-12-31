@@ -52,6 +52,24 @@ _CHILD_FIELDS = {
 }
 
 
+def get_invoice_headers(doctype: str, company: str, from_date, to_date, *, limit=0) -> list:
+	"""Use the same submitted invoices for account requirements and VAT calculations."""
+	# get_all bypasses per-document permissions to be able to sum every invoice in the period, so
+	# the one thing gated on the caller's own access, the Company, is checked explicitly.
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+
+	return frappe.get_all(
+		doctype,
+		filters={
+			"company": company,
+			"posting_date": ["between", [from_date, to_date]],
+			"docstatus": 1,
+		},
+		fields=["name", "is_return", *_PARENT_FIELDS[doctype]],
+		limit_page_length=limit,
+	)
+
+
 def get_invoice_rows(doctype: str, company: str, from_date, to_date) -> list:
 	"""One dict per submitted Sales/Purchase Invoice Item row in [from_date, to_date] for `company`,
 	with its parent's classification flags, its resolved VAT category and its share of the VAT
@@ -61,19 +79,7 @@ def get_invoice_rows(doctype: str, company: str, from_date, to_date) -> list:
 	credit notes to be included in the amount and VAT columns).
 
 	Out of Scope rows are left out: they are not reported on the return."""
-	# get_all bypasses per-document permissions to be able to sum every invoice in the period, so
-	# the one thing gated on the caller's own access, the Company, is checked explicitly.
-	frappe.has_permission("Company", "read", doc=company, throw=True)
-
-	invoices = frappe.get_all(
-		doctype,
-		filters={
-			"company": company,
-			"posting_date": ["between", [from_date, to_date]],
-			"docstatus": 1,
-		},
-		fields=["name", "is_return", *_PARENT_FIELDS[doctype]],
-	)
+	invoices = get_invoice_headers(doctype, company, from_date, to_date)
 	if not invoices:
 		return []
 
