@@ -660,6 +660,7 @@ class PintAEBuilder:
 			doc.customer,
 			[
 				"customer_name",
+				"uae_compliance_legal_registered_name",
 				"customer_type",
 				"uae_compliance_peppol_registered",
 				"uae_compliance_uae_vat_registered",
@@ -681,10 +682,11 @@ class PintAEBuilder:
 			is_deemed=self._is_deemed_supply,
 			posting_date=doc.posting_date,
 		)
+		legal_name = (customer.uae_compliance_legal_registered_name or "").strip()
 		buyer = {
 			"endpoint": endpoint,
 			"name": customer.customer_name,
-			"legal_name": doc.customer_name or customer.customer_name,
+			"legal_name": legal_name or doc.customer_name or customer.customer_name,
 			"trn": buyer_trn(customer),
 			"legal_id": customer.uae_legal_registration_id,
 			"legal_type": customer.uae_legal_registration_type,

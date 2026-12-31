@@ -29,3 +29,4 @@ uae_compliance.patches.sales_invoice_details
 uae_compliance.patches.add_sales_item_tax_templates
 uae_compliance.patches.update_einvoice_action_card
 uae_compliance.patches.add_dashboard_shortcut
+uae_compliance.patches.add_customer_legal_registered_name
