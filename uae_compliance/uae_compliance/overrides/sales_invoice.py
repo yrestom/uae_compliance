@@ -105,8 +105,10 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 	Older Desk clients expect only errors that block Save. Keep new Submit checks separate.
 	"""
 	doc = frappe.parse_json(invoice)
-	if not doc.customer or not doc.posting_date or not is_uae_company(doc.company):
+	if not is_uae_company(doc.company):
 		return {} if cint(details) else ""
+	if not doc.customer or not doc.posting_date:
+		return {"einvoicing_enabled": is_einvoicing_company(doc.company)} if cint(details) else ""
 
 	doc.doctype = "Sales Invoice"
 	rows = [frappe._dict(row) for row in doc.get("items") or []]
@@ -126,6 +128,7 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 		"warnings": warnings,
 		"tax_warning": tax_warning,
 		"applicable": bool(setting),
+		"einvoicing_enabled": bool(setting) or is_einvoicing_company(doc.company),
 		"allow_other_frequency": bool(setting and setting.provider == "Microvista"),
 		"export": doc.uae_is_export,
 		"categories": [row.uae_vat_category for row in rows],

@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
-from uae_compliance.tests import enable_einvoicing
+from uae_compliance.tests import disable_einvoicing, enable_einvoicing
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import to_payload
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
@@ -257,6 +257,22 @@ class TestSalesInvoiceType(PipelineTestCase):
 			doc.submit()
 		self.assert_not_posted(doc)
 
+	def test_preview_distinguishes_company_setting_from_invoice_scope(self):
+		doc = self.invoice()
+		doc.posting_date = "2026-12-31"
+		doc.uae_invoice_type = "Commercial Invoice"
+		enable_einvoicing(self.company, mandatory_from="2027-01-01")
+		details = preview(doc.as_json(), details=1)
+		self.assertTrue(details["einvoicing_enabled"])
+		self.assertFalse(details["applicable"])
+
+		enable_einvoicing(self.company, enabled=0)
+		self.assertFalse(preview(doc.as_json(), details=1)["einvoicing_enabled"])
+		disable_einvoicing(self.company)
+		self.assertFalse(preview(doc.as_json(), details=1)["einvoicing_enabled"])
+		doc.customer = ""
+		self.assertFalse(preview(doc.as_json(), details=1)["einvoicing_enabled"])
+
 	def test_vat_check_applies_even_to_excluded_sales(self):
 		doc = self.invoice(
 			[{"item_code": "_Test EInv Service", "rate": 500}],
@@ -266,6 +282,7 @@ class TestSalesInvoiceType(PipelineTestCase):
 		doc.set("taxes", [])
 		details = preview(doc.as_json(), details=1)
 		self.assertFalse(details["applicable"])
+		self.assertTrue(details["einvoicing_enabled"])
 		self.assertFalse(details["errors"])
 		self.assertEqual(details["warnings"], details["tax_warning"])
 		self.assertIn('data-field="taxes"', details["tax_warning"])
