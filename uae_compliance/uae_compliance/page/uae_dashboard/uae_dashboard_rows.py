@@ -15,8 +15,11 @@ from uae_compliance.uae_compliance.einvoice.asp_client import (
 	AWAITING_FTA,
 	REPORT_RECEIVED,
 )
-from uae_compliance.uae_compliance.utils.tax_account import get_output_vat_account
-from uae_compliance.uae_compliance.utils.vat_return.group import get_return_companies, get_return_owner
+from uae_compliance.uae_compliance.utils.vat_return.group import (
+	get_return_companies,
+	get_return_owner,
+	missing_output_accounts,
+)
 
 from .uae_dashboard_dates import DAY
 
@@ -48,6 +51,8 @@ def filing_companies(companies):
 
 
 def output_vat(owners, currencies, span):
+	if missing_output_accounts(currencies, span):
+		return None
 	amounts = defaultdict(list)
 	for owner in owners:
 		rows = report_rows(REGISTER, {"company": owner, "from_date": str(span[0]), "to_date": str(span[1])})
@@ -64,8 +69,6 @@ def vat_scope_error(owners, groups, currencies):
 			return _("Output VAT is reported for the whole tax group. Open the representative's register.")
 		if any(currencies[member] != currencies[owner] for member in members):
 			return _("The tax group has different base currencies.")
-	if any(not get_output_vat_account(company) for company in groups):
-		return _("Output VAT accounts are missing for one or more companies.")
 
 
 def sales(currencies, span, key="sales"):

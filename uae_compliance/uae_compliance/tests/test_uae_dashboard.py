@@ -16,6 +16,8 @@ from uae_compliance.tests import (
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
 from uae_compliance.uae_compliance.page.uae_dashboard import uae_dashboard as dashboard
 from uae_compliance.uae_compliance.page.uae_dashboard import uae_dashboard_dates as dates
+from uae_compliance.uae_compliance.report.uae_vat_sales_register import uae_vat_sales_register
+from uae_compliance.uae_compliance.utils.vat_return.group import get_group_rows
 
 NOW = datetime(2026, 12, 31, 12)
 LOG = "UAE E-Invoice Log"
@@ -332,6 +334,64 @@ class TestDashboard(PipelineTestCase):
 				)
 				companies.append(detail["rows"][0].company)
 			self.assertCountEqual(companies, [self.company, other])
+
+	def test_missing_output_account_is_checked_for_each_sales_period(self):
+		self.submit(rows=[{"item_code": "_Test EInv Service", "rate": 100}])
+		other = make_uae_company("_Test Dashboard B", "DBB")
+		configure_vat_settings(other, append=True)
+		addresses = setup_einvoice_masters(other)
+		november, _ = self.submit(company=other, posting_date="2026-11-30", **addresses)
+		self.assertFalse(november.uae_einvoice_applicable)
+		self.invoice(company=other, **addresses)
+		cancelled, _ = self.submit(company=other, **addresses)
+		cancelled.reload().cancel()
+		configure_vat_settings(self.company)  # Remove the other company's mapping.
+
+		with self.set_user(self.user.name):
+			data = dashboard.get_summary(compare="previous")
+			self.assertEqual(data.vat, [{"currency": "AED", "amount": 5}])
+			self.assertNotIn("vat", data.errors)
+			self.assertIsNone(data.previous.vat)
+			empty = dashboard.get_summary(company=other)
+			self.assertEqual(empty.vat, [{"currency": "AED", "amount": 0}])
+			active = dashboard.get_summary(period="last_month")
+			self.assertIsNone(active.vat)
+			self.assertIn("Output VAT accounts", active.errors["vat"])
+			self.assertEqual(active.previous.vat, [{"currency": "AED", "amount": 0}])
+
+	def test_group_register_requires_an_account_for_a_credit_note_but_not_an_idle_member(self):
+		other = make_uae_company("_Test Dashboard B", "DBB")
+		configure_vat_settings(other, append=True)
+		sale, _ = self.submit(company=other, posting_date="2026-11-30", **setup_einvoice_masters(other))
+		credit = make_return_doc("Sales Invoice", sale.name)
+		credit.uae_emirate = "Dubai"
+		credit.uae_credit_note_reason = "Returned"
+		credit.uae_credit_note_reason_code = "DL8.61.1.D"
+		credit.set_posting_time = 1
+		credit.posting_date = "2026-12-01"
+		credit.insert().submit()
+		self.submit(rows=[{"item_code": "_Test EInv Service", "rate": 100}])
+		configure_vat_settings(self.company)
+		frappe.get_doc(
+			doctype="UAE Tax Group",
+			group_name="_Test Dashboard Group",
+			representative_member=self.company,
+			members=[{"company": self.company}, {"company": other}],
+		).insert()
+
+		with self.set_user(self.user.name):
+			group = dashboard.get_summary(period="custom", from_date="2026-12-02", to_date="2026-12-02")
+			self.assertEqual(group.vat_companies, [self.company])
+			self.assertEqual(group.vat, [{"currency": "AED", "amount": 5}])
+			self.assertIsNone(group.previous.vat)
+			self.assertIsNone(dashboard.get_summary().vat)
+			filters = {"company": self.company, "from_date": "2026-12-01", "to_date": "2026-12-02"}
+			with self.assertRaisesRegex(frappe.ValidationError, "Configure the Output VAT Account"):
+				uae_vat_sales_register.execute(filters)
+			# The VAT return and purchase register still require every member's account.
+			for doctype in ("Sales Invoice", "Purchase Invoice"):
+				with self.assertRaisesRegex(frappe.ValidationError, "Configure the Output VAT Account"):
+					get_group_rows(doctype, self.company, self.date, self.date)
 
 	def test_tax_group_uses_one_register_and_representative_period(self):
 		other = make_uae_company("_Test Dashboard B", "DBB")
