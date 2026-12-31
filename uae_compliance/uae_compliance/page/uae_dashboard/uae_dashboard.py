@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_system_timezone, getdate, now_datetime
 
+from uae_compliance.uae_compliance.utils.tax_account import is_einvoicing_company
 from uae_compliance.uae_compliance.utils.vat_return.period import get_filing_frequency
 
 from . import uae_dashboard_dates as dates
@@ -42,6 +43,8 @@ def selection(company, period, from_date, to_date, group_by, compare):
 	companies = frappe.get_list(
 		"Company", fields=["name", "default_currency", "uae_tax_group"], order_by="name asc"
 	)
+	companies = [row for row in companies if is_einvoicing_company(row.name)]
+	available = [row.name for row in companies]
 	selected = [row for row in companies if not company or row.name == company]
 	if company and not selected:
 		frappe.throw(_("Choose a company from the list."))
@@ -51,7 +54,9 @@ def selection(company, period, from_date, to_date, group_by, compare):
 	owners = []
 	vat = warning = None
 	with section(errors, "vat", _("VAT filing settings are unavailable.")):
-		owners = source.filing_companies(groups)
+		owners, scope_error = source.filing_companies(groups, currencies, available)
+		if scope_error:
+			errors["vat"] = scope_error
 		periods = {dates.vat_period(now.date(), get_filing_frequency(owner)) for owner in owners}
 		if len(periods) == 1:
 			vat = periods.pop()
@@ -64,8 +69,7 @@ def selection(company, period, from_date, to_date, group_by, compare):
 	current, previous = dates.period_ranges(now.date(), period, from_date, to_date, vat)
 	return frappe._dict(
 		now=now,
-		companies=[row.name for row in companies],
-		groups=groups,
+		companies=available,
 		currencies=currencies,
 		period=period,
 		current=current,
@@ -145,6 +149,8 @@ def get_summary(
 		],
 		previous=period_summary(sel.previous),
 	)
+	if not sel.companies:
+		return result
 	with section(sel.errors, "sales", _("Sales invoices are unavailable.")):
 		sales_summary(sel, result)
 	with section(sel.errors, "logs", _("E-invoice logs are unavailable.")):
@@ -163,9 +169,7 @@ def get_summary(
 		for row in result.by_company:
 			row.review = counts[row.company]
 	with section(sel.errors, "vat", _("The VAT Sales Register is unavailable.")):
-		if message := source.vat_scope_error(sel.vat_companies, sel.groups, sel.currencies):
-			sel.errors["vat"] = message
-		elif "vat" not in sel.errors:
+		if "vat" not in sel.errors:
 			result.vat = source.output_vat(sel.vat_companies, sel.currencies, sel.current)
 			if result.vat is None:
 				sel.errors["vat"] = _("Output VAT accounts are missing for one or more companies.")
@@ -364,6 +368,8 @@ def get_details(
 	):
 		frappe.throw(_("Choose valid dashboard details and a valid page."))
 	sel = selection(company, period, from_date, to_date, group_by, compare)
+	if not sel.companies:
+		return source.page_of([], page, page_size, reason)
 	rows = detail_rows(sel, key, detail_span(sel, key, previous, bucket))
 	if status:
 		rows = [row for row in rows if row.status == status]

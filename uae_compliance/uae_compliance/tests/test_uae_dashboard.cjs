@@ -216,6 +216,17 @@ test("log clearance, monthly events and signed eligible sales stay separate", as
   assert.match(markup[".uae-work"], /All dates/);
 });
 
+test("no enabled companies clears the page and skips follow-up requests", async () => {
+  const { show, markup, calls } = dashboard(() => ({
+    ...summary(),
+    companies: [],
+  }));
+  await show();
+  assert.match(markup.root, /No companies with e-invoicing enabled/);
+  assert.doesNotMatch(markup.root, /294\.00|Needs action/);
+  assert.equal(calls.length, 1);
+});
+
 test("a slow response cannot restore another company's numbers or queues", async () => {
   let resolveA;
   const pending = new Promise((resolve) => {
