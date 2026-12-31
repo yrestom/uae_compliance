@@ -57,6 +57,7 @@ Frappe DocType names are global per site/bench, so none of ours may reuse an exi
 Primary-source check done: see [UAE_VERIFICATION.md](UAE_VERIFICATION.md). **Where it conflicts with the rules summarised above, the verification doc wins** (notably: capital assets 5 years for non-buildings; no 14-day credit-note rule; tax category `G` does not exist in PINT AE; no QR on e-invoices; simplified invoices not allowed for e-invoicing registrants; sweetened-drinks excise now volumetric; CD 149/2026 effective 1 Oct 2026).
 
 ## Decisions log
+- **Compliance Dashboard** (user approval, 31 December 2026, Velto Enhanced design and `2026-12-31-compliance-dashboard.md`, sections 1–5). Use a read-only Desk Page for the standard UAE Compliance workspace roles on v15 and v16. Keep Home and local layouts. The automatic v16 sidebar replaces the proposed fixed position below Home. [Dashboard rules](UAE_COMPLIANCE_USER_GUIDE.md#compliance-dashboard) supersede sample figures and full-period comparisons for incomplete periods. Count logs per company, use saved sales eligibility, separate currencies and provider environments, and count each VAT filing scope once. Follow up across all dates using saved evidence. Omit unsupported PINT-AE pass rates, VAT collected and provider credits.
 - v1 includes everything (Phases 0-6 in full, incl. advanced schemes and PINT AE); no release split.
 - Site-wide hiding of ERPNext UAE fields via Property Setters is accepted.
 - E-invoicing is provider-agnostic with multiple ASP adapters (see below).
