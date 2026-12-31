@@ -314,7 +314,9 @@ def detail_rows(sel, key, span):
 		return source.timeouts(rows) if key == "timeout" else rows
 	if key == "review":
 		return source.reviews(companies)
-	if key in ("progress", "unmatched"):
+	if key == "unmatched":
+		return source.unmatched(companies)
+	if key == "progress":
 		return source.logs(companies, key)
 	if key == "waiting" or key in AGE_KEYS:
 		rows = source.waiting(source.logs(companies, "progress"), sel.now)
@@ -366,7 +368,7 @@ def get_details(
 		rows = [row for row in rows if row.status == status]
 	if party:
 		rows = [row for row in rows if row.party == party]
-	if key not in (*SALES, "credit_month", "review", "waiting", *AGE_KEYS):
+	if key not in (*SALES, "credit_month", "review", "unmatched", "waiting", *AGE_KEYS):
 		with section(sel.errors, "amounts", _("Some invoice amounts are unavailable.")):
 			facts = source.invoice_facts(rows)
 			source.identify_credits(rows, facts)
