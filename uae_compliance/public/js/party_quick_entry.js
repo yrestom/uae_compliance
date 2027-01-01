@@ -99,6 +99,7 @@ class UAECustomerQuickEntryForm extends UAEPartyQuickEntryForm {
 			buyer_field("uae_legal_registration_id"),
 			buyer_field("uae_licence_authority"),
 			buyer_field("uae_passport_country"),
+			buyer_field("uae_compliance_legal_registered_name"),
 		];
 		return [
 			{ fieldtype: "Section Break", label: __("UAE Compliance") },
