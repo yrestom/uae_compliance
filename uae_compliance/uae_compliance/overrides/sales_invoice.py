@@ -13,6 +13,7 @@ from uae_compliance.uae_compliance.overrides.sales_schemes import (
 	validate_tourist_refund,
 	warn_if_excise_missing,
 )
+from uae_compliance.uae_compliance.overrides.sales_vat import has_zero_output, is_group_sale
 from uae_compliance.uae_compliance.overrides.transaction import (
 	clear_uae_fields,
 	set_item_vat_categories,
@@ -91,7 +92,7 @@ def validate(doc, method=None):
 	if doc.docstatus == 1:
 		# validate runs after ERPNext calculates taxes and before GL or e-invoice creation.
 		# VAT still applies to sales excluded from electronic submission.
-		warnings, _vat = submission_issues(doc, setting)
+		warnings, _vat = submission_issues(doc, setting, intra_group=is_group_sale(doc))
 		issues += warnings
 	if issues:
 		title = _("Complete the E-Invoice Details") if setting else _("VAT Validation Failed")
@@ -117,12 +118,18 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 	"""
 	doc = frappe.parse_json(invoice)
 	if not is_uae_company(doc.company):
-		return {} if cint(details) else ""
+		return {"intra_group": False} if cint(details) else ""
 	if not doc.customer or not doc.posting_date:
-		return {"einvoicing_enabled": is_einvoicing_company(doc.company)} if cint(details) else ""
+		return (
+			{"intra_group": False, "einvoicing_enabled": is_einvoicing_company(doc.company)}
+			if cint(details)
+			else ""
+		)
 
 	doc.doctype = "Sales Invoice"
 	rows = [frappe._dict(row) for row in doc.get("items") or []]
+	for index, row in enumerate(rows, 1):
+		row.idx = index
 	doc["items"] = [row for row in rows if row.item_code or row.item_name]
 	set_einvoice_exclusion(doc, preview=True)
 	setting = get_setting_if_required(doc)
@@ -133,8 +140,14 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 		return errors
 
 	doc["taxes"] = [frappe._dict(row) for row in doc.get("taxes") or []]
-	warnings, tax_warning = submission_issues(doc, setting)
+	intra_group = is_group_sale(doc)
+	commercial = setting and doc.uae_invoice_type in ("Commercial Invoice", "Commercial Credit Note")
+	defaults = None
+	if intra_group or (commercial and not (doc.is_return and doc.return_against)):
+		defaults = _out_of_scope_templates(doc, rows)
+	warnings, tax_warning = submission_issues(doc, setting, intra_group=intra_group, defaults=defaults)
 	result = {
+		"intra_group": intra_group,
 		"errors": errors,
 		"warnings": warnings,
 		"tax_warning": tax_warning,
@@ -144,8 +157,8 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 		"export": doc.uae_is_export,
 		"categories": [row.uae_vat_category for row in rows],
 	}
-	if setting and doc.uae_invoice_type in ("Commercial Invoice", "Commercial Credit Note"):
-		result["out_of_scope_templates"] = _out_of_scope_templates(doc, rows)
+	if defaults is not None:
+		result["out_of_scope_templates"] = defaults
 	return result
 
 
@@ -191,13 +204,8 @@ def _out_of_scope_templates(doc, rows):
 			order_by="name asc",
 		):
 			# Avoid applying unrelated rates or overriding charges from a custom template.
-			taxes = frappe.get_cached_doc("Item Tax Template", name).taxes
-			if (
-				len(taxes) == 1
-				and taxes[0].tax_type == output
-				and not taxes[0].tax_rate
-				and taxes[0].not_applicable
-			):
+			template = frappe.get_cached_doc("Item Tax Template", name)
+			if len(template.taxes) == 1 and has_zero_output(template, output):
 				candidates.append(name)
 
 	defaults = [None] * len(rows)
@@ -220,7 +228,7 @@ def _out_of_scope_templates(doc, rows):
 			{
 				"company": doc.company,
 				"item_code": row.item_code,
-				"item_group": row.item_group,
+				"item_group": row.item_group or frappe.get_cached_value("Item", row.item_code, "item_group"),
 				"valid_from": doc.posting_date,
 				"tax_category": doc.tax_category,
 				"base_net_rate": row.base_net_rate,

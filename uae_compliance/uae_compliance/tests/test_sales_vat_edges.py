@@ -6,7 +6,7 @@ import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from frappe.tests.utils import change_settings
 
-from uae_compliance.tests import enable_einvoicing, make_customer
+from uae_compliance.tests import disable_einvoicing, enable_einvoicing, make_customer, make_einvoice_item
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
 from uae_compliance.uae_compliance.overrides.sales_invoice import preview
@@ -82,16 +82,74 @@ class TestSalesVATBoundaries(PipelineTestCase):
 		self.assertEqual(commercial.docstatus, 1)
 		self.assertEqual(commercial.grand_total, 500)
 
-	def test_group_sale_still_needs_consistent_vat_when_in_scope(self):
-		with patch("uae_compliance.uae_compliance.overrides.sales_vat.is_intra_group", return_value=True):
-			doc = self.invoice(taxes=[])
+	def test_group_sale_requires_a_template_even_when_excluded(self):
+		self.join_tax_group()
+		self.set_intra_group_exclusion(1, self.date)
+		doc = self.invoice(taxes=[], uae_invoice_type="")
+		doc.items[0].uae_vat_category = "Out of Scope"
+		doc.save().reload()
+		self.assertIn("Out of Scope", preview(doc.as_json(), details=1)["tax_warning"])
+		with self.assertRaisesRegex(EInvoiceError, "same VAT group"):
+			doc.submit()
+		self.assertIsNone(self.log_of(doc))
+		self.assertFalse(frappe.db.exists("GL Entry", {"voucher_type": doc.doctype, "voucher_no": doc.name}))
+
+	def test_credit_after_joining_reverses_the_original_standard_sale(self):
+		disable_einvoicing(self.company)
+		rows = [
+			{"item_code": "_Test EInv Service", "rate": 400},
+			{"item_code": make_einvoice_item("_Test Other Service").name, "rate": 600},
+		]
+		full, partial = self.invoice(rows, submit=True), self.invoice(rows, submit=True)
+		self.join_tax_group()
+		for original, count, vat in ((full, 2, -50), (partial, 1, -20)):
+			self.assertEqual(original.grand_total, 1050)
+			self.assertEqual(
+				frappe.db.get_value(
+					"GL Entry", {"voucher_no": original.name, "account": self.output}, "credit"
+				),
+				50,
+			)
+			credit = self.return_rows(original, count)
+			credit.set("taxes", [])
+			self.assertIn("Output VAT", preview(credit.as_json(), details=1)["tax_warning"])
 			with self.assertRaisesRegex(EInvoiceError, "Output VAT"):
-				doc.submit()
-			self.assertIsNone(self.log_of(doc))
-			doc.reload()
-			doc.uae_einvoice_exclusion = "Sovereign Activity"
-			doc.save().submit().reload()
-			self.assertFalse(doc.uae_einvoice_applicable)
+				credit.submit()
+			credit.reload().submit().reload()
+			self.assertEqual(credit.total_taxes_and_charges, vat)
+			self.assertEqual([row.uae_vat_category for row in credit.items], ["Standard Rated"] * count)
+			self.assertEqual(original.reload().total_taxes_and_charges, 50)
+
+	def test_credit_after_leaving_keeps_original_out_of_scope(self):
+		disable_einvoicing(self.company)
+		group = self.join_tax_group()
+		doc = self.invoice([{"item_code": "_Test EInv Service", "rate": rate} for rate in (400, 600)])
+		for row, template in zip(
+			doc.items, preview(doc.as_json(), details=1)["out_of_scope_templates"], strict=True
+		):
+			row.item_tax_template = template
+		doc.save().submit().reload()
+		group.delete()
+		credit = self.return_rows(doc, 2)
+		credit.submit().reload()
+		self.assertEqual(credit.grand_total, -1000)
+		self.assertEqual(credit.total_taxes_and_charges, 0)
+		self.assertEqual([row.uae_vat_category for row in credit.items], ["Out of Scope"] * 2)
+
+	def return_rows(self, original, count):
+		credit = make_return_doc("Sales Invoice", original.name)
+		credit.uae_credit_note_reason = "Returned"
+		credit.uae_credit_note_reason_code = "DL8.61.1.D"
+		credit.items = credit.items[:count]
+		credit.set_posting_time = 1
+		credit.posting_date = self.date
+		credit.posting_time = original.posting_time
+		credit.insert().reload()
+		details = preview(credit.as_json(), details=1)
+		self.assertFalse(details["intra_group"])
+		self.assertNotIn("out_of_scope_templates", details)
+		self.assertFalse(details["tax_warning"])
+		return credit
 
 	def test_margin_credit_can_resolve_a_unique_original_but_must_reverse_the_vat(self):
 		vat = {"charge_type": "Actual", "account_head": self.output, "description": "VAT", "tax_amount": 20}
