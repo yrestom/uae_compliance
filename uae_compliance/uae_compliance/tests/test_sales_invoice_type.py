@@ -7,7 +7,13 @@ import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from frappe.desk.form.load import run_onload
 
-from uae_compliance.tests import disable_einvoicing, enable_einvoicing
+from uae_compliance.tests import (
+	disable_einvoicing,
+	enable_einvoicing,
+	get_rate_template,
+	make_einvoice_item,
+	make_uae_company,
+)
 from uae_compliance.uae_compliance.einvoice.asp_clients.microvista import to_payload
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
@@ -97,6 +103,132 @@ class TestSalesInvoiceType(PipelineTestCase):
 		doc.uae_invoice_type = "Tax Invoice"
 		self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
 
+	def test_group_default_is_independent_of_electronic_scope(self):
+		self.join_tax_group()
+		doc = self.invoice([{"item_code": "_Test EInv Service"}], uae_invoice_type="")
+		for enabled, excluded, applicable in ((1, 1, False), (1, 0, True), (0, 0, False)):
+			with self.subTest(enabled=enabled, excluded=excluded):
+				self.set_intra_group_exclusion(excluded, self.date)
+				enable_einvoicing(self.company, enabled=enabled)
+				details = preview(doc.as_json(), details=1)
+				self.assertIs(details["intra_group"], True)
+				self.assertIs(details["applicable"], applicable)
+				if applicable:
+					self.assertIn("Commercial Invoice", details["warnings"])
+				self.assertTrue(details["out_of_scope_templates"][0])
+				self.assertIn("Out of Scope", details["tax_warning"])
+				self.assertFalse(preview(doc.as_json()))
+
+	def test_only_a_different_member_qualifies(self):
+		doc = self.invoice()
+		buyer = doc.customer
+		self.join_tax_group()
+		for flag in (
+			"is_return",
+			"uae_is_margin_scheme",
+			"uae_is_reverse_charge",
+			"uae_is_deemed_supply",
+			"uae_tourist_refund",
+		):
+			doc.set(flag, 1)
+			self.assertFalse(preview(doc.as_json(), details=1)["intra_group"])
+			doc.set(flag, 0)
+		other = make_uae_company("_Test Outside Group", "TOG")
+		frappe.get_doc(
+			{
+				"doctype": "UAE Tax Group",
+				"group_name": "_Test Other Group",
+				"representative_member": other,
+				"members": [{"company": other}, {"company": make_uae_company("_Test Fourth", "TFTH")}],
+			}
+		).insert()
+		for represented in (self.company, other, None):
+			frappe.db.set_value(
+				"Customer", buyer, {"represents_company": represented, "uae_trn": "100123456789003"}
+			)
+			details = preview(doc.as_json(), details=1)
+			self.assertFalse(details["intra_group"])
+			self.assertNotIn("out_of_scope_templates", details)
+			self.assertFalse(details["tax_warning"])
+		doc.customer = None
+		self.assertFalse(preview(doc.as_json(), details=1)["intra_group"])
+
+	def test_group_sale_blocks_before_gl_then_posts_two_corrected_rows(self):
+		self.join_tax_group()
+		frappe.db.set_value("Company", self.company, "uae_compliance_manual_einvoice_submission", 1)
+		rated = get_rate_template(self.company, self.output, 5)
+		second = make_einvoice_item("_Test Other Service")
+		for enabled, end, applicable in (
+			(0, None, False),
+			(1, self.date, False),
+			(1, frappe.utils.add_days(self.date, -1), True),
+		):
+			self.set_intra_group_exclusion(1, end)
+			enable_einvoicing(self.company, enabled=enabled)
+			doc = self.invoice(
+				[
+					{"item_code": "_Test EInv Service", "rate": 400},
+					{"item_code": second.name, "rate": 600, "item_tax_template": rated},
+				],
+				uae_invoice_type="Commercial Invoice" if applicable else "",
+			)
+			details = preview(doc.as_json(), details=1)
+			self.assertIs(details["applicable"], applicable)
+			self.assertIn("Rows 1 and 2", details["tax_warning"])
+			self.assertNotIn("select Tax Invoice", details["warnings"])
+			self.assertEqual(doc.grand_total, 1050)
+			doc.flags.in_import = True
+			with self.assertRaisesRegex(EInvoiceError, "Out of Scope"):
+				doc.submit()
+			self.assert_not_posted(doc)
+			doc.flags.in_import = False
+			doc.reload()
+			for row, template in zip(doc.items, details["out_of_scope_templates"], strict=True):
+				row.item_tax_template = template
+			doc.save().reload()
+			self.assertEqual(doc.taxes[0].rate, 5)
+			self.assertEqual(doc.grand_total, 1000)
+			self.assertFalse(preview(doc.as_json(), details=1)["warnings"])
+			with patch("frappe.enqueue") as enqueue:
+				doc.submit().reload()
+				enqueue.assert_not_called()
+			self.assertEqual([row.uae_vat_category for row in doc.items], ["Out of Scope"] * 2)
+			self.assertEqual((doc.total_taxes_and_charges, doc.grand_total), (0, 1000))
+			self.assertFalse(frappe.db.exists("GL Entry", {"account": self.output, "voucher_no": doc.name}))
+			if applicable:
+				model = json.loads(self.log_of(doc).payload)
+				self.assertEqual(model["type_code"], "480")
+				self.assertEqual([line["category_code"] for line in model["lines"]], ["O", "O"])
+			else:
+				self.assertIsNone(self.log_of(doc))
+
+	def test_group_templates_respect_item_rules_and_setup(self):
+		self.join_tax_group()
+		doc = self.invoice([{"item_code": "_Test EInv Zero"}, {"item_code": "_Test EInv Service"}])
+		details = preview(doc.as_json(), details=1)
+		self.assertIsNone(details["out_of_scope_templates"][0])
+		self.assertIn("Item Group", details["tax_warning"])
+		with self.assertRaisesRegex(EInvoiceError, "Out of Scope"):
+			doc.submit()
+		doc.reload()
+		base = frappe.get_doc("Item Tax Template", details["out_of_scope_templates"][1])
+		for title in ("A Second", "A First"):
+			custom = frappe.copy_doc(base)
+			custom.title = title
+			custom.insert()
+		self.assertEqual(preview(doc.as_json(), details=1)["out_of_scope_templates"], [None, custom.name])
+		frappe.db.set_value(
+			"Item Tax Template", {"company": self.company, "uae_vat_category": "Out of Scope"}, "disabled", 1
+		)
+		details = preview(doc.as_json(), details=1)
+		self.assertEqual(details["out_of_scope_templates"], [None, None])
+		self.assertIn(self.company, details["tax_warning"])
+		frappe.db.set_value(
+			"UAE Compliance VAT Account", {"company": self.company}, "output_vat_account", None
+		)
+		frappe.clear_document_cache("UAE Compliance Settings", "UAE Compliance Settings")
+		self.assertIn("Output VAT Account", preview(doc.as_json(), details=1)["tax_warning"])
+
 	def test_commercial_preview_recommends_a_template_without_changing_the_sale(self):
 		doc = self.invoice([{"item_code": "_Test EInv Service"}, {"item_code": "_Test EInv Exempt"}])
 		self.assertNotIn("out_of_scope_templates", preview(doc.as_json(), details=1))
@@ -169,6 +301,7 @@ class TestSalesInvoiceType(PipelineTestCase):
 		self.assertTrue(preview(doc.as_json(), details=1)["out_of_scope_templates"][0])
 
 	def test_commercial_correction_leaves_item_charge_overrides_for_manual_review(self):
+		self.join_tax_group()
 		doc = self.invoice([{"item_code": "_Test EInv Service"}], uae_invoice_type="Commercial Invoice")
 		freight = frappe.new_doc("Account")
 		freight.company = self.company
@@ -206,6 +339,22 @@ class TestSalesInvoiceType(PipelineTestCase):
 		doc.items[0].item_tax_template = template.insert().name
 		doc.save().reload()
 		self.assertEqual(doc.grand_total, 110)
+		self.set_intra_group_exclusion(1, self.date)
+		self.assertFalse(preview(doc.as_json(), details=1)["tax_warning"])
+		with patch("frappe.enqueue"):
+			doc.submit().reload()
+		self.assertEqual(doc.grand_total, 110)
+
+	def test_group_sale_warns_about_fixed_output_vat(self):
+		self.join_tax_group()
+		doc = self.invoice(uae_invoice_type="Commercial Invoice")
+		doc.items[0].item_tax_template = preview(doc.as_json(), details=1)["out_of_scope_templates"][0]
+		doc.save().reload()
+		doc.taxes[0].update({"charge_type": "Actual", "tax_amount": 15})
+		self.assertIn("Actual", preview(doc.as_json(), details=1)["tax_warning"])
+		with self.assertRaisesRegex(EInvoiceError, "Output VAT"):
+			doc.submit()
+		self.assert_not_posted(doc)
 
 	def test_commercial_credit_keeps_charges_and_rejects_fixed_output_vat(self):
 		doc = self.invoice([{"item_code": "_Test EInv Service"}], uae_invoice_type="Commercial Invoice")

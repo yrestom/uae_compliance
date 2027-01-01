@@ -89,7 +89,7 @@ function setup() {
 		document: {},
 		cur_frm: frm,
 		frappe,
-		__: (s) => s,
+		__: (s, args = []) => s.replace(/\{(\d+)\}/g, (_, i) => args[i]),
 		setTimeout: (fn) => timers.set(fn, fn).get(fn),
 		clearTimeout: (id) => timers.delete(id),
 	});
@@ -542,7 +542,7 @@ function commercial(rows, credit = false) {
 		},
 	};
 	const edit = (field, index = 0) => item[field](frm, "Sales Invoice Item", "row" + index);
-	async function preview(templates) {
+	async function preview(templates, result = {}) {
 		const task = fire();
 		await new Promise(setImmediate);
 		requests.at(-1).reply({
@@ -550,6 +550,7 @@ function commercial(rows, credit = false) {
 			einvoicing_enabled: Boolean(templates),
 			categories: [],
 			out_of_scope_templates: templates,
+			...result,
 		});
 		await task;
 	}
@@ -695,6 +696,7 @@ test("immediate Save applies new row defaults before checking the final draft", 
 	const { events, frm, edit, requests, frappe } = commercial([""]);
 	edit("item_code");
 	const task = events.validate(frm);
+	await new Promise(setImmediate);
 	requests[0].reply({ errors: "Old error", out_of_scope_templates: ["Outside"] });
 	await new Promise(setImmediate);
 	assert.equal(requests[1].doc.items[0].item_tax_template, "Outside");
@@ -734,4 +736,281 @@ test("outbound status links to the current log with an escaped stage and a separ
 	events.refresh(frm);
 	assert.match(frm.headline, /Submitted/);
 	assert.doesNotMatch(frm.headline, /href|Awaiting|Action Required/);
+});
+
+function groupSale(rows = ["", ""]) {
+	const context = commercial(rows);
+	const { doc } = context.frm;
+	Object.assign(doc, { company: "A", customer: "B", uae_invoice_type: "" });
+	doc.items[0].rate = 400;
+	doc.items[1].rate = 600;
+	context.events.refresh(context.frm);
+	return context;
+}
+
+test("group defaults finish before immediate Save, independently of electronic scope", async () => {
+	for (const [enabled, applicable] of [
+		[false, false],
+		[true, false],
+		[true, true],
+	]) {
+		const { events, frm, edit, requests, changes, fire, frappe } = groupSale();
+		edit("item_code");
+		edit("item_code", 1);
+		const pending = fire();
+		await new Promise(setImmediate);
+		const save = events.validate(frm);
+		await new Promise(setImmediate);
+		const result = {
+			intra_group: true,
+			einvoicing_enabled: enabled,
+			applicable,
+			categories: ["Standard Rated", "Standard Rated"],
+			out_of_scope_templates: ["Outside", "Outside"],
+		};
+		requests[1].reply({ ...result, errors: "Outdated" });
+		await new Promise(setImmediate);
+		assert.deepEqual(changes, [
+			["row0", "Outside"],
+			["row1", "Outside"],
+		]);
+		assert.equal(requests[2].doc.uae_invoice_type, "");
+		assert.deepEqual(
+			requests[2].doc.items.map((row) => row.item_tax_template),
+			["Outside", "Outside"]
+		);
+		requests[2].reply({ errors: "" });
+		await save;
+		requests[0].reply(result);
+		await pending;
+		assert.equal(frappe.validated, true);
+		assert.equal(changes.length, 2);
+	}
+});
+
+test("fifteen blanks default and five VAT-only rows need one confirmed group correction", async () => {
+	const rows = Array(15).fill("").concat(Array(5).fill("Standard"));
+	const { frm, edit, changes, preview, buttons, frappe, link } = groupSale(rows);
+	rows.forEach((_, i) => edit("item_code", i));
+	const group = { intra_group: true, applicable: false, einvoicing_enabled: false };
+	await preview(
+		rows.map(() => "Outside"),
+		group
+	);
+	assert.equal(changes.length, 15);
+	await preview(
+		rows.map((value) => (value ? "Outside" : null)),
+		group
+	);
+	assert.equal(
+		link.get_query(frm.doc, "Sales Invoice Item", "row1").query,
+		"erpnext.controllers.queries.get_tax_template"
+	);
+	const prompts = [];
+	frappe.confirm = (message, confirm) => {
+		assert.match(message, /16, 17, 18, 19, 20\?/);
+		prompts.push(confirm);
+	};
+	buttons.get("Apply Out of Scope")();
+	assert.equal(prompts.length, 1);
+	assert.equal(changes.length, 15); // Dismiss the dialog.
+	buttons.get("Apply Out of Scope")();
+	assert.equal(prompts.length, 2);
+	await prompts[1]();
+	assert.equal(changes.length, 20);
+	assert.ok(frm.doc.items.every((row) => row.item_tax_template === "Outside"));
+});
+
+test("loaded, duplicated and mapped drafts stay clean and protected charges stay intact", async () => {
+	for (const source of ["saved", "duplicate", "order"]) {
+		const { events, frm, preview, changes, buttons, frappe } = groupSale([
+			"",
+			"Standard",
+			"Freight",
+			"Exempt",
+		]);
+		if (source === "duplicate") frm.doc.__islocal = 1;
+		if (source === "order") frm.doc.items[0].sales_order = "SO-1";
+		events.refresh(frm);
+		await preview(["Outside", "Outside", null, null], {
+			intra_group: true,
+			applicable: false,
+		});
+		assert.deepEqual(changes, []);
+		let accept;
+		frappe.confirm = (message, confirm) => {
+			assert.match(message, /rows 1, 2\?/);
+			accept = confirm;
+		};
+		buttons.get("Apply Out of Scope")();
+		await accept();
+		assert.deepEqual(changes, [
+			["row0", "Outside"],
+			["row1", "Outside"],
+		]);
+	}
+});
+
+test("party refresh restores group defaults but a reloaded draft needs review", async () => {
+	for (const reload of [false, true]) {
+		const { events, frm, edit, changes, preview, frappe, warnings } = groupSale();
+		edit("item_code");
+		edit("item_code", 1);
+		await preview(["Outside", "Outside"], { intra_group: true });
+		assert.deepEqual(changes, [
+			["row0", "Outside"],
+			["row1", "Outside"],
+		]);
+		frm.doc.uae_invoice_type = "Commercial Invoice";
+		events.uae_invoice_type(frm);
+		if (reload) {
+			frm.doc = structuredClone(frm.doc);
+			events.refresh(frm);
+		}
+		const categories = ["Out of Scope", "Out of Scope"];
+		await preview([null, null], { intra_group: true, categories });
+		frappe.xcall = async () => null;
+		frm.doc.customer = "C";
+		events.customer(frm);
+		events.refresh(frm); // ERPNext refreshes after applying party details.
+		await preview([null, null], { intra_group: false, categories });
+		assert.equal(frm.doc.uae_invoice_type, "Commercial Invoice");
+		if (reload) {
+			assert.equal(changes.length, 2);
+			assert.match([...warnings][0], /Review Out of Scope on rows 1, 2/);
+		} else {
+			assert.deepEqual(changes.slice(2), [
+				["row0", ""],
+				["row1", ""],
+			]);
+		}
+	}
+});
+
+test("leaving a group restores native defaults only for untouched automatic rows", async () => {
+	const { events, frm, edit, changes, preview, frappe, warnings, buttons } = groupSale([
+		"",
+		"",
+		"",
+		"Outside",
+	]);
+	frm.doc.customer = "";
+	for (let i = 0; i < 3; i++) edit("item_code", i);
+	frm.doc.customer = "B";
+	events.customer(frm);
+	events.refresh(frm);
+	await preview(["Outside", "Outside", "Outside", null], { intra_group: true });
+	frm.doc.items[2].item_tax_template = "Manual Outside";
+	edit("item_tax_template", 2);
+	await preview([null, null, null, null], {
+		intra_group: true,
+		categories: Array(4).fill("Out of Scope"),
+	});
+	frappe.xcall = async (method, params) => {
+		assert.match(method, /get_item_tax_template$/);
+		const item = params.ctx || params.args;
+		assert.equal(item.tax_category, "Domestic");
+		return item.item_code === "item1" ? "Standard" : null;
+	};
+	frm.doc.customer = "C";
+	frm.doc.tax_category = "Domestic";
+	events.customer(frm);
+	events.tax_category(frm);
+	events.refresh(frm);
+	await preview(null, { intra_group: false });
+	assert.deepEqual(changes.slice(3), [
+		["row0", ""],
+		["row1", "Standard"],
+	]);
+	await preview(null, {
+		intra_group: false,
+		categories: ["Standard Rated", "Standard Rated", "Out of Scope", "Out of Scope"],
+	});
+	assert.match([...warnings][0], /3, 4/);
+	frm.doc.customer = "B";
+	events.customer(frm);
+	events.refresh(frm);
+	await preview(["Outside", "Outside", null, null], { intra_group: true });
+	assert.ok(buttons.has("Apply Out of Scope"));
+	assert.equal(changes.length, 5);
+});
+
+test("stale group previews and confirmations cannot change a new party or tax category", async () => {
+	for (const field of ["customer", "company", "tax_category"]) {
+		const { frm, events, edit, fire, requests, changes, preview, buttons, frappe } =
+			groupSale();
+		edit("item_code");
+		const task = fire();
+		await new Promise(setImmediate);
+		frm.doc[field] = "C";
+		events[field](frm);
+		requests[0].reply({ intra_group: true, out_of_scope_templates: ["Outside", "Outside"] });
+		await task;
+		assert.deepEqual(changes, []);
+		await preview(null, { intra_group: false });
+		frm.doc[field] = "B";
+		events[field](frm);
+		await preview(["Outside", "Outside"], { intra_group: true });
+		let accept;
+		frappe.confirm = (_, confirm) => (accept = confirm);
+		buttons.get("Apply Out of Scope")();
+		frm.doc[field] = "C";
+		events[field](frm);
+		await accept();
+		assert.deepEqual(changes, []);
+	}
+});
+
+test("linked credits keep original VAT when the buyer now belongs to the group", async () => {
+	const { frm, edit, changes, preview, buttons } = commercial(["Standard", "Outside"], true);
+	frm.doc.return_against = "SINV-1";
+	edit("item_code");
+	await preview(null, { applicable: true, intra_group: false });
+	assert.deepEqual(changes, []);
+	assert.equal(buttons.size, 0);
+});
+
+test("a customer change during a group batch stops further defaults and restores the first", async () => {
+	const { events, frm, edit, changes, preview, frappe } = groupSale();
+	const write = frappe.model.set_value;
+	frappe.model.set_value = async (...args) => {
+		await write(...args);
+		if (args[3] === "Outside") {
+			frm.doc.customer = "C";
+			events.customer(frm);
+		}
+	};
+	edit("item_code");
+	edit("item_code", 1);
+	await preview(["Outside", "Outside"], { intra_group: true });
+	frappe.xcall = async () => null;
+	await preview(null, { intra_group: false });
+	assert.deepEqual(changes, [
+		["row0", "Outside"],
+		["row0", ""],
+	]);
+});
+
+test("group items pending an Invoice Type choice retain the default through a rate lookup", async () => {
+	const { events, frm, edit, changes, preview } = groupSale();
+	edit("item_code");
+	frm.doc.uae_invoice_type = "Commercial Invoice";
+	events.uae_invoice_type(frm);
+	await preview(["Outside", "Outside"], { intra_group: true });
+	assert.deepEqual(changes, [["row0", "Outside"]]);
+	edit("rate");
+	frm.doc.items[0].item_tax_template = undefined;
+	edit("item_tax_template");
+	await preview(["Outside", "Outside"], { intra_group: true });
+	assert.deepEqual(changes, [
+		["row0", "Outside"],
+		["row0", "Outside"],
+	]);
+
+	// A new rate band can make the previous automatic template unavailable.
+	edit("rate");
+	frm.doc.items[0].item_tax_template = undefined;
+	edit("item_tax_template");
+	await preview([null, "Outside"], { intra_group: true });
+	assert.equal(changes.length, 2);
 });
