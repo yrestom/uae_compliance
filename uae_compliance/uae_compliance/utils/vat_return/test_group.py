@@ -40,15 +40,24 @@ class TestTaxGroupReturn(VATReturnTestCase):
 			}
 		).insert()
 
-		# Each member is an internal customer and supplier of the other.
-		make_customer("_Test Member A Customer")
-		make_customer("_Test Member B Customer")
-		frappe.db.set_value("Customer", "_Test Member A Customer", "represents_company", self.company)
-		frappe.db.set_value("Customer", "_Test Member B Customer", "represents_company", self.b)
+		for name, represented, seller in (
+			("_Test Member A Customer", self.company, self.b),
+			("_Test Member B Customer", self.b, self.company),
+		):
+			customer = make_customer(name)
+			customer.is_internal_customer = 1
+			customer.represents_company = represented
+			customer.set("companies", [{"company": seller}])
+			customer.save()
 
 	def _sale(self, company, customer, rate=1000):
+		row = {"item_code": "_Test Print Item"}
+		if customer != "_Test UAE Customer":
+			row["item_tax_template"] = frappe.db.get_value(
+				"Item Tax Template", {"company": company, "uae_vat_category": "Out of Scope", "disabled": 0}
+			)
 		return create_submitted_sales_invoice(
-			[{"item_code": "_Test Print Item", "rate": rate}],
+			[{**row, "rate": amount} for amount in (rate if isinstance(rate, tuple) else (rate,))],
 			customer=customer,
 			posting_date=self.date,
 			company=company,
@@ -66,13 +75,15 @@ class TestTaxGroupReturn(VATReturnTestCase):
 
 	def test_supplies_between_members_are_disregarded(self):
 		self._sale(self.company, "_Test UAE Customer", 1000)
-		self._sale(self.company, "_Test Member B Customer", 5000)  # to the other member
+		internal = self._sale(self.company, "_Test Member B Customer", (400, 600))
+		self.assertEqual(internal.grand_total, 1000)
 		self._sale(self.b, "_Test Member A Customer", 700)  # from the other member
 
 		doc = self.new_return()
 		doc.generate_return()
 
 		self.assertEqual(_boxes(doc)["1b"].amount, 1000)
+		self.assertEqual(_boxes(doc)["4"].amount, 0)
 
 	def test_purchases_between_members_are_disregarded(self):
 		frappe.get_doc({"doctype": "Supplier", "supplier_name": "_Test Member B Supplier"}).insert()
@@ -186,8 +197,13 @@ class TestTaxGroupReturn(VATReturnTestCase):
 
 		from uae_compliance.uae_compliance.utils.vat_return.sections.adjustments import get_adjustments
 
-		invoice = self._sale(self.company, "_Test Member B Customer", 1000)
-		self.group.delete()  # the relief is claimed before the group exists
+		self.group.delete()  # Both the taxable sale and the relief predate membership.
+		invoice = create_submitted_sales_invoice(
+			[{"item_code": "_Test Print Item", "rate": 1000}],
+			customer="_Test Member B Customer",
+			posting_date=self.date,
+			company=self.company,
+		)
 		date = add_months(self.date, 7)
 		relief = frappe.get_doc(
 			{
@@ -304,7 +320,7 @@ class TestTaxGroupReturn(VATReturnTestCase):
 	def test_register_follows_the_return(self):
 		self._sale(self.company, "_Test UAE Customer", 1000)
 		self._sale(self.b, "_Test UAE Customer", 400)
-		self._sale(self.company, "_Test Member B Customer", 5000)
+		self._sale(self.company, "_Test Member B Customer", (400, 600))
 
 		_columns, data = uae_vat_sales_register.execute(
 			{"company": self.company, "from_date": self.date, "to_date": self.date}

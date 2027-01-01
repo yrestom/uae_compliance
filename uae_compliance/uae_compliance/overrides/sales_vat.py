@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import comma_and, flt
 
 from uae_compliance.uae_compliance.constants import DEFAULT_VAT_CATEGORY, STANDARD_VAT_RATE
 from uae_compliance.uae_compliance.overrides.transaction import is_opening_balance
@@ -13,7 +13,28 @@ from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_templa
 from uae_compliance.uae_compliance.utils.vat_return.group import is_intra_group
 
 
-def get_sales_vat_issues(doc, *, electronic=False) -> list[tuple[int | None, str]]:
+def is_group_sale(doc) -> bool:
+	"""Only ordinary sales to a different member use the current group's VAT treatment."""
+	if (
+		doc.get("is_return")
+		or is_opening_balance(doc)
+		or doc.get("uae_is_reverse_charge")
+		or doc.get("uae_is_margin_scheme")
+		or doc.get("uae_is_deemed_supply")
+		or doc.get("uae_tourist_refund")
+		or not is_intra_group(doc.company, "Customer", doc.get("customer"))
+	):
+		return False
+
+	internal, member = frappe.db.get_value(
+		"Customer", doc.customer, ["is_internal_customer", "represents_company"]
+	)
+	return bool(internal and member != doc.company)
+
+
+def get_sales_vat_issues(
+	doc, *, electronic=False, intra_group=None, defaults=None
+) -> list[tuple[int | None, str]]:
 	"""Return (item index, issue) pairs. None links to Taxes and Charges on the invoice.
 
 	The Desk preview has the totals but not the server's item-wise allocations. At submission,
@@ -29,10 +50,13 @@ def get_sales_vat_issues(doc, *, electronic=False) -> list[tuple[int | None, str
 		# The scheme validators already check the tax to be charged on these supplies.
 		return issues
 
-	if not electronic and (
-		is_opening_balance(doc) or is_intra_group(company, "Customer", doc.get("customer"))
-	):
+	if not electronic and is_opening_balance(doc):
 		return issues
+
+	if intra_group is None:
+		intra_group = is_group_sale(doc)
+	if intra_group:
+		return _group_issues(doc, items, defaults)
 
 	# A cleared Item Tax Template can leave a stale read-only category on an edited line.
 	for row in items:
@@ -75,6 +99,81 @@ def get_sales_vat_issues(doc, *, electronic=False) -> list[tuple[int | None, str
 		)
 
 	issues.extend(_check_amounts(doc, standard, taxes, account))
+	return issues
+
+
+def has_zero_output(template, account):
+	return any(tax.tax_type == account and not tax.tax_rate and tax.not_applicable for tax in template.taxes)
+
+
+def _group_issues(doc, items, defaults):
+	"""Check the actual template, including manually chosen templates that also override charges."""
+	account = get_output_vat_account(doc.company)
+	if not account:
+		return [
+			(None, _("Set the Output VAT Account for {0} in UAE Compliance Settings.").format(doc.company))
+		]
+
+	conflicts = []
+	manual = []
+	for row in items:
+		if row.get("item_tax_template"):
+			template = frappe.get_cached_doc("Item Tax Template", row.item_tax_template)
+			if (
+				template.uae_vat_category == "Out of Scope"
+				and template.company == doc.company
+				and not template.disabled
+				and has_zero_output(template, account)
+			):
+				continue
+		if defaults is not None and not defaults[row.idx - 1]:
+			manual.append(row.idx)
+		else:
+			conflicts.append(row.idx)
+
+	issues = []
+	for numbers, action in (
+		(
+			conflicts,
+			_("Choose Apply Out of Scope where available or select an Out of Scope Item Tax Template."),
+		),
+		(
+			manual,
+			_(
+				"Check the Item and Item Group tax rules. Select an enabled Out of Scope Item Tax Template "
+				"for {0} with Output VAT at 0%, Not Applicable checked and any other charges preserved."
+			).format(doc.company),
+		),
+	):
+		if numbers:
+			message = (
+				_("Row {0} needs Out of Scope because both companies belong to the same VAT group.")
+				if len(numbers) == 1
+				else _("Rows {0} need Out of Scope because both companies belong to the same VAT group.")
+			)
+			issues.append((numbers[0], message.format(comma_and(numbers, add_quotes=False)) + " " + action))
+
+	preview = isinstance(doc, dict)
+	precision = 2 if preview else doc.precision("net_total")
+	if any(
+		flt(tax.get("tax_amount_after_discount_amount"), precision) or flt(tax.get("tax_amount"), precision)
+		for tax in doc.get("taxes") or []
+		if tax.get("account_head") == account
+	) or (
+		not preview
+		and any(
+			line.rate or flt(line.amount, doc.precision("base_net_total"))
+			for line in get_item_wise_vat(doc).values()
+		)
+	):
+		issues.append(
+			(
+				None,
+				_(
+					"Output VAT must be zero within the VAT group. Check Taxes and Charges, including Actual amounts."
+				),
+			)
+		)
 	return issues
 
 

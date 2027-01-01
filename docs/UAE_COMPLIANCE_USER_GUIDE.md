@@ -89,7 +89,23 @@ If you switch to a company without e-invoicing, the form hides **Invoice Type**,
 
 **Duplicate** starts with a blank **Invoice Type**. **Auto Repeat** reuses an explicit choice from the reference invoice. If it has none, [review each draft](UAE_COMPLIANCE_CONFIGURATION.md#e-invoicing) before submitting.
 
+### Sell to another VAT group member
+
+1. On **Sales Invoice**, select the seller and the [internal Customer for the other member](UAE_COMPLIANCE_CONFIGURATION.md#sales-within-a-vat-group).
+2. If [e-invoicing applies](#6-e-invoicing), select **Commercial Invoice** (480) in **Invoice Type**.
+3. Add the items. For an ordinary group sale, the form fills eligible new rows that have no **Item Tax Template**. Check that every **VAT Category** shows **Out of Scope** (O). **Zero Rated** (Z) also gives zero VAT but fails this check.
+4. Check **Taxes and Charges**. You can keep the 5% sales template if output VAT is zero. With AED 400 and AED 600 before VAT and no other charges, **Grand Total** is AED 1,000. The same standard sale to an external customer has AED 50 VAT and totals AED 1,050.
+5. Choose **Save**. Resolve any warnings before **Submit**, which requires valid Out of Scope templates and zero output VAT.
+
+Check the row numbers in any warning, including on reopened drafts, duplicates and invoices from orders. Choose **Apply Out of Scope** and confirm once to replace all listed eligible templates, including VAT-only 5% templates. Cancel to leave them unchanged.
+
+For skipped rows, including **Exempt** rows, select an Out of Scope template that preserves any freight or excise charges. If no suitable template appears, ask finance to check the [seller’s setup](UAE_COMPLIANCE_CONFIGURATION.md#sales-within-a-vat-group) and item rules. If VAT remains, check fixed **Actual** amounts with finance.
+
+If you change the seller or customer, recheck the templates and totals. Only untouched group defaults from the open form revert to ERPNext defaults. Review any remaining **Out of Scope** rows, especially after reopening a draft.
+
 ### Enter a commercial invoice or credit note
+
+For a [linked return](#credit-notes), keep the original line treatment. For other commercial documents, follow these steps.
 
 1. Choose **Commercial Invoice** or **Commercial Credit Note** before adding items. For an in-scope sale, the form fills **Out of Scope** on a new item when ERPNext supplies no template and a suitable company template is available. Check the classification before you submit.
 2. For an exempt supply, choose an **Exempt** template and check **VAT Exemption Reason**. The **Item Tax Template** list shows only **Exempt** and **Out of Scope** choices allowed for the item. If none appear, check the **Item** and **Item Group** tax rules with your accountant.
@@ -113,7 +129,7 @@ For standard sales, check the net amount after discounts and after separating in
 
 If the total differs from the e-invoice, check **Round Row Wise Tax** in **Accounts Settings** with your accountant. The e-invoice calculates VAT on the combined taxable amount for each category. Rounding each row separately can make the totals differ by more than two fils, which blocks electronic invoice submission before posting.
 
-An opening balance entered through **Opening Invoice Creation Tool** carries the outstanding debt against a temporary account and needs no second VAT charge. Selecting **Is Opening** on an ordinary sale does not remove its VAT checks. For a sale between VAT group members that requires an e-invoice, confirm the appropriate item tax treatment even when no VAT is due.
+An opening balance entered through **Opening Invoice Creation Tool** carries the outstanding debt against a temporary account and needs no second VAT charge. Selecting **Is Opening** on an ordinary sale does not remove its VAT checks.
 
 ### Special transactions
 
@@ -152,6 +168,8 @@ When a linked e-invoice log contains the prepared invoice, the print uses its am
 1. Open the submitted **Sales Invoice** and choose **Create → Return / Credit Note**. ERPNext sets **Return Against** and links each item to the correct original line, even when an item appears twice.
 2. Under **Details**, enter a short explanation in **Reason for Credit Note**. For an e-invoice, choose **Tax Credit Note** or **Commercial Credit Note** in **Invoice Type** and select a **Credit Note Reason Code**. Read the hint below the selected reason.
 3. Check the amounts and VAT before submitting. For example, a return of AED 100 net at 5% reverses AED 5 VAT. An exempt line reverses no VAT. A margin scheme return reverses VAT on the credited share of the original margin.
+
+For a linked return, keep each original line’s VAT treatment even if either company joined or left the group. Returning the AED 400 line of an earlier 5% sale reverses AED 20 VAT. Returning an original **Out of Scope** line reverses zero VAT.
 
 | Credit Note Reason Code | When to choose it |
 | --- | --- |
@@ -194,6 +212,8 @@ The app does not calculate penalties.
 ## 6. E-invoicing
 
 The app checks invoices for enabled UAE sellers from **E-Invoice From** in **UAE Compliance Settings**. Exclusions include individuals, B2C, applicable **E-Invoice Exclusion** values and eligible sales within the VAT group during the configured grace period.
+
+**Exclude Sales Within the VAT Group** excludes eligible invoices from e-invoicing through **Exclude Until**, including that date. An excluded sale or a seller with e-invoicing disabled needs no **Invoice Type**. The [group sale VAT checks](#sell-to-another-vat-group-member) still apply. After the exclusion ends, choose **Commercial Invoice** for the same sale if e-invoicing applies.
 
 ### Complete an invoice before saving
 
