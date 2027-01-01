@@ -131,6 +131,7 @@ test("Customer Quick Entry follows the buyer category, country and registration 
   assert.ok(fields.uae_compliance_einvoicing_status);
   assert.ok(fields.uae_compliance_non_applicability_reason);
   assert.ok(fields.uae_compliance_mandatory_from);
+  assert.ok(fields.uae_compliance_legal_registered_name);
   assert.ok(!required("uae_legal_registration_id"));
   buyer.country_address = "United Arab Emirates";
   assert.ok(required("uae_legal_registration_id"));

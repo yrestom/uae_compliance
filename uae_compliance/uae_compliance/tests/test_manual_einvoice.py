@@ -1,12 +1,23 @@
+import json
 from unittest.mock import patch
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from lxml import etree
 
+from uae_compliance.tests import setup_einvoice_masters
 from uae_compliance.uae_compliance.einvoice import pipeline
 from uae_compliance.uae_compliance.einvoice.asp_client import ProviderConfig
+from uae_compliance.uae_compliance.einvoice.asp_clients import (
+	cleartax,
+	microvista,
+	omega_one_mapping,
+	tronstride_mapping,
+)
 from uae_compliance.uae_compliance.einvoice.asp_clients.omega_one import OmegaOneASP
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceError
+from uae_compliance.uae_compliance.einvoice.pint_ae_builder import build_document
+from uae_compliance.uae_compliance.einvoice.test_pint_ae import _text
 from uae_compliance.uae_compliance.einvoice.test_pipeline import PipelineTestCase
 
 MANUAL = "uae_compliance_manual_einvoice_submission"
@@ -18,6 +29,41 @@ class TestManualEInvoice(PipelineTestCase):
 		frappe.db.savepoint("before_manual_submission")
 		self.addCleanup(frappe.db.rollback, save_point="before_manual_submission")
 		frappe.db.set_value("Company", self.company, MANUAL, 1)
+
+	def test_blank_legal_name_keeps_the_invoice_name_then_customer_name_fallback(self):
+		doc = self.invoice()
+		frappe.db.set_value("Customer", doc.customer, "uae_compliance_legal_registered_name", "   ")
+		doc.customer_name = "Acme LLC - Dubai"
+		_, _, model = build_document(doc)
+		self.assertEqual(model["buyer"]["legal_name"], "Acme LLC - Dubai")
+		doc.customer_name = ""
+		_, _, model = build_document(doc)
+		self.assertEqual(model["buyer"]["legal_name"], "_Test UAE Customer")
+
+	def test_branches_share_a_legal_name_and_keep_their_own_trading_names(self):
+		for branch in ("Acme LLC - Dubai", "Acme LLC - Sharjah"):
+			with self.subTest(branch=branch):
+				addresses = setup_einvoice_masters(self.company, branch)
+				frappe.db.set_value("Customer", branch, "uae_compliance_legal_registered_name", " Acme LLC ")
+				doc, _enqueue = self.submit(customer=branch, **addresses)
+				self.assertEqual(doc.reload().customer_name, branch)
+
+				# A change to the master after issue must leave the pending document intact.
+				frappe.db.set_value("Customer", branch, "uae_compliance_legal_registered_name", "")
+				log = self.log_of(doc)
+				xml = etree.fromstring(log.xml.encode())
+				buyer = "cac:AccountingCustomerParty/cac:Party"
+				self.assertEqual(_text(xml, f"{buyer}/cac:PartyName/cbc:Name"), branch)
+				self.assertEqual(_text(xml, f"{buyer}/cac:PartyLegalEntity/cbc:RegistrationName"), "Acme LLC")
+
+				model = json.loads(log.payload)
+				tron = tronstride_mapping.invoice_payload(model, 1, "SANDBOX")
+				self.assertEqual((tron["buyerRegisteredName"], tron["buyerName"]), ("Acme LLC", branch))
+				mv = microvista.to_payload(model)["buyer"]
+				self.assertEqual((mv["buyerName"], mv["tradingName"]), ("Acme LLC", branch))
+				party = cleartax.to_payload(model)["accountingCustomerParty"]["party"]
+				self.assertEqual(party["partyLegalEntity"]["registrationName"], "Acme LLC")
+				self.assertEqual(omega_one_mapping.party_payload(model["buyer"])["name"], "Acme LLC")
 
 	def test_submit_posts_but_only_send_releases_the_issued_document(self):
 		doc = self.invoice()

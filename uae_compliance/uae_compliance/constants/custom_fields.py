@@ -403,6 +403,15 @@ BUYER_REGISTRATION_FIELDS = [
 ]
 
 
+CUSTOMER_LEGAL_REGISTERED_NAME = _field(
+	"uae_compliance_legal_registered_name",
+	"Legal Registered Name (UAE E-Invoicing)",
+	"Data",
+	"uae_passport_country",
+	no_copy=1,
+)
+
+
 MANUAL_EINVOICE_SUBMISSION = _field(
 	"uae_compliance_manual_einvoice_submission",
 	"Manual E-Invoice Submission",
@@ -454,6 +463,7 @@ CUSTOM_FIELDS = {
 		*BUYER_REGISTRATION_FIELDS,
 		_field("uae_cb_vat", "", "Column Break", BUYER_REGISTRATION_FIELDS[-1]["fieldname"]),
 		*_legal_registration_fields("uae_cb_vat", columns=True),
+		CUSTOMER_LEGAL_REGISTERED_NAME,
 	],
 	"Supplier": [
 		_field("uae_supplier_name_in_arabic", "Supplier Name in Arabic", "Data", "supplier_name"),
