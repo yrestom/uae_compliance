@@ -76,19 +76,23 @@ def _invoice_type_message(rows, selected, expected, is_return):
 	return "\n".join((" ".join(details), f"{review} {rule}", change))
 
 
-def submission_issues(doc, setting) -> tuple[str, str]:
+def submission_issues(doc, setting, *, intra_group, defaults=None) -> tuple[str, str]:
 	"""Warn on drafts. Recheck the user's choice and ERPNext's final VAT before posting."""
 	rows = doc.get("items") or []
 	issues = []
 	if setting:
 		selected = doc.get("uae_invoice_type")
-		commercial = _commercial_rows(rows)
+		commercial = intra_group or _commercial_rows(rows)
 		is_return = bool(cint(doc.get("is_return")))
 		expected = invoice_type_for(is_return=is_return, commercial=commercial)
 		if not commercial and selected in ("Commercial Invoice", "Commercial Credit Note"):
 			# A change of type must not silently drop previously selected flags.
 			issues.extend(_commercial_flag_issues(doc))
-		if not selected:
+		if intra_group and selected != expected:
+			issues.append(
+				_issue("uae_invoice_type", _("Select Commercial Invoice for a sale within the VAT group."))
+			)
+		elif not selected:
 			issues.append(_issue("uae_invoice_type", _("Select the Invoice Type before submitting.")))
 		elif rows and selected != expected:
 			issues.append(
@@ -141,7 +145,9 @@ def submission_issues(doc, setting) -> tuple[str, str]:
 	vat = (
 		[
 			_issue("item_tax_template" if idx else "taxes", reason, row=idx)
-			for idx, reason in get_sales_vat_issues(doc, electronic=bool(setting))
+			for idx, reason in get_sales_vat_issues(
+				doc, electronic=bool(setting), intra_group=intra_group, defaults=defaults
+			)
 		]
 		if rows
 		else []

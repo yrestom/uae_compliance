@@ -20,6 +20,19 @@
 - **Company:** a company that sends e-invoices needs its Legal Registration Type, and for a Trade License its issuing authority. This is checked when the company is saved and when an invoice is submitted.
 - Use **UAE Master Data Issues** to find incomplete customer records, missing emirates and alternative spellings of United Arab Emirates. The report leaves records unchanged. See [Production setup](admin/production-setup.md#customers-and-outgoing-invoices).
 
+## Sales within a VAT group
+
+1. In **UAE Tax Group**, enter **Group Name** and select **Representative Member**. Include the representative, seller and buyer in **Members**, each company once. Save the group.
+2. On the buyer’s **Customer** form, open **Accounting** and check **Is Internal Customer**. Set **Represents Company** to the buying company. Add the seller under **Allowed to transact with** and save. A shared TRN or common owner alone does not establish membership.
+3. In **UAE Compliance Settings** → **VAT Accounts**, check the seller’s **Output VAT Account**. Save the settings to add missing sales templates.
+4. Check the seller’s enabled **Item Tax Template** for **Out of Scope**. For automatic selection, it must contain only the output account at 0% with **Not Applicable** checked.
+
+If **Missing VAT Accounts** lists Input VAT, leave it off this sales template. Adding it with **Fetch VAT Accounts** prevents automatic selection.
+
+A [sale between two members](UAE_COMPLIANCE_USER_GUIDE.md#sell-to-another-vat-group-member) needs no special **Tax Category** or changes to **Item** or **Item Group**. Existing item restrictions still apply.
+
+The app checks current **Members**. **Effective From** does not track when each company joined or left. Ask finance to review backdated sales across membership changes.
+
 ## ERPNext's built-in UAE localization
 Its custom fields (`is_zero_rated`, `is_exempt`, `vat_emirate`, `company_trn`, `reverse_charge`, ...) are hidden with Property Setters, which apply site-wide. Data is kept. On install and migrate, existing data is migrated: Item flags to VAT Category, UAE VAT Settings accounts to UAE Compliance Settings (liability = Output, asset = Input; ambiguous cases are logged in Error Log), TRN, Arabic names, emirate, tourist refunds and reverse-charge flags. Submitted documents' item rows are never modified.
 
@@ -27,9 +40,11 @@ Its custom fields (`is_zero_rated`, `is_exempt`, `vat_emirate`, `company_trn`, `
 Create a **UAE VAT Return** for the company and period, then **Generate Return**. It fills boxes 1a-1g, 2-11 and the net figures (boxes 12-14); tick **Request a Refund** for box 15. Standard rated sales need a VAT Emirate on the invoice. **Mark as Filed** locks the return. **Download FAF** produces the FTA Audit File for the period. The **UAE VAT Sales Register** and **UAE VAT Purchase Register** list the invoices behind each box.
 
 ## E-invoicing
-Open **UAE Compliance Settings** and add a row per company: tick **Enabled**, choose the **Provider** and **Environment** (Sandbox or Production), set **E-Invoice From** (invoices dated earlier are not sent), and fill in the provider's connection fields. **Retry Limit** (default 5) applies to all companies. **Block Cancellation After an E-Invoice Was Sent** (off by default) refuses to cancel any invoice whose sending was attempted, including a rejected one, so that a credit note is issued instead. **Exclude Sales Within the VAT Group** leaves out sales to a customer that is an internal customer (Represents Company) of another member of the invoicing company's UAE Tax Group, up to the date in **Exclude Until** (31 December 2028 for 24 months from 1 January 2027). **Require HSN/SAC Code on Items** is on by default. The company needs its **TIN (Peppol)** (the Peppol endpoint, 10 digits), TRN and **Legal Registration** (type and ID: Trade License with its issuing authority, Emirates ID, Passport with its issuing country, or Cabinet Decision). Invoices to individuals and to customers whose Buyer Category is B2C are not e-invoiced.
+Open **UAE Compliance Settings** and add a row per company: tick **Enabled**, choose the **Provider** and **Environment** (Sandbox or Production), set **E-Invoice From** (invoices dated earlier are not sent), and fill in the provider's connection fields. **Retry Limit** (default 5) applies to all companies. **Block Cancellation After an E-Invoice Was Sent** (off by default) refuses to cancel any invoice whose sending was attempted, including a rejected one, so that a credit note is issued instead. **Exclude Sales Within the VAT Group** affects e-invoicing only. For the 24 months from 1 January 2027, set **Exclude Until** to 31 December 2028. **Require HSN/SAC Code on Items** is on by default. The company needs its **TIN (Peppol)** (the Peppol endpoint, 10 digits), TRN and **Legal Registration** (type and ID: Trade License with its issuing authority, Emirates ID, Passport with its issuing country, or Cabinet Decision). Invoices to individuals and to customers whose Buyer Category is B2C are not e-invoiced.
 
-**Imports, API and automated billing.** Before submitting an in-scope Sales Invoice, supply `uae_invoice_type` with the exact text **Tax Invoice** or **Commercial Invoice**. For `is_return = 1`, use **Tax Credit Note** or **Commercial Credit Note**. Send the label in English. The app maps it to the provider code. Follow the [line category rules](UAE_COMPLIANCE_USER_GUIDE.md#create-a-sales-invoice) and include this field in any process that submits automatically. Previously submitted documents need no backfill or resubmission.
+**Imports, API and automated billing.** For ordinary [sales within a VAT group](#sales-within-a-vat-group), supply valid Out of Scope item templates even outside e-invoicing. The Desk default does not rewrite imports, API invoices or Auto Repeat rows. The same VAT checks apply at Submit.
+
+Before submitting an in-scope Sales Invoice, supply `uae_invoice_type` with the exact text **Tax Invoice** or **Commercial Invoice**. For `is_return = 1`, use **Tax Credit Note** or **Commercial Credit Note**. Send the label in English. The app maps it to the provider code. Follow the [line category rules](UAE_COMPLIANCE_USER_GUIDE.md#create-a-sales-invoice) and include this field in any process that submits automatically. Previously submitted documents need no backfill or resubmission.
 
 | Source of an in-scope invoice | Before turning on automatic submission |
 |---|---|

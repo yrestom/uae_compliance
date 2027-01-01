@@ -6,7 +6,6 @@ from frappe.utils import add_to_date, add_years, getdate, now_datetime
 from lxml import etree
 
 from uae_compliance.tests import (
-	delete_tax_groups,
 	enable_einvoicing,
 	make_customer,
 	make_einvoice_item,
@@ -42,6 +41,28 @@ class PipelineTestCase(EInvoiceTestCase):
 
 	def log_of(self, doc):
 		return pipeline.get_log(doc.name)
+
+	def join_tax_group(self):
+		member = make_uae_company("_Test UAE Group Member B", "TGB")
+		customer = frappe.get_doc("Customer", "_Test UAE Customer")
+		customer.is_internal_customer = 1
+		customer.represents_company = member
+		customer.append("companies", {"company": self.company})
+		customer.save()
+		return frappe.get_doc(
+			{
+				"doctype": "UAE Tax Group",
+				"group_name": "_Test Scope Group",
+				"representative_member": self.company,
+				"members": [{"company": self.company}, {"company": member}],
+			}
+		).insert()
+
+	def set_intra_group_exclusion(self, switch, end):
+		frappe.db.set_single_value(
+			"UAE Compliance Settings", {"exclude_intra_vat_group": switch, "intra_group_grace_end": end}
+		)
+		frappe.clear_document_cache("UAE Compliance Settings", "UAE Compliance Settings")
 
 	def cancel_and_amend(self, doc):
 		doc.reload()
@@ -99,23 +120,17 @@ class TestScope(PipelineTestCase):
 		self.assertFalse(doc.uae_einvoice_exclusion_reason)
 
 	def test_sales_within_the_vat_group_are_left_out_until_the_end_date(self):
-		member = make_uae_company("_Test UAE Group Member B", "TGB")
-		self.addCleanup(delete_tax_groups)
-		frappe.get_doc(
-			{
-				"doctype": "UAE Tax Group",
-				"group_name": "_Test Scope Group",
-				"representative_member": self.company,
-				"members": [{"company": self.company}, {"company": member}],
-			}
-		).insert()
-		self.addCleanup(self.set_intra_group_exclusion, 0, None)
+		frappe.db.savepoint("group_scope")
+		self.addCleanup(frappe.clear_document_cache, "UAE Compliance Settings", "UAE Compliance Settings")
+		self.addCleanup(frappe.db.rollback, save_point="group_scope")
+		member = self.join_tax_group().members[1].company
+		other = make_uae_company("_Test Outside Group", "TOG")
 		self.set_intra_group_exclusion(1, add_to_date(self.date, days=10))
 		doc = frappe._dict(company=self.company, posting_date=self.date)
 
 		self.assertTrue(scope.is_intra_group_sale(doc, member))
 		self.assertFalse(scope.is_intra_group_sale(doc, None))
-		self.assertFalse(scope.is_intra_group_sale(doc, "_Test UAE Company"))
+		self.assertFalse(scope.is_intra_group_sale(doc, other))
 
 		doc.posting_date = add_to_date(self.date, days=11)
 		self.assertFalse(scope.is_intra_group_sale(doc, member))
@@ -123,12 +138,6 @@ class TestScope(PipelineTestCase):
 		self.set_intra_group_exclusion(0, None)
 		doc.posting_date = self.date
 		self.assertFalse(scope.is_intra_group_sale(doc, member))
-
-	def set_intra_group_exclusion(self, switch, end):
-		frappe.db.set_single_value(
-			"UAE Compliance Settings", {"exclude_intra_vat_group": switch, "intra_group_grace_end": end}
-		)
-		frappe.clear_document_cache("UAE Compliance Settings", "UAE Compliance Settings")
 
 	def test_an_item_with_an_exclusion_keeps_its_invoices_out(self):
 		item = make_einvoice_item("_Test EInv Ticket")
