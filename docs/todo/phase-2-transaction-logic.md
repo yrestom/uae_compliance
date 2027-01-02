@@ -1,5 +1,7 @@
 # Phase 2 – Transaction logic
 
+For Sales Invoices and returns, the [seller registration rule](erp-team-action-list.md#sales-invoice-controls-for-erpnext-15-and-16) governs all VAT checks below, including fixed VAT.
+
 - [x] `overrides/transaction.py::set_vat_category_defaults` (template -> designated-zone address -> default standard)
 - [x] Sales Invoice: zero/exempt/out-of-scope rows must carry no VAT; mixed-category same-item check; export detection; simplified invoice flag; emirate required for standard-rated; AED VAT amounts for foreign currency
 - [x] Purchase Invoice: RCM requires Output + Input rows; GCC/import/zone-supplier flags; postponed import VAT; blocked/non-recoverable input tax

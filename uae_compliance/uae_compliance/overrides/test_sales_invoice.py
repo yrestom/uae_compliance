@@ -22,6 +22,7 @@ from uae_compliance.tests import (
 class TestSalesInvoice(FrappeTestCase):
 	def setUp(self):
 		self.company = get_uae_test_company()
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
 		self.output, self.input = configure_vat_settings(self.company)
 		self.standard = make_item("_Test Std Item")
 		self.zero = make_item("_Test Zero Item", "Zero Rated")
@@ -58,6 +59,16 @@ class TestSalesInvoice(FrappeTestCase):
 		)
 		doc.insert()
 		self.assertEqual(doc.items[0].uae_vat_category, "Exempt")
+
+	def test_non_electronic_sale_does_not_require_an_electronic_exemption_code(self):
+		doc = make_sales_invoice(
+			[{"item_code": self.standard.name, "item_tax_template": self._template("Exempt").name}],
+			uae_is_summary_invoice=1,
+		)
+		doc.insert().submit().reload()
+		self.assertEqual(doc.items[0].uae_vat_category, "Exempt")
+		self.assertFalse(doc.items[0].uae_exemption_reason_code)
+		self.assertEqual(doc.total_taxes_and_charges, 0)
 
 	def test_never_overwrites_explicit_category(self):
 		doc = make_sales_invoice(
@@ -514,6 +525,7 @@ class TestCustomerAddressRequired(FrappeTestCase):
 
 	def setUp(self):
 		self.company = get_uae_test_company()
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
 		configure_vat_settings(self.company)
 		make_item("_Test Std Item")
 		self.walk_in = make_customer("_Test UAE Walk-in Customer")

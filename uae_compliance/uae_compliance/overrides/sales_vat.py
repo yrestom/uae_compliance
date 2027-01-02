@@ -13,6 +13,12 @@ from uae_compliance.uae_compliance.utils.vat_category import get_item_tax_templa
 from uae_compliance.uae_compliance.utils.vat_return.group import is_intra_group
 
 
+def is_vat_registered(company: str) -> bool:
+	"""VAT registration belongs to the seller or its group, independently of e-invoicing."""
+	seller = frappe.get_cached_doc("Company", company)
+	return bool(seller.uae_trn or seller.uae_tax_group)
+
+
 def get_sales_vat_issues(doc, *, electronic=False) -> list[tuple[int | None, str]]:
 	"""Return (item index, issue) pairs. None links to Taxes and Charges on the invoice.
 
@@ -21,7 +27,7 @@ def get_sales_vat_issues(doc, *, electronic=False) -> list[tuple[int | None, str
 	"""
 	items = doc.get("items") or []
 	company = doc.get("company")
-	if not company or not items:
+	if not company or not items or not is_vat_registered(company):
 		return []
 
 	issues = _credit_issues(doc, items)
@@ -42,24 +48,14 @@ def get_sales_vat_issues(doc, *, electronic=False) -> list[tuple[int | None, str
 			issues.append((row.get("idx"), _("Select the Item Tax Template confirming this VAT Category.")))
 
 	account = get_output_vat_account(company)
-	seller = frappe.get_cached_doc("Company", company)
-	registered = seller.uae_trn or seller.uae_tax_group
 	if not account:
-		if registered:
-			issues.append((None, _("Configure the company's Output VAT Account in UAE Compliance Settings.")))
+		issues.append((None, _("Configure the company's Output VAT Account in UAE Compliance Settings.")))
 		return issues
 
 	taxes = [tax for tax in doc.get("taxes") or [] if tax.get("account_head") == account]
 	name = doc.get("taxes_and_charges")
 	template = frappe.get_cached_value("Sales Taxes and Charges Template", name, "taxes") if name else []
 	rate = _output_rate(template, account)
-	if (
-		not registered
-		and not rate
-		and not any(flt(tax.get("rate")) or flt(tax.get("tax_amount")) for tax in taxes)
-	):
-		# An unregistered seller does not become liable for 5% because the tax table is empty.
-		return issues
 
 	standard = [row for row in items if row.get("uae_vat_category") == DEFAULT_VAT_CATEGORY]
 	applied_rate = _output_rate(taxes, account)
