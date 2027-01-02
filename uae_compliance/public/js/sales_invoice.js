@@ -261,6 +261,31 @@
 		);
 	}
 
+	// Frappe evaluates mandatory_depends_on again on refresh and Save. A false
+	// condition also clears the required marker left by the previous company.
+	const optional = () => false;
+
+	function applyRequirements(frm, { applicable, vat_registered: vat }) {
+		function scope(name, flag, active) {
+			// Only replace this app's default dependency on the current document.
+			const original = frappe.meta.get_docfield(frm.doctype, name);
+			if (original?.mandatory_depends_on !== flag || original.reqd) return;
+			const current = frm.fields_dict[name].df.mandatory_depends_on;
+			if (current !== flag && current !== optional) return;
+			frm.set_df_property(name, "mandatory_depends_on", active ? flag : optional);
+		}
+
+		scope("uae_free_zone_beneficiary_id", "uae_is_free_zone_supply", applicable);
+		scope("uae_principal_trn", "uae_is_agent_billing", applicable);
+		scope("uae_invoice_period_start", "uae_is_summary_invoice", applicable);
+		scope("uae_invoice_period_end", "uae_is_summary_invoice", applicable);
+		scope("uae_billing_frequency", "uae_is_summary_invoice", applicable);
+		scope("uae_reverse_charge_type", "uae_is_reverse_charge", applicable || vat);
+		scope("uae_rc_declaration", "uae_is_reverse_charge", applicable || vat);
+		scope("uae_tourist_passport", "uae_tourist_refund", vat);
+		scope("uae_tourist_departure_date", "uae_tourist_refund", vat);
+	}
+
 	function applyPreview(frm, result) {
 		const doc = frm.doc;
 		// An excluded sale can still belong to a company that uses e-invoicing.
@@ -270,6 +295,7 @@
 			if (doc.uae_invoice_type?.startsWith("Commercial")) renderTransactions(frm);
 		}
 		showEinvoiceFields(frm, result.einvoicing_enabled, result.applicable);
+		applyRequirements(frm, result);
 		if (result.applicable === undefined) return;
 		frm.fields_dict.uae_invoice_type.$wrapper
 			.find(".control-label")
@@ -448,9 +474,9 @@
 		async validate(frm) {
 			if (!frm.doc.customer || !frm.doc.company || !frm.doc.posting_date) return;
 			// Show all gaps together before Desk's individual mandatory checks.
-			const {
-				message: { errors: message },
-			} = await checkDraft(frm, true);
+			const { message: result } = await checkDraft(frm, true);
+			applyRequirements(frm, result);
+			const message = result.errors;
 			if (message) {
 				frappe.validated = false;
 				frappe.msgprint({

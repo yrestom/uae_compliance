@@ -13,12 +13,14 @@ from uae_compliance.uae_compliance.overrides.sales_schemes import (
 	validate_tourist_refund,
 	warn_if_excise_missing,
 )
+from uae_compliance.uae_compliance.overrides.sales_vat import is_vat_registered
 from uae_compliance.uae_compliance.overrides.transaction import (
 	clear_uae_fields,
 	set_item_vat_categories,
-	set_vat_category_defaults,
+	warn_designated_zone,
 )
 from uae_compliance.uae_compliance.overrides.vat_checks import (
+	keep_item_tax_source,
 	validate_no_mixed_vat_category_per_item_code,
 	validate_vat_category_tax_consistency,
 )
@@ -83,7 +85,7 @@ def validate(doc, method=None):
 		doc.uae_einvoice_applicable = 0
 		doc.uae_einvoice_exclusion_reason = None
 
-	set_vat_category_defaults(doc)
+	set_item_vat_categories(doc)
 	set_export_flag(doc)
 	set_einvoice_exclusion(doc)
 	setting = get_setting_if_required(doc)
@@ -97,15 +99,20 @@ def validate(doc, method=None):
 		title = _("Complete the E-Invoice Details") if setting else _("VAT Validation Failed")
 		frappe.throw(issues, exc=EInvoiceError, title=title)
 
-	vat = validate_vat_category_tax_consistency(doc)
-	validate_no_mixed_vat_category_per_item_code(doc)
 	set_simplified_tax_invoice_flag(doc)
 	set_supply_date(doc)
-	warn_late_tax_invoice(doc)
-	validate_margin_scheme(doc)
-	validate_reverse_charge_supply(doc, vat)
-	validate_tourist_refund(doc)
-	validate_billing_types(doc)
+	if is_vat_registered(doc.company):
+		warn_designated_zone(doc)
+		vat = validate_vat_category_tax_consistency(doc)
+		validate_no_mixed_vat_category_per_item_code(doc)
+		warn_late_tax_invoice(doc)
+		validate_margin_scheme(doc)
+		validate_reverse_charge_supply(doc, vat)
+		validate_tourist_refund(doc)
+	else:
+		keep_item_tax_source(doc)
+	if setting:
+		validate_billing_types(doc)
 	warn_if_excise_missing(doc)
 
 
@@ -119,7 +126,12 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 	if not is_uae_company(doc.company):
 		return {} if cint(details) else ""
 	if not doc.customer or not doc.posting_date:
-		return {"einvoicing_enabled": is_einvoicing_company(doc.company)} if cint(details) else ""
+		if not cint(details):
+			return ""
+		return {
+			"einvoicing_enabled": is_einvoicing_company(doc.company),
+			"vat_registered": is_vat_registered(doc.company),
+		}
 
 	doc.doctype = "Sales Invoice"
 	rows = [frappe._dict(row) for row in doc.get("items") or []]
@@ -139,6 +151,7 @@ def preview(invoice: str, details: int = 0) -> str | dict:
 		"warnings": warnings,
 		"tax_warning": tax_warning,
 		"applicable": bool(setting),
+		"vat_registered": is_vat_registered(doc.company),
 		"einvoicing_enabled": bool(setting) or is_einvoicing_company(doc.company),
 		"allow_other_frequency": bool(setting and setting.provider == "Microvista"),
 		"export": doc.uae_is_export,
@@ -411,12 +424,12 @@ def before_submit(doc, method=None):
 	if not is_uae_company(doc.get("company")):
 		return
 
-	validate_customer_address(doc)
-	validate_exemption_reasons(doc)
-	if is_einvoicing_company(doc.company):
+	if is_vat_registered(doc.company):
+		validate_customer_address(doc)
+		validate_emirate(doc)
+		validate_credit_note_reason(doc)
+	if get_setting_if_required(doc):
 		warn_if_not_commercial_rounding()
-	validate_emirate(doc)
-	validate_credit_note_reason(doc)
 	store_value_before_credit_note(doc)
 
 
@@ -437,37 +450,13 @@ def validate_credit_note_reason(doc) -> None:
 
 
 def validate_customer_address(doc) -> None:
-	"""A registered buyer's address is part of a tax invoice (ER Art 59(1)(c), Art 60(1)(c)), and of
-	the e-invoice. An unregistered buyer's is not, so a counter sale to a walk-in needs none. It is
-	chosen on the invoice: the customer's primary address is not assumed."""
-	if doc.get("customer_address") or not is_customer_address_required(doc):
-		return
-
-	frappe.throw(
-		_("Select the Customer Address: it is required for a customer with a TRN or an e-invoice."),
-		title=_("Customer Address Missing"),
-	)
-
-
-def is_customer_address_required(doc) -> bool:
-	if frappe.db.get_value("Customer", doc.get("customer"), "uae_trn"):
-		return True
-
-	return bool(get_setting_if_required(doc))
-
-
-def validate_exemption_reasons(doc) -> None:
-	"""An exempt line goes out with its reason (IBT-186, rule ibr-167-ae); the network rejects it without."""
-	rows = [str(row.idx) for row in doc.items if is_exempt_without_reason(row)]
-	if rows:
+	"""The registered buyer's address belongs on tax invoices and credits (ER Arts 59 and 60).
+	The separate e-invoice checks already require a billing address for every in-scope buyer."""
+	if not doc.get("customer_address") and frappe.db.get_value("Customer", doc.customer, "uae_trn"):
 		frappe.throw(
-			_("Set the VAT Exemption Reason on the exempt items in row {0}.").format(", ".join(rows)),
-			title=_("VAT Exemption Reason Missing"),
+			_("Select the Customer Address for this VAT-registered customer."),
+			title=_("Customer Address Missing"),
 		)
-
-
-def is_exempt_without_reason(row) -> bool:
-	return row.get("uae_vat_category") == "Exempt" and not row.get("uae_exemption_reason_code")
 
 
 def validate_emirate(doc) -> None:

@@ -24,6 +24,10 @@ from uae_compliance.uae_compliance.setup import create_excise_rates
 
 
 class TestMarginScheme(VATReturnTestCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
+
 	def _margin_kwargs(self, net, cost, vat):
 		taxes = (
 			[{"charge_type": "Actual", "account_head": self.output, "description": "VAT", "tax_amount": vat}]
@@ -244,6 +248,10 @@ _passports = itertools.count(1000)
 
 
 class TestTouristRefund(VATReturnTestCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Company", self.company, "uae_trn", "100123456789003")
+
 	def _invoice(self, rate=1000, refund=20, item="_Test Print Item", **kwargs):
 		row = {"item_code": item, "rate": rate}
 		if item == "_Test Zero Item":
