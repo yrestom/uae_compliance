@@ -4,7 +4,7 @@ from unittest.mock import patch
 import frappe
 from lxml import etree
 
-from uae_compliance.tests import make_einvoice_item
+from uae_compliance.tests import disable_einvoicing, enable_einvoicing, make_einvoice_item
 from uae_compliance.uae_compliance.einvoice.exceptions import EInvoiceNotSupportedError
 from uae_compliance.uae_compliance.einvoice.pint_ae_builder import NAMESPACES, build_document, build_xml
 from uae_compliance.uae_compliance.einvoice.test_pint_ae import (
@@ -207,6 +207,7 @@ class TestTransactionFlags(CasesTestCase):
 		self.assertRaises(EInvoiceNotSupportedError, build_xml, doc)
 
 	def test_the_flags_are_checked_when_the_invoice_is_saved(self):
+		self.addCleanup(disable_einvoicing, self.company, enable_einvoicing(self.company))
 		for values in (
 			{"uae_is_summary_invoice": 1},
 			{
@@ -231,6 +232,7 @@ class TestTransactionFlags(CasesTestCase):
 			self.assertRaises(frappe.ValidationError, self.invoice, **values)
 
 	def test_an_exempt_only_summary_invoice_is_refused_as_a_draft(self):
+		self.addCleanup(disable_einvoicing, self.company, enable_einvoicing(self.company))
 		self.assertRaises(
 			frappe.ValidationError,
 			self.invoice,
