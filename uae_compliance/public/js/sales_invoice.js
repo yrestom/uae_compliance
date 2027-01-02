@@ -272,7 +272,8 @@
 			if (original?.mandatory_depends_on !== flag || original.reqd) return;
 			const current = frm.fields_dict[name].df.mandatory_depends_on;
 			if (current !== flag && current !== optional) return;
-			frm.set_df_property(name, "mandatory_depends_on", active ? flag : optional);
+			const editable = !frm.doc.docstatus || original.allow_on_submit;
+			frm.set_df_property(name, "mandatory_depends_on", active && editable ? flag : optional);
 		}
 
 		scope("uae_free_zone_beneficiary_id", "uae_is_free_zone_supply", applicable);
@@ -459,6 +460,8 @@
 			showOtherFrequency(frm, false);
 			if (frm.doc.docstatus) {
 				showEinvoiceFields(frm, frm.doc.__onload?.uae_show_einvoice_fields);
+				// Update checks mandatory fields without running the draft preview.
+				applyRequirements(frm, { applicable: frm.doc.uae_einvoice_applicable });
 			}
 			refreshTypes(frm);
 			scheduleCheck(frm);
