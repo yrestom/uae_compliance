@@ -15,6 +15,10 @@ function setup() {
 			on(event, ...args) {
 				clicks[event] = args.at(-1);
 			},
+			text() {
+				return this;
+			},
+			appendTo() {},
 			html(message) {
 				this.message = message;
 				return this;
@@ -319,8 +323,9 @@ test("a blank draft follows company settings before choosing a customer", async 
 	}
 });
 
-test("special fields follow invoice scope and seller VAT registration, including immediate Save", async () => {
-	const { events, frm, frappe, requests, fire } = details();
+function specialFields() {
+	const context = details();
+	const { frm, frappe } = context;
 	const conditions = {
 		uae_free_zone_beneficiary_id: "uae_is_free_zone_supply",
 		uae_principal_trn: "uae_is_agent_billing",
@@ -336,21 +341,42 @@ test("special fields follow invoice scope and seller VAT registration, including
 	frappe.meta.get_docfield = (type, name) => ({
 		...original(type, name),
 		mandatory_depends_on: conditions[name],
+		allow_on_submit: name === "uae_billing_frequency",
 	});
 	for (const [name, flag] of Object.entries(conditions)) {
 		frm.fields_dict[name].df.mandatory_depends_on = flag;
 		frm.doc[flag] = 1;
 	}
+	function required(name) {
+		const condition = frm.fields_dict[name].df.mandatory_depends_on;
+		return Boolean(typeof condition === "function" ? condition(frm.doc) : frm.doc[condition]);
+	}
+	return { ...context, conditions, required };
+}
+
+test("Update uses the posted e-invoice decision and never requires locked details", () => {
+	for (const applicable of [0, 1]) {
+		const { events, frm, requests, conditions, required } = specialFields();
+		frm.doc.docstatus = 1;
+		frm.doc.uae_einvoice_applicable = applicable;
+		frm.doc.__onload = { uae_show_einvoice_fields: true };
+		events.refresh(frm);
+		for (const name of Object.keys(conditions)) {
+			assert.equal(required(name), Boolean(applicable) && name === "uae_billing_frequency", name);
+		}
+		assert.equal(requests.length, 0);
+	}
+});
+
+test("special fields follow invoice scope and seller VAT registration, including immediate Save", async () => {
+	const { events, frm, requests, fire, conditions, required } = specialFields();
 	frm.doc.uae_invoice_period_start = "2026-12-01";
 	function check(electronic, vat) {
 		for (const [name, flag] of Object.entries(conditions)) {
-			const df = frm.fields_dict[name].df;
-			const condition = df.mandatory_depends_on;
-			const required = typeof condition === "function" ? condition(frm.doc) : frm.doc[condition];
 			let expected = electronic;
 			if (flag === "uae_is_reverse_charge") expected = electronic || vat;
 			if (flag === "uae_tourist_refund") expected = vat;
-			assert.equal(Boolean(required), expected, name);
+			assert.equal(required(name), expected, name);
 		}
 		assert.equal(frm.doc.uae_invoice_period_start, "2026-12-01");
 	}
